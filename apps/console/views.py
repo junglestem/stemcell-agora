@@ -1242,10 +1242,20 @@ def partner_integration_detail(request, key):
                 pass
             elif action == "remove_site" and request.POST.get("return_to") == "integration_list":
                 return redirect("console:partner_integrations")
+            elif action in {"set_request_budget", "set_failure_backoff"}:
+                if not htmx:
+                    return redirect("console:partner_integration_detail", key=key)
             elif action in {"rotate", "auto_tune", "set_model", "add_site", "remove_site"}:
                 return redirect("console:partner_integration_detail", key=key)
             else:
                 return redirect("console:partner_integrations")
+    if htmx and action in {"set_request_budget", "set_failure_backoff"}:
+        row, _departments = _partner_detail(request, key, selected=key)
+        template = (
+            "console/_request_budget_result.html" if action == "set_request_budget"
+            else "console/_failure_backoff_form.html"
+        )
+        return render(request, template, {"row": row, "error": error}, status=400 if error else 200)
     tune_fragment = htmx and action == "auto_tune"
     row, departments = _partner_detail(request, key, selected=None if tune_fragment else key)
     if tune_fragment:

@@ -43,6 +43,9 @@ class Record:
         # collector_integration.target_scope names that identity.
         self.scope = scope
         self.snapshot = snapshot
+        from apps.commondata.collector.budget import note_record
+
+        note_record(self)
 
 
 class Outcome:
@@ -74,10 +77,12 @@ class Outcome:
 
     def __init__(self, records=None, cursor=None, failed=False, error_class=None, secrets=None,
                  resume_after=None, rate_limit=None, complete_datasets=(), partial=False, present_sources=None,
-                 refreshed_datasets=(), refreshed_sources=None, prune_before=None, prune_datasets=()):
+                 refreshed_datasets=(), refreshed_sources=None, prune_before=None, prune_datasets=(),
+                 budget_limited=False):
         self.records = list(records or [])
         self.cursor = cursor
         self.failed = failed
+        self.budget_limited = bool(budget_limited)
         self.error_class = error_class
         self.secrets = [secret for secret in (secrets or []) if isinstance(secret, str) and secret.strip()]
         self.resume_after = resume_after

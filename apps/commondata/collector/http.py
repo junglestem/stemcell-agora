@@ -15,7 +15,8 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 
-from apps.commondata.collector.errors import PollError
+from apps.commondata.collector.budget import outbound
+from apps.commondata.collector.errors import BudgetExhausted, PollError
 
 # A delay-seconds header past a week is capped so a bad hint cannot park an integration forever.
 MAX_SERVER_WAIT = 7 * 24 * 3600
@@ -62,11 +63,12 @@ class Http:
         kwargs.setdefault("allow_redirects", False)
         self._pace()
         try:
-            if self.transport is not None:
-                response = self.transport(method, url, **kwargs)
-            else:
-                response = _live(method, url, **kwargs)
-        except PollError:
+            with outbound(url):
+                if self.transport is not None:
+                    response = self.transport(method, url, **kwargs)
+                else:
+                    response = _live(method, url, **kwargs)
+        except (PollError, BudgetExhausted):
             raise
         except Exception:
             raise PollError("network") from None

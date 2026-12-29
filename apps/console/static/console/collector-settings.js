@@ -4,7 +4,7 @@ const collectorSettingValues = new WeakMap();
 
 document.addEventListener("htmx:configRequest", event => {
     const {elt} = event.detail;
-    if (!elt.closest(".collector-scheduler-settings")) return;
+    if (!elt.closest(".collector-scheduler-settings, .collector-setting")) return;
     const input = elt.querySelector('input[type="number"]');
     if (input) collectorSettingValues.set(input, input.value);
 });

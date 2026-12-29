@@ -44,12 +44,8 @@
           </td>
           {% if row.archived %}
           <td class="intake-delete-cell">
-            <button type="button" class="doc-x intake-delete" aria-label="Delete intake: {{ row.name }}"
-                    title="Permanently delete intake" hx-post="{% url 'intake:admin_delete' row.id %}"
-                    hx-confirm="Permanently delete the intake for {{ row.name }} and all its data?"
-                    hx-disabled-elt="this">
-              {% include "shell/_document_delete_icon.html" %}
-            </button>
+            {% url 'intake:admin_delete' row.id as intake_delete_url %}
+            {% include "core/delete_button.html" with object_name=row.name button_type="button" hx_post=intake_delete_url confirm_lead="Permanently delete the intake for " confirm_tail=" and all its data?" hx_disabled="this" only %}
           </td>
           {% endif %}
         </tr>

@@ -481,6 +481,76 @@ class PartnerIntegrationTests(TestCase):
                 WHERE integration_key = %s
             """, [self.world.acme.pk, key])
 
+    def test_request_budget_and_failure_backoff_apply_on_change(self):
+        rows, _departments = shared.partner_catalog(
+            actor=self.world.olive, node=self.world.acme_root, selected=None,
+        )
+        github = next(row for row in rows if row["key"] == "github")
+        self.assertEqual(github["request_budget"], 60)
+        self.assertTrue(github["failure_backoff"])
+        self.assertFalse(github["backing_off"])
+        self._seed()
+        self._assign("github")
+        detail = self.client.get(self.detail("github"))
+        self.assertContains(detail, 'name="request_budget"')
+        self.assertContains(detail, 'class="row collector-setting"')
+        self.assertContains(detail, "console/collector-settings.js")
+        self.assertContains(detail, 'id="request-budget-github"')
+        self.assertContains(detail, 'value="60"')
+        self.assertContains(detail, 'hx-trigger="change, submit"')
+        self.assertContains(detail, 'id="failure-backoff-github"')
+        self.assertContains(detail, 'class="shell-switch"')
+        self.assertContains(detail, 'aria-checked="true"')
+        status = self.client.get(reverse("console:partner_integration_status", args=["github"]))
+        self.assertNotContains(status, 'name="request_budget"')
+        self.assertNotContains(status, 'name="failure_backoff"')
+
+        saved = self.client.post(self.detail("github"), {
+            "action": "set_request_budget", "request_budget": "12",
+        }, HTTP_HX_REQUEST="true")
+        self.assertEqual(saved.status_code, 200)
+        self.assertContains(saved, 'value="12"')
+        self.assertNotContains(saved, "Save")
+        rejected = self.client.post(self.detail("github"), {
+            "action": "set_request_budget", "request_budget": "0",
+        }, HTTP_HX_REQUEST="true")
+        self.assertEqual(rejected.status_code, 400)
+        self.assertContains(
+            rejected, "Enter the request budget as a whole number of requests from 1 to 1000000.", status_code=400,
+        )
+        self.assertContains(rejected, 'value="12"', status_code=400)
+        self.assertRedirects(self.client.post(self.detail("github"), {
+            "action": "set_request_budget", "request_budget": "15",
+        }), self.detail("github"))
+
+        far = utcnow() + timedelta(hours=20)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO collector_state (integration_key, due_at, consecutive_failures, backoff_until)
+                VALUES ('github', %s, 4, %s)
+                ON CONFLICT (integration_key) DO UPDATE
+                SET due_at = EXCLUDED.due_at, consecutive_failures = EXCLUDED.consecutive_failures,
+                    backoff_until = EXCLUDED.backoff_until
+            """, [far, far])
+        turned_off = self.client.post(self.detail("github"), {
+            "action": "set_failure_backoff", "failure_backoff": "false",
+        }, HTTP_HX_REQUEST="true")
+        self.assertEqual(turned_off.status_code, 200)
+        self.assertContains(turned_off, 'aria-checked="false"')
+        self.assertContains(turned_off, 'class="shell-switch"')
+        self.assertContains(turned_off, 'name="failure_backoff" value="true"')
+        self.assertNotContains(turned_off, "primary")
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT request_budget, failure_backoff, consecutive_failures, backoff_until, due_at
+                FROM collector_integration i
+                JOIN collector_state s ON s.integration_key = i.integration_key
+                WHERE i.integration_key = 'github'
+            """)
+            budget, backoff, failures, waiting, due = cursor.fetchone()
+        self.assertEqual((budget, backoff, failures, waiting), (15, False, 4, None))
+        self.assertLess(due, far)
+
     def test_system_beat_has_one_owner_only_editor_and_updates_auto_sidecars(self):
         from apps.tenancy import services as tenancy
 
@@ -816,9 +886,19 @@ class PartnerIntegrationTests(TestCase):
         page = self.client.get(detail)
         self.assertContains(page, "Watched sites")
         self.assertContains(page, "Add site")
+        html = page.content.decode()
+        watched = html[html.index("Watched sites"):html.index("Add site")]
+        self.assertIn('class="abos-delete"', watched)
+        self.assertIn("M3 6h18", watched)
+        self.assertIn("data-sites-page", watched)
+        self.assertIn("data-sites-sidecar", watched)
+        self.assertIn(">Host<", watched)
+        self.assertIn(">URL<", watched)
+        self.assertNotIn(">Remove<", watched)
         for row in seed_rows():
             self.assertContains(page, row["name"])
             self.assertContains(page, f'aria-label="Remove {row["name"]}"')
+            self.assertContains(page, f'title="Remove {row["name"]}"')
         self.assertContains(page, "https://www.gacooling.com/")
         self.assertContains(page, "https://www.appalachian-ministry.com/")
         document, enabled = self._websites_row()
@@ -1296,15 +1376,57 @@ class SlideOverRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase)
         self.client.force_login(world.olive)
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
         list_url = self.live_server_url + reverse("console:partner_integrations")
-        detail_url = self.live_server_url + reverse("console:partner_integration_detail", args=["websites"])
-        first, second, *remaining = seed_rows()
+        detail_path = reverse("console:partner_integration_detail", args=["websites"])
+        detail_url = self.live_server_url + detail_path
+        added = {
+            "slug": "example-shop-test", "name": "Example Shop",
+            "host": "example-shop.test", "url": "https://example-shop.test/",
+        }
+        from psycopg.types.json import Jsonb
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT settings FROM collector_integration WHERE integration_key = 'websites'")
+            raw, = cursor.fetchone()
+            document = json.loads(raw) if isinstance(raw, str) else dict(raw)
+            document["sites"] = [*seed_rows(), added]
+            cursor.execute(
+                "UPDATE collector_integration SET settings = %s WHERE integration_key = 'websites'",
+                [Jsonb(document)],
+            )
+        rows = [*seed_rows(), added]
+        first, second, *remaining = rows
+
+        def expect_glyph(button, color_token, fill="transparent"):
+            expect(button.locator("svg")).to_be_visible()
+            expect(button).to_have_text("")
+            expected_color = button.evaluate("""(button, token) => {
+                const reference = document.createElement('span');
+                reference.style.color = `var(${token})`;
+                button.after(reference);
+                const color = getComputedStyle(reference).color;
+                reference.remove();
+                return color;
+            }""", color_token)
+            expect(button).to_have_css("color", expected_color)
+            if fill == "transparent":
+                expect(button).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+            else:
+                expected_fill = button.evaluate("""(button, token) => {
+                    const reference = document.createElement('span');
+                    reference.style.backgroundColor = `var(${token})`;
+                    button.after(reference);
+                    const color = getComputedStyle(reference).backgroundColor;
+                    reference.remove();
+                    return color;
+                }""", fill)
+                expect(button).to_have_css("background-color", expected_fill)
+            expect(button).to_have_css("border-top-width", "0px")
 
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
                 executable_path=which("google-chrome"), args=["--no-sandbox", "--disable-gpu"],
             )
             try:
-                page = browser.new_page()
+                page = browser.new_page(viewport={"width": 1440, "height": 900})
                 page.context.add_cookies([{
                     "name": session.key, "value": session.value, "url": self.live_server_url,
                 }])
@@ -1313,38 +1435,81 @@ class SlideOverRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase)
                 edit = page.locator("#edit-websites")
                 edit.click()
                 sidecar = page.locator("dialog.shell-detail")
-                table = sidecar.locator("table")
-                expect(table.locator("tbody tr")).to_have_count(len(seed_rows()))
-                remove = table.get_by_role("button", name=f"Remove {first['name']}", exact=True)
-                expect(remove).to_have_class("primary destructive")
-                self.assertTrue(remove.evaluate("""button => {
-                    const reference = document.createElement('span');
-                    reference.style.backgroundColor = 'var(--danger-surface)';
-                    reference.style.color = 'var(--danger)';
-                    button.after(reference);
-                    const style = getComputedStyle(button);
-                    const expected = getComputedStyle(reference);
-                    const matches = style.backgroundColor === expected.backgroundColor &&
-                        style.color === expected.color;
-                    reference.remove();
-                    return matches;
+                site_list = sidecar.locator("[data-sites-sidecar]")
+                expect(sidecar.locator("[data-sites-page]")).to_be_hidden()
+                expect(site_list).to_be_visible()
+                expect(site_list.locator(".watched-site-name")).to_have_text([row["name"] for row in rows])
+                expect(site_list.locator("th")).to_have_count(0)
+                remove = site_list.get_by_role("button", name=f"Remove {first['name']}", exact=True)
+                expect(remove).to_have_class("abos-delete")
+                expect(remove).to_have_attribute("title", f"Remove {first['name']}")
+                expect_glyph(remove, "--muted")
+                fit = sidecar.evaluate("""dialog => {
+                    const list = dialog.querySelector('[data-sites-sidecar]');
+                    const box = dialog.getBoundingClientRect();
+                    const buttons = [...list.querySelectorAll('.abos-delete')];
+                    return {
+                        dialogOverflow: dialog.scrollWidth - dialog.clientWidth,
+                        listOverflow: list.scrollWidth - list.clientWidth,
+                        buttons: buttons.length,
+                        inside: buttons.every(button => {
+                            const mark = button.getBoundingClientRect();
+                            return mark.width > 0 && mark.left >= box.left - 1 && mark.right <= box.right + 1;
+                        }),
+                    };
+                }""")
+                self.assertLessEqual(fit["dialogOverflow"], 1)
+                self.assertLessEqual(fit["listOverflow"], 1)
+                self.assertEqual(fit["buttons"], len(rows))
+                self.assertTrue(fit["inside"])
+                evidence = os.environ.get("AGORA_EVIDENCE_DIR")
+                if evidence:
+                    from pathlib import Path
+                    Path(evidence).mkdir(parents=True, exist_ok=True)
+                    site_list.scroll_into_view_if_needed()
+                    page.screenshot(path=str(Path(evidence) / "sidecar-websites.png"))
+                remove.hover()
+                expect_glyph(remove, "--muted", fill="--bubble")
+                self.assertNotEqual(remove.evaluate("el => getComputedStyle(el).color"), remove.evaluate("""el => {
+                    const sample = document.createElement("span");
+                    sample.style.color = "var(--danger)";
+                    el.after(sample);
+                    const color = getComputedStyle(sample).color;
+                    sample.remove();
+                    return color;
                 }"""))
+                page.mouse.move(0, 0)
+                expect_glyph(remove, "--muted")
+                page.keyboard.press("Tab")
+                remove.focus()
+                expect_glyph(remove, "--muted", fill="--bubble")
+                expect(remove).to_have_css("outline-style", "solid")
+                expect(remove).to_have_css("outline-width", "2px")
                 remove.click()
                 expect(sidecar).to_be_hidden()
                 expect(page).to_have_url(list_url)
                 expect(edit).to_be_focused()
 
                 edit.click()
-                expect(table.locator("tbody tr td:first-child")).to_have_text([
+                expect(site_list.locator(".watched-site-name")).to_have_text([
                     row["name"] for row in [second, *remaining]
                 ])
 
                 page.goto(detail_url)
-                remove = page.get_by_role("button", name=f"Remove {second['name']}", exact=True)
-                expect(remove).not_to_have_attribute("class", "primary destructive")
+                detail_table = page.locator("[data-sites-page]")
+                expect(page.locator("[data-sites-sidecar]")).to_be_hidden()
+                expect(detail_table).to_be_visible()
+                expect(detail_table.locator("th")).to_have_text(["Name", "Host", "URL", "Actions"])
+                remove = detail_table.get_by_role("button", name=f"Remove {second['name']}", exact=True)
+                expect(remove).to_have_class("abos-delete")
+                expect_glyph(remove, "--muted")
+                self.assertEqual(detail_table.locator(".abos-delete").count(), len(rows) - 1)
+                if evidence:
+                    detail_table.scroll_into_view_if_needed()
+                    page.screenshot(path=str(Path(evidence) / "detail-watched-sites.png"))
                 with page.expect_navigation(url=detail_url):
                     remove.click()
-                expect(page.locator("table tbody tr td:first-child")).to_have_text([
+                expect(page.locator("[data-sites-page] tbody tr td:first-child")).to_have_text([
                     row["name"] for row in remaining
                 ])
             finally:

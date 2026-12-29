@@ -309,7 +309,7 @@ class TenantLogoSidebarTests(ConsoleBase):
         self.assertEqual(Client().get(src).status_code, 302)
 
         page = self.html(self.olive_c, record)
-        self.assertIn("Remove light-mode logo", page)
+        self.assertIn("Delete light-mode logo", page)
         globex, _, _ = self.w.second_tenant()
         TenantLogo.objects.create(tenant=globex, content=png((10, 20, 200, 255)))
         self.assertEqual(self.olive_c.get(src).content, data)
@@ -341,13 +341,13 @@ class TenantLogoSidebarTests(ConsoleBase):
         self.assertEqual(uploaded.status_code, 200, uploaded.content)
         self.assertFalse(TenantLogo.objects.filter(tenant=self.w.acme).exists())
         self.assertNotIn("shell-tenant-logo", self.aside(self.html(self.olive_c, "/")))
-        self.assertNotIn("Remove light-mode logo", self.html(self.olive_c, record))
+        self.assertNotIn("Delete light-mode logo", self.html(self.olive_c, record))
 
         TenantLogo.objects.create(tenant=self.w.acme, content=data)
         self.assertFalse(LogoTheme.objects.filter(tenant=self.w.acme).exists())
         src = self._logo_src(self.html(self.olive_c, "/"))
         page = self.html(self.olive_c, record)
-        self.assertIn("Remove light-mode logo", page)
+        self.assertIn("Delete light-mode logo", page)
         self.assertNotIn("Palette primary", page)
         removed = self.olive_c.post(record + "logo/light/remove/")
         self.assertEqual(removed.status_code, 200, removed.content)
@@ -356,7 +356,7 @@ class TenantLogoSidebarTests(ConsoleBase):
         self.assertNotIn("shell-tenant-logo", cleared)
         self.assertNotIn("<img", cleared)
         self.assertEqual(self.olive_c.get(src.split("?", 1)[0]).status_code, 404)
-        self.assertNotIn("Remove light-mode logo", self.html(self.olive_c, record))
+        self.assertNotIn("Delete light-mode logo", self.html(self.olive_c, record))
 
 
 @skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome measure the logo layout")

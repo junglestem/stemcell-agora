@@ -26,7 +26,7 @@
     svg.appendChild(path);
     return svg;
   }
-  const PIN_PATH = "M12 17v5M9 3h6l-1 7 3 3v2H7v-2l3-3z", X_PATH = "M6 6l12 12M18 6 6 18";
+  const PIN_PATH = "M12 17v5M9 3h6l-1 7 3 3v2H7v-2l3-3z";
 
   const listeners = [];
 

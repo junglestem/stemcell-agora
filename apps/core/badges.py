@@ -9,8 +9,9 @@ them. Callers do not set a width.
 API_CONNECTED = "Connected"
 API_PARTIAL = "Partial"
 API_BROKEN = "Broken"
+API_BACKING_OFF = "Backing off"
 API_UNKNOWN = "—"
-API_STATUS_VALUES = (API_CONNECTED, API_PARTIAL, API_BROKEN, API_UNKNOWN)
+API_STATUS_VALUES = (API_CONNECTED, API_PARTIAL, API_BROKEN, API_BACKING_OFF, API_UNKNOWN)
 
 # The beat tag prints ``{seconds}s (auto|manual)``. Manual is 1..86400.
 # Auto is the live system heartbeat, whose editor caps at one hour, so the

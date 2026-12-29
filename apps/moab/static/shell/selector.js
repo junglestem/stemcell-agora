@@ -117,7 +117,7 @@
       const item = within(event, SRC);
       if (!item) return;
       const docs = window.MoabDocuments;
-      if (within(event, ".doc-x")) {  // a document's own x: delete the file and its staged data (documents.js asks the server); never a toggle
+      if (within(event, ".abos-delete")) {  // a document's trashcan: delete the file and its staged data (documents.js asks the server); never a toggle
         event.stopPropagation();
         if (docs && docs.remove) docs.remove(item.dataset.doc, item.querySelector(".src-label").textContent);
         return;
@@ -138,7 +138,7 @@
       const item = within(event, ".src.doc");
       if (!item || event.target !== item || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       if (event.key === "Enter" || event.key === " ") { event.preventDefault(); item.click(); }
-      else if (event.key === "Delete") { event.preventDefault(); const x = item.querySelector(".doc-x"); if (x) x.click(); }
+      else if (event.key === "Delete") { event.preventDefault(); const x = item.querySelector(".abos-delete"); if (x) x.click(); }
     });
 
     // ---- rearrange --------------------------------------------------------------------------------------------------------------------------------------------------------

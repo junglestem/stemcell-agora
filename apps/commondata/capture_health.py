@@ -7,7 +7,7 @@ columns stay as their own writers left them.
 import json
 import logging
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from django.conf import settings
 from django.db import connections, transaction
@@ -17,7 +17,7 @@ from apps.commondata.collector.heartbeat import beat_badge, effective_cadence, r
 from apps.commondata.collector.pollers import DEFAULT_RUN_ORDER
 from apps.commondata.collector.stage import retained_observation_sql
 from apps.commondata.integration_labels import connection_label
-from apps.core.badges import API_BROKEN, API_CONNECTED, API_PARTIAL, API_UNKNOWN
+from apps.core.badges import API_BACKING_OFF, API_BROKEN, API_CONNECTED, API_PARTIAL, API_UNKNOWN
 from apps.core.services import utcnow
 
 logger = logging.getLogger(__name__)
@@ -196,7 +196,8 @@ def list_capture_health(*, include_dataset_coverage=True):
                    state.rate_limit, i.settings,
                    i.cadence_seconds, i.cadence_mode, i.aligned_beat_seconds,
                    COALESCE(state.throttle_streak > 0 OR state.paced_continuation, false), state.due_at,
-                   s.full_writes, s.stored_dittos, COALESCE(s.skipped_full_writes, 0)
+                   s.full_writes, s.stored_dittos, COALESCE(s.skipped_full_writes, 0),
+                   state.backoff_until
             FROM public.collector_integration AS i
             LEFT JOIN public.collector_capture_stat AS s ON s.integration_key = i.integration_key
             LEFT JOIN public.collector_state AS state ON state.integration_key = i.integration_key
@@ -498,7 +499,7 @@ def _present(row, names, coverage, beat):
      latency_ms, latency_at, dittos, volatile,
      has_state, failures, last_success, error_class, partial_retries, rate_limit, document,
      cadence_seconds, cadence_mode, aligned_beat, _server_wait, _due_at,
-     full_writes, stored_dittos, skipped_full_writes) = row
+     full_writes, stored_dittos, skipped_full_writes, backoff_until) = row
     measured = measured_at is not None
     has_state = bool(has_state)
     enabled = bool(enabled)
@@ -507,6 +508,7 @@ def _present(row, names, coverage, beat):
     )
     staging = _staging(enabled, measured, captures, records, history, staged_observations)
     failure = _failures(has_state, failures, error_class)
+    waiting = backing_off(backoff_until)
     success = _success(has_state, last_success)
     limit = _rate_limit(_rate_document(rate_limit))
     if coverage:
@@ -534,10 +536,12 @@ def _present(row, names, coverage, beat):
         "error_class": error_class or "",
         "last_success_at": last_success if has_state else None,
         "partial_retries": int(partial_retries or 0),
+        "backing_off": waiting,
+        "backoff_until": backoff_until if waiting else None,
         "compression_baseline": baseline,
         "compression_actual": actual,
         "badges": _status_badges(
-            collector_api_badge(enabled, failures, last_success) if enabled else None,
+            collector_api_badge(enabled, failures, last_success, backing_off=waiting) if enabled else None,
             _compression_badge(compression),
             beat_badge(cadence_mode, seconds),
         ),
@@ -736,8 +740,22 @@ def _badge(slug, label, value, tone):
     return {"slug": slug, "label": label, "value": value, "tone": tone}
 
 
-def collector_api_badge(enabled, failures, last_success):
+def backing_off(moment, now=None):
+    """True while a chosen backoff wait is still in the future."""
+    if not isinstance(moment, datetime):
+        return False
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    now = utcnow() if now is None else now
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    return moment > now
+
+
+def collector_api_badge(enabled, failures, last_success, backing_off=False):
     """Present the recorded poll outcome, independent of dataset settlement."""
+    if enabled and backing_off:
+        return _badge("api", "API", API_BACKING_OFF, "warning")
     if enabled and failures:
         return _badge("api", "API", API_BROKEN, "negative")
     if enabled and last_success is not None:

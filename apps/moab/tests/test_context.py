@@ -573,7 +573,7 @@ class SelectedContextBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 page.locator("#open-scope").click()
                 page.locator("#scope-baseline").click()
                 page.locator("#selector-integrations [data-key='github']").click()
-                page.locator("#scope-card button[aria-label='Close scope']").click()
+                page.locator("#scope-card button[aria-label='Back to Analytics']").click()
                 question.fill("Show status")
                 question.press("Enter")
                 expect(page.get_by_text("Test board", exact=True)).to_have_count(2)
@@ -617,7 +617,7 @@ class SelectedContextBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
         page.locator("#open-scope").click()
         page.locator("#selector-integrations [data-key='homeassistant']").click()
         self.assertEqual(self.wait_posts(page, pending, 1), 1)
-        page.locator("#scope-card button[aria-label='Close scope']").click()
+        page.locator("#scope-card button[aria-label='Back to Analytics']").click()
 
     def queue_abos_over_home_assistant(self, page, pending):
         page.locator("#open-scope").click()
@@ -626,7 +626,7 @@ class SelectedContextBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
         page.locator("#scope-baseline").click()
         page.wait_for_timeout(200)
         self.assertEqual(len(pending), 1)
-        page.locator("#scope-card button[aria-label='Close scope']").click()
+        page.locator("#scope-card button[aria-label='Back to Analytics']").click()
 
     def assert_leave_order(self, pending):
         earlier = json.loads(pending[0].request.post_data)

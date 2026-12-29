@@ -197,8 +197,73 @@
   color: var(--danger);
   border-color: currentColor;
 }
-#shell-detail [data-site-remove-page] { display: none; }
-[data-site-remove-sidecar]:not(#shell-detail *) { display: none; }
+/* Trashcan delete. Neutral at rest, and the same bubble hover as the other icon buttons. No red on the glyph. */
+.abos-delete {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-button);
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+  line-height: 0;
+  text-decoration: none;
+  cursor: pointer;
+}
+.abos-delete:is(:hover, :focus-visible, :active),
+.app-signed-in :is(.page, .shell-detail) a.abos-delete:is(:hover, :focus-visible, :active) {
+  border: 0;
+  background: var(--bubble);
+  color: var(--muted);
+  box-shadow: none;
+  text-decoration: none;
+}
+.abos-delete:disabled { opacity: .55; cursor: not-allowed; }
+/* Standard is the list glyph. Small is one step down for compact tiles and logo slots. Hit area is set by the surface. */
+.abos-delete svg { width: 16px; height: 16px; }
+.abos-delete.abos-delete-small svg { width: 12px; height: 12px; }
+/* The detail page keeps the wide watched-sites table. The sidecar mounts that same section and shows the compact list. */
+.partner-detail {
+  display: flex;
+  flex-direction: column;
+  gap: .7rem;
+  min-width: 0;
+}
+.partner-detail > .stack { width: 100%; }
+.partner-detail > button { align-self: flex-start; }
+.watched-sites { min-width: 0; }
+#shell-detail [data-sites-page] { display: none; }
+[data-sites-sidecar]:not(#shell-detail *) { display: none; }
+#shell-detail .watched-sites { overflow-x: clip; }
+.watched-site-list { list-style: none; margin: 0; padding: 0; }
+.watched-site-list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: var(--pad-cell-y) var(--pad-cell-x);
+  border-bottom: 1px solid var(--line);
+}
+.watched-site-list li:last-child { border-bottom: 0; }
+.watched-site-id { flex: 1 1 auto; min-width: 0; }
+.watched-site-name,
+.watched-site-url {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.watched-site-url {
+  color: var(--muted);
+  font-size: var(--type-12);
+  line-height: var(--leading-12);
+}
+.watched-site-list form { flex: none; }
 .app-signed-in .badge {
   padding: 2px 8px;
   background: var(--bubble);
@@ -551,7 +616,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 }
 .shell-detail::backdrop { background: color-mix(in oklch, var(--backdrop) 35%, transparent); }
 .shell-detail > header { display: flex; justify-content: flex-end; }
-/* Pointer chrome is shared, including the Smart Board Back arrow. A dismiss glyph also drops the suite focus ring: that ring is a square around this 32px control, which reads as a bordered × (#214). Focus on a glyph is the accent recolor, the same as hover. The Back arrow keeps the suite ring. */
+/* Back buttons keep the suite focus ring. Other dismiss controls use the accent color on focus and hover. */
 .app-frame .shell-dismiss,
 .app-signed-in .abos-dropdown-close {
   display: inline-grid;
@@ -570,6 +635,10 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   font-size: var(--type-20);
   line-height: var(--leading-20);
   text-decoration: none;
+}
+.app-signed-in .abos-dropdown-close {
+  width: auto;
+  font-size: var(--type-14);
 }
 /* The page link hover is one element more specific than the shared glyph hover. A Back arrow used as a link keeps the glyph color. */
 .app-frame a.shell-dismiss:is(:hover, :active) {

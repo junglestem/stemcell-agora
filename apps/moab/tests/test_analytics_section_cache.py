@@ -109,7 +109,7 @@ class AnalyticsSectionCacheBrowserTests(StaticLiveServerTestCase, RealCommitTest
                 github.click()
             self.assertEqual(saved.value.status, 200)
             expect(github).to_have_attribute("aria-pressed", "true")
-            page.locator('#scope-card button[aria-label="Close scope"]').click()
+            page.locator('#scope-card button[aria-label="Back to Analytics"]').click()
             expect(page.locator("#scope-card")).to_be_hidden()
 
             page.evaluate("""(payload) => {
@@ -317,7 +317,7 @@ class AnalyticsSectionCacheBrowserTests(StaticLiveServerTestCase, RealCommitTest
             with page.expect_response(lambda response: response.url.endswith("/monitor/analytics/context") and response.request.method == "POST") as saved:
                 github.click()
             self.assertEqual(saved.value.status, 200)
-            page.locator('#scope-card button[aria-label="Close scope"]').click()
+            page.locator('#scope-card button[aria-label="Back to Analytics"]').click()
             expect(page.locator("#scope-card")).to_be_hidden()
 
             question = page.locator("#question")
@@ -355,7 +355,7 @@ class AnalyticsSectionCacheBrowserTests(StaticLiveServerTestCase, RealCommitTest
             title = page.locator("#template-title")
             title.fill("Half a template")
             expect(title).to_have_value("Half a template")
-            page.locator('#scope-card button[aria-label="Close scope"]').click()
+            page.locator('#scope-card button[aria-label="Back to Analytics"]').click()
             expect(page.locator("#scope-card")).to_be_hidden()
             self.assertEqual(title.input_value(), "Half a template")
 

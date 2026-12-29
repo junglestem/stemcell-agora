@@ -11,6 +11,7 @@ import requests
 
 from django.test import SimpleTestCase
 
+from apps.commondata.collector.budget import RequestBudget
 from apps.commondata.collector.emitted import emitted_datasets
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import Http, Response, rate_limit_snapshot, status_error, throttle_wait
@@ -612,6 +613,109 @@ class SquareTests(SimpleTestCase):
         )
         self.assertEqual(square.EMPTY_MARKERS[square.PAYMENTS_DATASET], "_empty.payments")
 
+    def _budget_poll(self, handler, cursor, moment, budget):
+        clock = getattr(self, "_budget_clock", None)
+        if clock is None:
+            clock = {"t": 0.0}
+            self._budget_clock = clock
+            self._budget_gate = RequestBudget(
+                clock=lambda: clock["t"],
+                sleep=lambda seconds: clock.__setitem__("t", clock["t"] + seconds),
+                resolver=lambda host: ["192.0.2.10"], host_interval=0,
+            )
+        transport = Transport(handler)
+        token = self._budget_gate.bind("square", budget)
+        try:
+            return square.poll(
+                {"SQUARE_ACCESS_TOKEN": "token"}, {"SQUARE_ENVIRONMENT": "sandbox"},
+                now=moment, timeout=(5, 30), state_cursor=cursor,
+                http=Http(transport=transport, timeout=(5, 30)), sleep=lambda seconds: None,
+            )
+        finally:
+            self._budget_gate.unbind(token)
+
+    def test_a_budget_stop_continues_the_window_and_the_later_datasets(self):
+        """The next cycle takes the unpaid window, then orders. It does not reread locations."""
+        moment = square.HISTORY_FLOOR + timedelta(days=square.WINDOW_DAYS, hours=1)
+        windows = square._windows(moment)
+        self.assertEqual(len(windows), 2)
+        calls = []
+
+        def handler(method, url, kwargs):
+            calls.append((url, (kwargs.get("params") or {}).get("end_time")))
+            if url.endswith("/v2/locations"):
+                return 200, {"locations": [{"id": "LOC1"}]}, None
+            if url.endswith("/v2/customers/search"):
+                self.assertNotIn("cursor", kwargs["json"])
+                return 200, {"customers": [{"id": "cust-1"}], "count": 1}, None
+            if url.endswith("/v2/payments") or url.endswith("/v2/payouts"):
+                key = "payouts" if url.endswith("/v2/payouts") else "payments"
+                return 200, {key: [{"id": f"{key}-{len(calls)}", "location_id": "LOC1"}]}, None
+            if url.endswith("/v2/orders/search"):
+                self.assertEqual(kwargs["json"]["location_ids"], ["LOC1"])
+                return 200, {"orders": [{"id": "ord-1", "location_id": "LOC1"}]}, None
+            if url.endswith("/v2/subscriptions/search"):
+                return 200, {"subscriptions": []}, None
+            if url.endswith("/v2/bank-accounts"):
+                return 200, {"bank_accounts": []}, None
+            raise AssertionError(url)
+
+        first = self._budget_poll(handler, None, moment, 3)
+        self.assertTrue(first.budget_limited)
+        self.assertEqual(first.cursor["phase"], square.PAYMENTS_DATASET)
+        self.assertEqual(first.cursor["window"], 1)
+        self.assertEqual([url.rsplit("/", 1)[-1] for url, _end in calls], ["locations", "search", "payments"])
+        self.assertEqual(calls[2][1], windows[0][1])
+
+        self._budget_clock["t"] += 60
+        second = self._budget_poll(handler, first.cursor, moment, 3)
+        self.assertEqual(second.cursor["phase"], square.BANK_ACCOUNTS_DATASET)
+        self.assertEqual(
+            [url.rsplit("/", 1)[-1] for url, _end in calls[3:]],
+            ["payments", "search", "search"],
+        )
+        self.assertEqual(calls[3][1], windows[1][1])
+
+        self._budget_clock["t"] += 60
+        third = self._budget_poll(handler, second.cursor, moment, 3)
+        self.assertEqual(third.cursor, {})
+        self.assertFalse(third.budget_limited)
+        self.assertEqual(
+            [url.rsplit("/", 1)[-1] for url, _end in calls[6:]],
+            ["bank-accounts", "payouts", "payouts"],
+        )
+        self.assertEqual(sum(url.endswith("/v2/locations") for url, _end in calls), 1)
+        self.assertTrue(any(record.source_record == "ord-1" for record in second.records))
+
+    def test_a_budget_stop_rereads_the_open_customer_page_only(self):
+        calls = []
+
+        def handler(method, url, kwargs):
+            body = kwargs.get("json") or {}
+            calls.append((url, body.get("cursor")))
+            if url.endswith("/v2/locations"):
+                return 200, {"locations": [{"id": "LOC1"}]}, None
+            if url.endswith("/v2/customers/search"):
+                if body.get("cursor") is None:
+                    return 200, {"customers": [{"id": "cust-1"}], "cursor": "next", "count": 2}, None
+                self.assertEqual(body["cursor"], "next")
+                return 200, {"customers": [{"id": "cust-2"}], "count": 2}, None
+            if url.endswith("/v2/payments"):
+                return 200, {"payments": []}, None
+            raise AssertionError(url)
+
+        moment = square.HISTORY_FLOOR + timedelta(days=1)
+        first = self._budget_poll(handler, None, moment, 2)
+        self.assertEqual(first.cursor["phase"], square.CUSTOMERS_DATASET)
+        self.assertEqual(first.cursor["page"], "next")
+        self.assertEqual(first.cursor["accepted"], 1)
+        self._budget_clock["t"] += 60
+        second = self._budget_poll(handler, first.cursor, moment, 2)
+        self.assertEqual(calls[2][0].rsplit("/", 1)[-1], "search")
+        self.assertEqual(calls[2][1], "next")
+        self.assertTrue(any(record.source_record == "cust-2" for record in second.records))
+        self.assertFalse(any(record.source_record == "cust-1" for record in second.records))
+
 
 class PlaidTests(SimpleTestCase):
     def test_syncs_from_an_empty_cursor_and_never_asks_for_balances(self):
@@ -1198,6 +1302,38 @@ class QuickBooksTests(SimpleTestCase):
                 "employee": ["Employee"],
             },
         })
+
+    def test_the_integration_window_stops_the_sweep_and_the_next_poll_continues(self):
+        """The per-integration budget is the same yield as this poller's own cap."""
+        from apps.commondata.collector.budget import RequestBudget
+
+        def handler(method, url, kwargs):
+            query = kwargs["params"].get("query")
+            entity = qbo_query_entity(query)
+            return 200, {"QueryResponse": {entity: [{"Id": entity}]}}, None
+
+        def limited(cursor=None):
+            gate = RequestBudget(host_interval=0, resolver=lambda host: ["192.0.2.10"])
+            token = gate.bind("quickbooks", 2)
+            try:
+                return self._poll(handler, cursor=cursor)
+            finally:
+                gate.unbind(token)
+
+        first, _paused = limited()
+        self.assertFalse(first.failed)
+        self.assertTrue(first.partial)
+        self.assertEqual(
+            [record.dataset for record in first.records],
+            ["recurringtransaction", "customer"],
+        )
+        self.assertEqual(first.cursor, {"index": 2, "start": 1, "sweep": {"customer": ["Customer"]}})
+        second, _paused = limited(first.cursor)
+        self.assertEqual(
+            [record.dataset for record in second.records],
+            ["customertype", "employee"],
+        )
+        self.assertEqual(second.cursor["index"], 4)
 
     def test_the_wall_clock_budget_yields_and_the_next_poll_continues(self):
         calls = []

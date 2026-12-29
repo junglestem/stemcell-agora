@@ -44,9 +44,9 @@
       const remove = document.createElement("button");
       remove.type = "button";
       remove.className = "view-x";
-      remove.title = "Remove";
+      remove.title = "Delete template";
       remove.setAttribute("aria-label", "Delete template: " + item.title);
-      remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+      remove.append(document.getElementById("dashboard-template-delete-icon").content.cloneNode(true));
       node.append(remove);
     }
     return node;

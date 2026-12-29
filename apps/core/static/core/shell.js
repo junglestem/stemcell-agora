@@ -90,14 +90,13 @@
     if (!account.contains(event.target)) account.open = false;
   });
   // One dismissal for every side card: a click off the card's box, in addition to Escape and the Back button.
-  document.querySelectorAll("dialog.shell-detail").forEach(card => {
-    card.addEventListener("click", event => {
-      if (event.target !== card) return;
-      const box = card.getBoundingClientRect();
-      const onCard = event.clientX >= box.left && event.clientX <= box.right
-        && event.clientY >= box.top && event.clientY <= box.bottom;
-      if (!onCard) card.close();
-    });
+  document.addEventListener("click", event => {
+    const card = event.target;
+    if (!card.matches?.("dialog.shell-detail")) return;
+    const box = card.getBoundingClientRect();
+    const onCard = event.clientX >= box.left && event.clientX <= box.right
+      && event.clientY >= box.top && event.clientY <= box.bottom;
+    if (!onCard) card.close();
   });
   document.addEventListener("keydown", event => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -132,8 +131,11 @@
       summary.parentElement.open = true;
     });
   });
-  const detail = document.getElementById("shell-detail");
-  if (detail) {
+  function bindDetail(root) {
+    const detail = root.querySelector("#shell-detail");
+    if (!detail) return;
+    const listeners = new AbortController();
+    const listenerOptions = {signal: listeners.signal};
     const content = detail.querySelector(".shell-detail-content");
     const sectionId = detail.dataset.detailSection || "registry-detail";
     const resultsId = detail.dataset.detailList || "registry-results";
@@ -149,7 +151,7 @@
     });
 
     function sameEdit(session) {
-      return session === editSession;
+      return detail.isConnected && session === editSession;
     }
 
     function sameOpenEdit(session) {
@@ -217,13 +219,16 @@
     // Phase B. One fragment GET from the live list controls, then htmx.process.
     // Throws when the read fails so the caller can retry the GET. Never posts.
     async function refreshList() {
+      if (!detail.isConnected) return;
       const results = document.getElementById(resultsId);
       if (!results) throw new Error("missing detail list");
       const listed = await fetch(listAddress(), { headers: { "HX-Request": "true" }, credentials: "same-origin" });
       if (!listed.ok) throw new Error("list refresh failed");
+      const html = await listed.text();
+      if (!detail.isConnected) return;
       const fresh = document.getElementById(resultsId);
       if (!fresh) throw new Error("missing detail list");
-      fresh.innerHTML = await listed.text();
+      fresh.innerHTML = html;
       activateInserted(fresh);
     }
 
@@ -341,14 +346,14 @@
           event.shiftKey || event.altKey || link.origin !== location.origin) return;
       event.preventDefault();
       loadDetail(link.href, link);
-    });
+    }, listenerOptions);
 
     document.addEventListener("submit", event => {
       const form = event.target;
       if (event.defaultPrevented || !form.matches('form[data-shell-detail][method="get"]')) return;
       event.preventDefault();
       loadDetail(form.action, event.submitter);
-    });
+    }, listenerOptions);
 
     detail.addEventListener("htmx:afterSwap", event => {
       // The tune section drops its poll once the bakeoff leaves 'tuning'. The open list then shows that model.
@@ -366,7 +371,14 @@
       const session = editSession;
       commitSlideOver(form, event.submitter, session).catch(() => offerListRefresh(false, session));
     });
+    document.addEventListener("abos:section-unmount", () => {
+      listeners.abort();
+      pending?.abort();
+    }, {once: true, signal: listeners.signal});
   }
+
+  bindDetail(document);
+  document.addEventListener("abos:section-mount", event => bindDetail(event.target));
 
   const appearanceSettings = document.getElementById("appearance-settings");
   if (!appearanceSettings) return;

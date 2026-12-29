@@ -1,4 +1,6 @@
 (() => {
+  if (document.documentElement.hasAttribute("data-integration-health-bound")) return;
+  document.documentElement.setAttribute("data-integration-health-bound", "");
   function applyFilter(section, updateOptions = false) {
     const filter = section?.querySelector("#health-integration-filter");
     if (!filter) return;

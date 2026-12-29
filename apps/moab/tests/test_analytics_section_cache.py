@@ -91,7 +91,9 @@ class AnalyticsSectionCacheBrowserTests(StaticLiveServerTestCase, RealCommitTest
             browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
             page = browser.new_page()
             page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+            integrations_url = self.live_server_url + reverse("console:partner_integrations")
             page.goto(analytics)
+            page.evaluate("window.__originalDocument = true")
             page.evaluate("""() => {
                 window.__sectionPaints = 0;
                 document.addEventListener("abos:section-painted", () => { window.__sectionPaints += 1; });
@@ -161,6 +163,37 @@ class AnalyticsSectionCacheBrowserTests(StaticLiveServerTestCase, RealCommitTest
             self.assertLess(return_ms, cold_ms)
             print(f"Analytics cold ask {cold_ms:.0f} ms; cached return {return_ms:.0f} ms; section {held_bytes:,} UTF-8 bytes")
 
+            for group, label, destination in (
+                ("Health & Events", "Integration health", reverse("console:integration_health")),
+                ("Configure", "Integrations", reverse("console:partner_integrations")),
+                ("Get Help", "User guide", reverse("core:app_help_view")),
+            ):
+                with self.subTest(destination=label):
+                    paints = page.evaluate("window.__sectionPaints")
+                    link = sidebar.get_by_role("link", name=label, exact=True)
+                    if not link.is_visible():
+                        sidebar.get_by_text(group, exact=True).click()
+                    question.fill("discard this draft")
+                    link.click()
+                    expect(page).to_have_url(self.live_server_url + destination)
+                    expect(link).to_have_attribute("aria-current", "page")
+                    if label == "Integrations":
+                        expect(page.locator("#main [data-section-cache]")).to_have_count(0)
+                        expect(page.locator("#snapshot-schedule")).to_be_visible()
+                        page.wait_for_function("() => window.Alpine?.$data(document.querySelector('[x-data=collectorRunOrder]')).start")
+                        page.go_back()
+                    else:
+                        back.click()
+                    expect(page).to_have_url(analytics)
+                    page.wait_for_function("(n) => window.__sectionPaints > n", arg=paints)
+                    expect(title).to_be_visible()
+                    expect(question).to_have_value("")
+                    expect(github).to_have_attribute("aria-pressed", "true")
+                    self.assertTrue(page.evaluate("window.__originalDocument"))
+            self.assertEqual(page.evaluate("window.__askCount"), 1)
+            self.assertFalse(any(url.rstrip("/").endswith("/monitor/analytics") for url in section_requests))
+
+            paints = page.evaluate("window.__sectionPaints")
             page.locator("#clear-board").click()
             expect(title).to_have_count(0)
             home.click()
@@ -168,7 +201,7 @@ class AnalyticsSectionCacheBrowserTests(StaticLiveServerTestCase, RealCommitTest
             if not back.is_visible():
                 sidebar.get_by_text("Monitor & Manage").click()
             back.click()
-            page.wait_for_function("() => window.__sectionPaints >= 2")
+            page.wait_for_function("(n) => window.__sectionPaints > n", arg=paints)
             expect(page.locator("h3.board-title")).to_have_count(0)
             expect(github).to_have_attribute("aria-pressed", "true")
             self.assertEqual(page.evaluate("window.__askCount"), 1)
@@ -180,9 +213,17 @@ class AnalyticsSectionCacheBrowserTests(StaticLiveServerTestCase, RealCommitTest
             page.get_by_label("Password").fill(PASSWORD)
             page.locator("form.login button[type=submit]").click()
             expect(page).to_have_url(self.live_server_url + "/")
-            page.goto(analytics)
+            page.goto(integrations_url)
+            page.evaluate("window.__legacyDocument = true")
+            sidebar.get_by_text("Monitor & Manage", exact=True).click()
+            back.click()
+            expect(page).to_have_url(analytics)
+            page.wait_for_function("() => !!window.MoabSelection")
+            self.assertTrue(page.evaluate("window.__legacyDocument"))
             expect(page.locator("h3.board-title")).to_have_count(0)
             expect(page.locator("#question")).to_have_value("")
+            page.locator("#open-scope").click()
+            expect(page.locator("#scope-card")).to_be_visible()
             browser.close()
 
     def test_a_returned_board_keeps_its_filter_actions_and_overlay_but_not_an_editor_draft(self):

@@ -1,7 +1,7 @@
 {% extends "core/base.html" %}
 {% load static %}
+{% block csrf_meta %}<meta name="csrf-token" content="{{ csrf_token }}">{% endblock %}
 {% block head %}
-  <meta name="csrf-token" content="{{ csrf_token }}">
   <link rel="stylesheet" href="{% static 'shell/display-themes.css' %}">
   <link rel="stylesheet" href="{% static 'shell/shell.css' %}">
   <link rel="stylesheet" href="{% static 'core/document-upload.css' %}">

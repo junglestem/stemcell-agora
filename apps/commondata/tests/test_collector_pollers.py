@@ -331,21 +331,93 @@ class NodeRedTests(SimpleTestCase):
 
 
 class RenderTests(SimpleTestCase):
-    def test_stages_the_service_and_its_latest_deploy(self):
+    def test_stages_the_service_and_its_deploy(self):
         def handler(method, url, kwargs):
             self.assertEqual(method, "GET")
             if url.endswith("/services"):
-                self.assertEqual(kwargs["params"]["includePreviews"], "false")
+                self.assertEqual(kwargs["params"]["includePreviews"], "true")
                 self.assertEqual(kwargs["params"]["ownerId"], "tea-fixture0001")
+                self.assertEqual(kwargs["params"]["limit"], render.PAGE_SIZE)
                 return 200, [{"cursor": "c1", "service": {
                     "id": "srv-1", "name": "web", "type": "web_service", "ownerId": "tea-fixture0001",
                 }}], None
+            self.assertEqual(kwargs["params"], {"limit": render.PAGE_SIZE})
             return 200, [{"deploy": {"id": "dep-1", "status": "live"}}], None
 
         outcome, _calls = run(render.poll, {"RENDER_API_KEY": "key"}, {"RENDER_OWNER_ID": "tea-fixture0001"}, handler)
         self.assertEqual({record.dataset for record in outcome.records}, {"service", "deploy"})
         self.assertEqual(outcome.records[0].payload["name"], "web")
+        self.assertEqual(outcome.records[1].source_record, "srv-1:dep-1")
+        self.assertEqual(outcome.complete_datasets, frozenset({"service", "deploy"}))
         self.assertTrue(all(record.scope == {"account": "tea-fixture0001"} for record in outcome.records))
+
+    def test_includes_previews_every_deploy_and_services_past_twenty_pages(self):
+        """The old cuts withheld previews, deploys after the first, and page 21 onward."""
+        owner = "tea-fixture0001"
+        services = [
+            {
+                "id": f"srv-{index}",
+                "name": "preview-web" if index == 20 else f"web-{index}",
+                "type": "web_service",
+                "ownerId": owner,
+                "suspended": "not_suspended",
+                "serviceDetails": {"region": "oregon", "url": f"https://srv-{index}.onrender.com"},
+            }
+            for index in range(21)
+        ]
+        history = [
+            {"id": "dep-new", "status": "live", "createdAt": "2026-12-20T00:00:00Z"},
+            {
+                "id": "dep-old", "status": "deactivated", "createdAt": "2026-01-01T00:00:00Z",
+                "finishedAt": "2026-01-01T00:10:00Z", "commit": {"id": "abc123"},
+            },
+        ]
+        service_calls = {"n": 0}
+        deploy_calls = {}
+
+        def handler(method, url, kwargs):
+            self.assertEqual(method, "GET")
+            if url.endswith("/services"):
+                self.assertEqual(kwargs["params"]["includePreviews"], "true")
+                self.assertEqual(kwargs["params"]["limit"], 1)
+                index = service_calls["n"]
+                service_calls["n"] += 1
+                if index >= len(services):
+                    return 200, [], None
+                return 200, [{"cursor": f"c{index}", "service": services[index]}], None
+            service_id = url.rsplit("/services/", 1)[1].split("/deploys", 1)[0]
+            self.assertEqual(kwargs["params"]["limit"], 1)
+            index = deploy_calls.get(service_id, 0)
+            deploy_calls[service_id] = index + 1
+            if service_id != "srv-0" or index >= len(history):
+                return 200, [], None
+            if index == 0:
+                self.assertNotIn("cursor", kwargs["params"])
+            else:
+                self.assertEqual(kwargs["params"]["cursor"], f"d{index - 1}")
+            return 200, [{"cursor": f"d{index}", "deploy": history[index]}], None
+
+        with patch.object(render, "PAGE_SIZE", 1):
+            outcome, calls = run(render.poll, {"RENDER_API_KEY": "key"}, {"RENDER_OWNER_ID": owner}, handler)
+        by_source = {record.source_record: record for record in outcome.records}
+        self.assertEqual(service_calls["n"], 22)
+        self.assertEqual(by_source["srv-20"].payload["name"], "preview-web")
+        self.assertEqual(by_source["srv-0:dep-old"].payload["status"], "deactivated")
+        self.assertEqual(by_source["srv-0:dep-new"].payload["status"], "live")
+        self.assertEqual(len([record for record in outcome.records if record.dataset == "service"]), 21)
+        self.assertEqual(outcome.complete_datasets, frozenset({"service", "deploy"}))
+        self.assertGreater(sum(url.endswith("/services") for _, url, _ in calls), 20)
+
+    def test_a_full_deploy_page_without_a_cursor_does_not_keep_only_the_first(self):
+        def handler(method, url, kwargs):
+            if url.endswith("/services"):
+                return 200, [{"cursor": "c1", "service": {"id": "srv-1", "ownerId": "tea-fixture0001"}}], None
+            return 200, [{"deploy": {"id": "dep-1", "status": "live"}}], None
+
+        with patch.object(render, "PAGE_SIZE", 1):
+            with self.assertRaises(PollError) as caught:
+                run(render.poll, {"RENDER_API_KEY": "key"}, {"RENDER_OWNER_ID": "tea-fixture0001"}, handler)
+        self.assertEqual(caught.exception.error_class, "invalid_response")
 
     def test_a_service_from_another_owner_is_rejected(self):
         def handler(method, url, kwargs):

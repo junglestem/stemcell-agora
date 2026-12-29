@@ -1,10 +1,16 @@
-"""Read-only Render poll: paginated services, then each service's latest deploy.
+"""Read-only Render poll: every service the owner can see, then every deploy of each.
 
-The API key is a bearer token and is not staged. A workspace that exceeds 20 pages fails the poll.
-Every service and deploy is bound to the owner the request asked for. A payload ``ownerId`` that
-names a different owner is rejected.
+The API key is a bearer token and is not staged. Preview services are included.
+Service and deploy pages continue until the API returns a short page. There is no
+page cap. A full page with no cursor, or a cursor that repeats, fails the poll
+instead of stopping early. A request-budget stop is the scheduler's: rows already
+built stay, and the unfinished lists are not retired.
+
+Every service and deploy is bound to the owner the request asked for. A payload
+``ownerId`` that names a different owner is rejected.
 """
 import re
+from urllib.parse import quote
 
 from apps.commondata.collector.errors import PollError
 from apps.commondata.collector.stage import Outcome, Record
@@ -13,7 +19,6 @@ from .common import request_json, require_credentials, require_setting
 
 API = "https://api.render.com/v1"
 PAGE_SIZE = 100
-MAX_PAGES = 20
 OWNER = re.compile(r"[a-z]{2,8}-[a-z0-9]{4,64}")
 SERVICE_DATASET = "service"
 DEPLOY_DATASET = "deploy"
@@ -28,43 +33,62 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         raise PollError("invalid_settings")
     headers = {"Authorization": f"Bearer {credentials['RENDER_API_KEY']}", "Accept": "application/json"}
     records = []
+    services = _pages(http, headers, f"{API}/services", {
+        "ownerId": owner, "includePreviews": "true", "limit": PAGE_SIZE,
+    }, "service", require_cursor=True)
+    for element in services:
+        service = element["service"]
+        service_id = service.get("id")
+        if not isinstance(service_id, str) or not service_id:
+            raise PollError("invalid_response")
+        records.append(_owned(SERVICE_DATASET, service_id, service, owner))
+    for record in list(records):
+        deploys = _pages(
+            http, headers,
+            f"{API}/services/{quote(record.source_record, safe='')}/deploys",
+            {"limit": PAGE_SIZE}, "deploy", require_cursor=False,
+        )
+        seen = set()
+        for element in deploys:
+            deploy = element["deploy"]
+            deploy_id = deploy.get("id") or record.source_record
+            source = f"{record.source_record}:{deploy_id}"
+            if source in seen:
+                raise PollError("invalid_response")
+            seen.add(source)
+            records.append(_owned(DEPLOY_DATASET, source, deploy, owner))
+    return Outcome(records, complete_datasets=DATASETS)
+
+
+def _pages(http, headers, url, params, key, *, require_cursor):
+    """Every wrapped object, following cursors until a short page."""
+    found = []
     seen = set()
     cursor = None
-    for _ in range(MAX_PAGES):
-        params = {"ownerId": owner, "includePreviews": "false", "limit": PAGE_SIZE}
+    while True:
+        query = dict(params)
         if cursor:
-            params["cursor"] = cursor
-        page = request_json(http, "GET", f"{API}/services", headers=headers, params=params)
+            query["cursor"] = cursor
+        page = request_json(http, "GET", url, headers=headers, params=query)
         if not isinstance(page, list):
             raise PollError("invalid_response")
         for element in page:
-            if not isinstance(element, dict) or not isinstance(element.get("service"), dict) or not element.get("cursor"):
+            if not isinstance(element, dict) or not isinstance(element.get(key), dict):
                 raise PollError("invalid_response")
-            if element["cursor"] in seen:
+            marker = element.get("cursor")
+            if marker in (None, ""):
+                if require_cursor:
+                    raise PollError("invalid_response")
+            elif not isinstance(marker, str) or marker in seen:
                 raise PollError("invalid_response")
-            seen.add(element["cursor"])
-            service = element["service"]
-            service_id = service.get("id")
-            if not isinstance(service_id, str) or not service_id:
-                raise PollError("invalid_response")
-            records.append(_owned(SERVICE_DATASET, service_id, service, owner))
+            else:
+                seen.add(marker)
+            found.append(element)
         if len(page) < PAGE_SIZE:
-            break
-        cursor = page[-1]["cursor"]
-    else:
-        raise PollError("too_many")
-    for record in list(records):
-        deploys = request_json(http, "GET", f"{API}/services/{record.source_record}/deploys", headers=headers, params={"limit": 1})
-        if not isinstance(deploys, list):
+            return found
+        cursor = page[-1].get("cursor") if page else None
+        if not isinstance(cursor, str) or not cursor:
             raise PollError("invalid_response")
-        if not deploys:
-            continue
-        deploy = deploys[0].get("deploy") if isinstance(deploys[0], dict) else None
-        if not isinstance(deploy, dict):
-            raise PollError("invalid_response")
-        deploy_id = deploy.get("id") or record.source_record
-        records.append(_owned(DEPLOY_DATASET, f"{record.source_record}:{deploy_id}", deploy, owner))
-    return Outcome(records, complete_datasets=(SERVICE_DATASET,))
 
 
 def _owned(dataset, source, payload, owner):

@@ -1451,6 +1451,78 @@ class SchedulerTests(TestCase):
         dispatch_due(connection, now=self.now, environ=credentials, transport=_Transport(render))
         self.assertEqual(self._visible(domain, node), ["srv-home", "srv-home:dep-home"])
 
+    def test_render_stages_previews_older_deploys_and_pages_past_the_old_cap(self):
+        """A poll past the old 20-page cap stages the preview and the older deploy, and Ask can read both."""
+        from apps.accounts.models import User
+        from apps.moab import document_views, integrations
+        from apps.moab.read_models import staged
+
+        owner = "tea-home"
+        services = [
+            {
+                "id": f"srv-{index}",
+                "name": "preview-web" if index == 20 else f"web-{index}",
+                "type": "web_service",
+                "ownerId": owner,
+                "suspended": "not_suspended",
+                "serviceDetails": {"region": "oregon", "url": f"https://srv-{index}.onrender.com"},
+            }
+            for index in range(21)
+        ]
+        history = [
+            {"id": "dep-new", "status": "live", "createdAt": "2026-12-20T00:00:00Z"},
+            {
+                "id": "dep-old", "status": "deactivated", "createdAt": "2026-01-01T00:00:00Z",
+                "finishedAt": "2026-01-01T00:10:00Z", "commit": {"id": "abc123"},
+            },
+        ]
+        service_calls = {"n": 0}
+        deploy_calls = {}
+
+        def render_api(method, url, kwargs):
+            if url.endswith("/services"):
+                self.assertEqual(kwargs["params"]["includePreviews"], "true")
+                index = service_calls["n"]
+                service_calls["n"] += 1
+                if index >= len(services):
+                    return 200, [], None
+                return 200, [{"cursor": f"c{index}", "service": services[index]}], None
+            service_id = url.rsplit("/services/", 1)[1].split("/deploys", 1)[0]
+            index = deploy_calls.get(service_id, 0)
+            deploy_calls[service_id] = index + 1
+            if service_id != "srv-0" or index >= len(history):
+                return 200, [], None
+            return 200, [{"cursor": f"d{index}", "deploy": history[index]}], None
+
+        node, domain = self._enable("render", {"account": [owner]}, {"RENDER_OWNER_ID": owner})
+        with patch.object(render, "PAGE_SIZE", 1):
+            dispatch_due(
+                connection, now=self.now, environ={"RENDER_API_KEY": "fixture-render-token"},
+                transport=_Transport(render_api),
+            )
+        self.assertGreater(service_calls["n"], 20)
+        self.assertIn("srv-20", self._visible(domain, node))
+        self.assertIn("srv-0:dep-old", self._visible(domain, node))
+        self.assertIn("srv-0:dep-new", self._visible(domain, node))
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT payload->>'name' FROM facts_fact WHERE source_record = 'srv-20'
+            """)
+            self.assertEqual(cursor.fetchone()[0], "preview-web")
+        user = User.objects.get(email="olive@acme.example")
+        with patch.object(staged, "connections", {"moab_ro": connection}), \
+                patch.object(staged.shared, "connections", {"default": connection, "moab_ro": connection}), \
+                patch("django.db.transaction.connections", {"default": connection, "moab_ro": connection}):
+            scope = document_views.scope_for(user)
+            service_rows = {row["source_record"]: row for row in integrations.get("render").read("service", scope).rows}
+            deploy_rows = {row["source_record"]: row for row in integrations.get("render").read("deploy", scope).rows}
+        self.assertEqual(service_rows["srv-20"]["name"], "preview-web")
+        self.assertEqual(service_rows["srv-20"]["region"], "oregon")
+        self.assertEqual(deploy_rows["srv-0:dep-old"]["status"], "deactivated")
+        self.assertEqual(deploy_rows["srv-0:dep-old"]["created_at"], "2026-01-01T00:00:00Z")
+        self.assertEqual(deploy_rows["srv-0:dep-old"]["commit"], "abc123")
+        self.assertEqual(deploy_rows["srv-0:dep-new"]["status"], "live")
+
     def test_cpanel_stages_only_the_bound_account(self):
         node_id, domain = self._enable("cpanel", {"account": "fixtureuser@cp.example.test"}, {
             "CPANEL_HOST": "cp.example.test", "CPANEL_USER": "fixtureuser",

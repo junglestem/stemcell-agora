@@ -1,6 +1,6 @@
 # deploy
 
-The collector stages this data as `deploy`. The first `deploy` object from `raw/list-deploys.txt` (GET /v1/services/{serviceId}/deploys) with limit 1. An empty response adds no deploy.
+The collector stages this data as `deploy`. Each `deploy` object from `raw/list-deploys.txt` (GET /v1/services/{serviceId}/deploys). Pages continue until the API returns a short page. An empty response adds no deploy.
 
 Preferred label: Render deploy
 Synonyms: service deployment, Render rollout

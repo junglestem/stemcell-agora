@@ -89,6 +89,7 @@ class AnalyticsRefreshTests(TestCase):
                 HTTP_HX_REQUEST="true",
             )
             self.assertEqual(polled.status_code, 200, polled.content)
+            self.assertTrue(polled.headers["X-ABOS-Section-Scope"])
             save.assert_not_called()
             chosen = self.client.post(
                 "/monitor/analytics/rerun",

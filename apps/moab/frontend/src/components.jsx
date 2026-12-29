@@ -828,7 +828,7 @@ export const renderers = {
           </abos-dropdown>
         ) : (
           <form className="moab-row" onSubmit={(e) => { e.preventDefault(); choose(draft.trim()); }}>
-            <input type="text" aria-label={props.label} value={draft} maxLength={200} disabled={!change || pending} onChange={(e) => setDraft(e.target.value)} placeholder={`${props.field.replace(/_/g, " ")} is…`} />
+            <input type="text" aria-label={props.label} value={draft} data-section-draft="" maxLength={200} disabled={!change || pending} onChange={(e) => setDraft(e.target.value)} placeholder={`${props.field.replace(/_/g, " ")} is…`} />
             <button type="submit" className="moab-btn" disabled={!change || pending}>Filter</button>
             {current ? <button type="button" className="moab-btn" disabled={!change || pending} onClick={() => choose("")}>Clear</button> : null}
           </form>

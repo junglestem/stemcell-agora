@@ -1,5 +1,7 @@
 // Shared source selection, documents and pinned view controls for the Orient pages.
 (function () {
+  if (!window.MoabBind) return;
+  const signal = window.MoabBind("selector");
   const drawers = [];  // every drawer on the page: the selector, and (#321) the Documents drawer
   const MAX_NAME = 60;  // the longest name a tile may be given (services.MAX_NAME)
   const HOLD_MS = 550, HOLD_SLOP = 4;  // how long a still press on a saved view's label takes to begin a rename, and how far a press may drift and still count as still
@@ -265,7 +267,7 @@
       readPendingOrder = orderHold;
       window.addEventListener("pagehide", () => {
         if (uncommitted()) deliverLatest(true);
-      });
+      }, {signal});
     }
 
     let dragging = null;

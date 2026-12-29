@@ -76,9 +76,9 @@ def shell(request):
     monitor = []
     if moab_visible:
         monitor.extend([
-            link("Analytics", "shell:index", icon="explore", active=on_shell and named in {
+            {**link("Analytics", "shell:index", icon="explore", active=on_shell and named in {
                 "index", "composer", "source", "ask", "rerun",
-            }),
+            }), "section_route": True},
         ])
     monitor.extend([
         link("Programs", "console:programs"),

@@ -4,130 +4,7 @@
 {% block head %}
 {{ block.super }}
 <link rel="stylesheet" href="{% static 'canopy/registry.css' %}">
-{% endblock %}
-{% block pageclass %}analytics-page{% endblock %}
-{% block content %}
-<h1>{{ board_title }}</h1>
-<div id="analytics-refresh" hidden data-beat="{{ refresh_beat }}" hx-get="{% url 'shell:scope_refresh' %}"
-     hx-trigger="every {{ refresh_beat }}s, abos:refocus" hx-swap="none"></div>
-
-  <div id="analytics-results">
-    <section id="pinned-result" class="thread" aria-live="polite" hidden></section>
-    <section id="thread" class="thread" aria-live="polite"></section>
-  </div>
-
-  <div class="dock" id="dock">
-    <div id="status" class="status" role="status"></div>
-    <div class="ask-row">
-    {% if selector or documents %}<ul id="context-tiles" class="ctx-stack" aria-label="Selected context" hidden></ul>{% endif %}
-    {% if selector or documents %}<button type="button" class="scope-button" id="open-scope" aria-label="Scope" aria-haspopup="dialog" aria-controls="scope-card">{% include "core/icon.html" with icon="scope" only %}</button>{% endif %}
-    <form id="ask" class="ask" autocomplete="off" data-url="{% url 'shell:ask' %}" data-clear="{% url 'shell:clear_board' %}" data-rerun="{% url 'shell:rerun' %}" data-pins="{% url 'shell:pin_create' %}" data-vote="{% url 'shell:vote' %}" data-context="{% url 'shell:context' %}" data-templates="{% url 'shell:templates' %}" data-template-import="{% url 'shell:template_import' %}"{% if can_author_templates %} data-author="true"{% endif %} data-history-baseline="{{ history_baseline }}" data-history-limit="{{ history_limit }}">
-      {% if documents.can_upload %}<button type="button" class="add" id="add-document" aria-label="Upload documents" title="Upload documents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>{% endif %}
-      <input id="question" name="question" maxlength="500" placeholder="Question" aria-label="Question">
-      <button type="submit" class="send" aria-label="Ask" title="Ask"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
-    </form>
-    <button id="clear-board" type="button">Clear board</button>
-    <div id="rotation-player" class="rotation-player" data-url="{% url 'moab_settings:preferences' %}"{% if not rotation.pins and not rotation.templates %} hidden{% endif %}>
-      <button type="button" class="rotation-toggle" id="rotation-toggle" data-glyph="play" aria-label="Play" title="Play"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></button>
-    </div>
-    </div>
-  </div>
-
-{% if selector or documents %}
-<dialog id="scope-card" class="shell-detail" aria-labelledby="scope-card-title">
-  <header><form method="dialog"><button type="submit" class="shell-dismiss" data-shell-back aria-label="Back to {{ board_title }}" title="Back to {{ board_title }}">{% include "core/icon.html" with icon="back" only %}</button></form></header>
-  <h2 id="scope-card-title">Scope</h2>
-  {% url 'moab_settings:preferences' as preferences_url %}
-  {% include "core/switch.html" with id="smart-board" label="Smart Board" checked=smart_board_enabled url=preferences_url only %}
-  <p id="smart-board-status" role="status" hidden></p>
-  <div class="rotation-setting">
-    <label for="rotation-seconds">Rotation interval</label>
-    <input id="rotation-seconds" type="number" inputmode="numeric" min="1" max="3600" step="1" value="{{ rotation.seconds }}" data-last="{{ rotation.seconds }}" aria-describedby="rotation-seconds-unit">
-    <span id="rotation-seconds-unit">seconds</span>
-  </div>
-  <div id="scope-options">
-  {% if can_edit_smart_board %}
-  <button type="button" class="shell-ghost" id="edit-smart-board" aria-controls="smart-board-policy"
-          hx-get="{% url 'shell:smart_board_policy' %}" hx-target="#smart-board-policy"
-          hx-sync="#smart-board-policy:drop"{% if not smart_board_enabled %} disabled{% endif %}>Edit policy</button>
-  {% endif %}
-{% if selector %}
-<details class="scope-section" id="scope-apps" open>
-  {% include "shell/_scope_summary.html" with id="selector-integrations-label" label="Apps" only %}
-<div id="selector" class="selector" data-initial-panel="{{ board_panel }}" data-open="true"{% if selector.cap %} data-cap="{{ selector.cap }}"{% endif %}>
-  <div class="selector-clip" id="selector-clip">
-    <div class="selector-assembly">
-      <div id="selector-panel" class="selector-panel" role="group" aria-label="Data sources">
-        <div class="drawer-body">
-
-        <section class="selector-tray">
-        <div class="selector-grid" id="selector-integrations" data-group="integrations" data-order-url="{{ preferences_url }}" role="group" aria-labelledby="selector-integrations-label">
-          <button type="button" id="scope-baseline" data-context="{{ history_baseline }}" class="src scope-baseline"{% if scope_baseline %} aria-current="true" aria-pressed="true"{% else %} aria-pressed="false"{% endif %}>{% include "shell/_scope_icon.html" with mark=abos_mark only %}<span class="src-label">ABOS</span></button>
-          {% for i in selector.integrations %}
-          <button type="button" class="src{% if i.state != 'ready' %} unavail{% endif %}" draggable="{% if i.state == 'ready' %}true{% else %}false{% endif %}" data-key="{{ i.key }}" data-state="{{ i.state }}"{% if i.state != "ready" %} aria-disabled="true"{% endif %} aria-pressed="{{ i.selected|yesno:'true,false' }}" data-hue="{{ i.hue }}"{% if i.demo %} data-demo="true"{% else %} data-default-name="{{ i.default_name }}"{% if i.name_suffix %} data-name-suffix="{{ i.name_suffix }}"{% endif %}{% endif %} title="{{ i.title }}">{% include "shell/_scope_icon.html" with mark=i only %}{% if i.demo %}<span class="demo-overlay" aria-hidden="true">Demo</span>{% endif %}<span class="src-label">{{ i.name }}</span></button>{% endfor %}
-        </div>
-        </section>
-        </div>
-      </div>
-    </div>
-  </div>
-</div>
-</details>
-{% endif %}
-{% if documents %}
-<details class="scope-section" id="scope-documents">
-  {% include "shell/_scope_summary.html" with id="documents-label" label="Documents" only %}
-  {% include "shell/_documents.html" %}
-</details>
-{% endif %}
-<details class="scope-section" id="scope-pins">
-  {% include "shell/_scope_summary.html" with id="pinned-views-label" label="Pinned Views" only %}
-  <div id="pinned-views" class="selector-views" role="group" aria-labelledby="pinned-views-label">
-    {% for v in pins %}{% include "shell/_view_card.html" with v=v rotation_kind=v.rotation_kind %}{% endfor %}
-    {% include "core/empty_state.html" with id="views-empty" hidden=pins icon="dashboard" heading="No saved views" body="Pin a view from an Analytics board to find it here." only %}
-    <template id="pin-card-template">{% include "shell/_view_card.html" with v=None only %}</template>
-  </div>
-</details>
-<details class="scope-section" id="scope-templates">
-  {% include "shell/_scope_summary.html" with id="templates-label" label="Templates" only %}
-  {% if can_author_templates %}
-  {% include "shell/_template_save.html" with nodes=template_nodes only %}
-  {% endif %}
-  <div id="template-views" class="selector-views" role="group" aria-labelledby="templates-label">
-    {% for v in templates %}{% include "shell/_view_card.html" with v=v rotation_kind=v.rotation_kind only %}{% endfor %}
-    {% if can_author_templates %}
-    {% include "core/empty_state.html" with id="templates-empty" hidden=templates icon="dashboard" heading="No templates" body="Save a board as a template to share its layout." only %}
-    {% else %}
-    {% include "core/empty_state.html" with id="templates-empty" hidden=templates icon="dashboard" heading="No templates" body="Templates you can load appear here." only %}
-    {% endif %}
-  </div>
-</details>
-  </div>
-  <section id="smart-board-policy" aria-labelledby="smart-board-policy-title" hidden></section>
-</dialog>
-{% endif %}
-
-  <dialog id="upload-dialog" class="upload-dialog help-viewer" aria-labelledby="upload-title">
-    <section class="upload-panel help-panel" data-url="{% url 'shell:document_upload' %}" data-accept="{{ documents.accept }}" data-refused="{{ documents.refused }}" data-file-limit="{{ documents.limits.file_bytes }}" data-quota-full="{{ documents.quota_full }}">
-      <header class="help-bar">
-        <h2 id="upload-title">Add documents</h2>
-        <button type="button" id="upload-close" class="shell-dismiss" data-shell-back aria-label="Back to {{ board_title }}" title="Back to {{ board_title }}">{% include "core/icon.html" with icon="back" only %}</button>
-      </header>
-      <div class="upload-body">
-        {% include "core/document_upload.html" with accept=documents.accept multiple=True only %}
-        <ul id="upload-results" class="upload-results" aria-live="polite"></ul>
-      </div>
-    </section>
-  </dialog>
-
-<template id="board-stage-back">
-  <button type="button" class="shell-dismiss board-close" data-shell-back aria-label="Back to {{ board_title }}" title="Back to {{ board_title }}">{% include "core/icon.html" with icon="back" only %}</button>
-</template>
-<template id="dashboard-template-delete-icon">{% include "core/icon.html" with icon="trash" only %}</template>
-{{ rotation|json_script:"rotation-state" }}
-{{ query_history|json_script:"query-history" }}
-{{ selected_context|json_script:"selected-context" }}
-{{ templates|json_script:"dashboard-templates" }}
+<script src="{% static 'shell/section-bind.js' %}" defer></script>
 <script src="{% static 'shell/drawers.js' %}" defer></script>
 <script src="{% static 'shell/smart-board.js' %}" defer></script>
 <script src="{% static 'shell/pins.js' %}" defer></script>
@@ -139,25 +16,8 @@
 <script src="{% static 'shell/training.js' %}" defer></script>
 <script src="{% static 'shell/shell.js' %}" defer></script>
 <script src="{% static 'shell/rotation.js' %}" defer></script>
-<template id="answer-feedback">
-  <div class="response-actions">
-    <div class="feedback">
-      <button type="button" class="thumb" data-vote="up" aria-pressed="false" aria-label="Thumbs up">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11v9H3v-9zM7 11l4-8a2 2 0 0 1 2 2v4h6a2 2 0 0 1 2 2.3l-1.3 7A2 2 0 0 1 17.7 20H7"/></svg>
-      </button>
-      <button type="button" class="thumb" data-vote="down" aria-pressed="false" aria-label="Thumbs down">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 13V4h4v9zM17 13l-4 8a2 2 0 0 1-2-2v-4H5a2 2 0 0 1-2-2.3l1.3-7A2 2 0 0 1 6.3 4H17"/></svg>
-      </button>
-    </div>
-  </div>
-  <form class="feedback-form" hidden>
-    <fieldset class="feedback-cats"><legend>How could this answer have been better?</legend>
-      {% for value, label in feedback_categories %}<label><input type="checkbox" name="category" value="{{ value }}"> {{ label }}</label>{% endfor %}
-    </fieldset>
-    <textarea name="text" rows="3" maxlength="2000" placeholder="What did you want, and how did it miss?" aria-label="What did you want, and how did it miss?"></textarea>
-    <p class="feedback-error" role="alert" hidden></p>
-    <div class="feedback-actions"><button type="button" class="feedback-cancel">Skip</button><button type="submit" class="primary feedback-send">Send</button></div>
-  </form>
-</template>
 <script src="{% static 'shell/chart-hover.js' %}" defer></script>
 {% endblock %}
+{% block pageclass %}analytics-page{% endblock %}
+{% block breadcrumb %}{% endblock %}
+{% block content %}{% include "shell/_analytics_section.html" %}{% endblock %}

@@ -1,7 +1,29 @@
 // Analytics conversation and saved views.
 (function () {
   const $ = (id) => document.getElementById(id);
+  if (!$("ask") || !window.MoabBind) return;
+  const signal = window.MoabBind("shell");
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
+
+  // The rendered board is rebuilt from this payload on the next visit. A poll merges
+  // into the payload already held so a refresh keeps the answer's identity.
+  function writeHeld(canvas, payload, merge) {
+    if (!canvas || !payload || !canvas.parentNode) return;
+    let slot = canvas.nextElementSibling;
+    if (!slot || !slot.matches("pre.board-held")) {
+      slot = document.createElement("pre");
+      slot.className = "board-held";
+      slot.hidden = true;
+      canvas.after(slot);
+    }
+    const previous = merge ? readHeld(canvas) : null;
+    try { slot.textContent = JSON.stringify(previous ? { ...previous, ...payload } : payload); } catch { slot.remove(); }
+  }
+  function readHeld(canvas) {
+    const slot = canvas?.nextElementSibling;
+    if (!slot || !slot.matches("pre.board-held")) return null;
+    try { return JSON.parse(slot.textContent); } catch { return null; }
+  }
   const form = $("ask"), input = $("question"), thread = $("thread"), status = $("status");
   const pinnedResult = $("pinned-result");
   const welcome = $("welcome");
@@ -57,7 +79,10 @@
   }
   function interaction() {
     if (window.MoabTraining) return window.MoabTraining.interaction();
-    boardId ??= mintId();
+    if (!boardId) {
+      boardId = form?.getAttribute("data-board-interaction") || mintId();
+      form?.setAttribute("data-board-interaction", boardId);
+    }
     return boardId;
   }
 
@@ -127,7 +152,10 @@
       if (!apply || !xhr.status || boardWrites.size || clearing) return;
       let data;
       try { data = JSON.parse(xhr.responseText); } catch { data = null; }
-      apply(successful ? data : null, xhr.status);
+      const adopted = apply(successful ? data : null, xhr.status);
+      // The canvas declines a poll that a newer filter already superseded.
+      // Writing it anyway would put the older filter back in the cache.
+      if (adopted) writeHeld(driver.closest(".canvas, .board-view, #board-view-canvas"), data, true);
     };
     driver.addEventListener("htmx:configRequest", configure);
     driver.addEventListener("htmx:beforeRequest", before);
@@ -289,15 +317,9 @@
     canvas.replaceWith(stage);
     frame.append(expand, close, canvas);
     stage.append(frame);
-    expand.addEventListener("click", () => presentStage(stage));
-    close.addEventListener("click", () => dismissStage(stage));
     if (kiosk) stage.classList.add("board-stage-active");
     else activateStage(stage);
-    stage.addEventListener("pointerdown", (event) => {
-      if (event.target.closest("input, textarea, select, button, a, abos-dropdown")) return;
-      stage.focus({ preventScroll: true });
-    });
-    if (!kiosk) return;
+    if (!kiosk) { bindStage(stage); return; }
     const rotate = el("div", "board-rotate shell-switch-row");
     rotate.hidden = true;
     const rotateSwitch = el("button", "shell-switch");
@@ -308,8 +330,32 @@
     rotateSwitch.append(el("span", "shell-switch-track"));
     rotate.append(el("span", "", "Rotate pages"), rotateSwitch);
     stage.append(rotate);
+    bindStage(stage);
+  }
+
+  const boundStages = new WeakSet();
+  function bindStage(stage) {
+    if (!stage || boundStages.has(stage)) return;
+    boundStages.add(stage);
+    stage.querySelector(".board-expand")?.addEventListener("click", () => presentStage(stage), {signal});
+    stage.querySelector(".board-close")?.addEventListener("click", () => dismissStage(stage), {signal});
+    stage.addEventListener("pointerdown", (event) => {
+      if (event.target.closest("input, textarea, select, button, a, abos-dropdown")) return;
+      stage.focus({ preventScroll: true });
+    }, {signal});
+    const rotateSwitch = stage.querySelector(".board-rotate .shell-switch");
+    if (!rotateSwitch) return;
+    const rotate = rotateSwitch.closest(".board-rotate");
     let timer = 0;
     const stopRotate = () => { if (timer) clearInterval(timer); timer = 0; };
+    const syncPager = () => {
+      rotate.hidden = Number(stage.querySelector(".moab-board")?.dataset.pages || 1) < 2;
+    };
+    const watch = new MutationObserver(syncPager);
+    watch.observe(stage, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-pages"] });
+    const stop = () => { stopRotate(); watch.disconnect(); };
+    signal.addEventListener("abort", stop);
+    stage.addEventListener("board-unmount", stop, { once: true });
     rotateSwitch.addEventListener("click", () => {
       const on = rotateSwitch.getAttribute("aria-checked") !== "true";
       rotateSwitch.setAttribute("aria-checked", String(on));
@@ -319,13 +365,7 @@
         if (presentedStage() !== stage) return;
         stage.querySelector(".moab-board")?.dispatchEvent(new CustomEvent("board-page", { detail: { delta: 1, wrap: true } }));
       }, ROTATE_MS);
-    });
-    const syncPager = () => {
-      rotate.hidden = Number(stage.querySelector(".moab-board")?.dataset.pages || 1) < 2;
-    };
-    const watch = new MutationObserver(syncPager);
-    watch.observe(stage, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-pages"] });
-    stage.addEventListener("board-unmount", () => { stopRotate(); watch.disconnect(); }, { once: true });
+    }, {signal});
   }
 
   const results = $("analytics-results");
@@ -339,11 +379,12 @@
   if (results) {
     results.addEventListener("scroll", () => {
       if (pinnedResult.hidden) following = atLatest();
-    });
+    }, {signal});
     // Mounted answers can grow after the pending slot has been replaced.
     const resize = new ResizeObserver(followLatest);
     resize.observe(thread);
     resize.observe(results);
+    signal.addEventListener("abort", () => resize.disconnect());
   }
 
   function updateThread(update) {
@@ -369,6 +410,53 @@
     q.appendChild(document.createTextNode(text));
     if (source) q.appendChild(el("span", "q-source", " · " + source));  // the integration this question was scoped to
     return add(q);
+  }
+
+  function bindCorrection(form, info, asked) {
+    const field = form.querySelector("input");
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const text = field?.value.trim();
+      if (!text || !asked) return;
+      const scope = info.integrations
+        ? { integrations: info.integrations.map((item) => item.key) }
+        : { integration: info.integration?.key };
+      if (!scope.integration && !scope.integrations) return;
+      ask(asked, { ...scope, amendment: text, previous: info.summary || "" });
+    }, { signal });
+  }
+
+  function askedOf(article) {
+    const previous = article.previousElementSibling;
+    if (!previous?.classList.contains("q")) return "";
+    const copy = previous.cloneNode(true);
+    copy.querySelectorAll("svg, .q-source").forEach((node) => node.remove());
+    return copy.textContent.trim();
+  }
+
+  function stripActions(root) {
+    root.querySelectorAll(".response-actions, .feedback-form, .pin-control, .expand-control, .shell-ghost").forEach((node) => node.remove());
+  }
+
+  // A restored answer keeps the buttons and the correction form, without the listeners
+  // that were bound when the answer was first drawn.
+  function rebindAnswer(canvas, payload) {
+    const article = canvas.closest("article");
+    if (article && thread.contains(article)) {
+      stripActions(article);
+      const asked = askedOf(article);
+      const form = payload.interpretation && article.querySelector("form.interp-fix");
+      if (form) bindCorrection(form, payload.interpretation, asked);
+      answerActions(payload, article, asked);
+      return;
+    }
+    if (!pinnedResult.contains(canvas) || !window.MoabTemplates) return;
+    stripActions(pinnedResult);
+    window.MoabTemplates.offer(payload, pinnedResult, {
+      pin: pinnedResult.dataset.pin,
+      template: pinnedResult.dataset.template,
+      title: pinnedResult.querySelector("h2")?.textContent || payload.title || "",
+    });
   }
 
   // The interpretation of a generated dashboard (#204): which integration it read, which entities and fields it used, and how it narrowed them, in the schema's own names, so the
@@ -403,14 +491,11 @@
     const fix = el("form", "interp-fix");
     const input = el("input");
     input.type = "text"; input.maxLength = 500; input.placeholder = "Not what you meant? Say what to change"; input.setAttribute("aria-label", "Correct this interpretation");
+    input.setAttribute("data-section-draft", "");
     const send = el("button", "", "Correct");
     send.type = "submit";
     fix.append(input, send);
-    fix.addEventListener("submit", (e) => {
-      e.preventDefault();
-      const text = input.value.trim();
-      if (text && asked) ask(asked, { ...(info.integrations ? { integrations: info.integrations.map((i) => i.key) } : { integration: info.integration.key }), amendment: text, previous: info.summary || "" });
-    });
+    bindCorrection(fix, info, asked);
     card.append(fix);
     return card;
   }
@@ -545,6 +630,7 @@
     updateThread(() => slot.replaceWith(note));
     if (status === "steered" && onBoard) {
       window.MoabCanvas.adopt(onBoard.canvas, data);
+      writeHeld(onBoard.canvas, data, true);
     }
   }
 
@@ -625,9 +711,17 @@
       const binding = bindingFor(payload, options);
       window.MoabCanvas.mount(canvas, payload, {
         checkNow, rerun: rerunFor(binding),
-        poll: binding ? (driver, refresh) => pollAnswer(binding, driver, refresh) : null,
+        poll: binding ? (driver, refresh) => {
+          pollAnswer(binding, driver, refresh);
+          // The driver is created after the snapshot's pollers were marked.
+          // Arm it for the painted catch-up, or start it if that event already ran.
+          if (options?.catchUp) armRestoredPoll(driver);
+        } : null,
+        // The island adopts a filter here, before the next poll. The held copy has to match.
+        accepted: (fresh) => writeHeld(canvas, fresh, true),
       });
     }
+    writeHeld(canvas, payload);
   }
 
   let pinEpoch = 0;
@@ -747,6 +841,12 @@
 
   // Erase clears the conversation and its board state while keeping the selected sources.
   function clear() {
+    // Drop every held copy of this route before the next leave snapshots the zero board.
+    document.dispatchEvent(new CustomEvent("abos:section-forget", {
+      detail: { route: location.pathname + location.search },
+    }));
+    // A closed expanded board can leave its payload beside the replacement canvas.
+    document.querySelectorAll("#board-view pre.board-held").forEach((node) => node.remove());
     window.MoabRotation?.interrupt?.();
     const binding = onBoard?.binding;
     closePin();
@@ -757,6 +857,7 @@
     if (welcome && !welcome.parentNode) thread.appendChild(welcome);
     onBoard = null;  // the board the words could steer is gone with the rest
     boardId = null;  // the next board is a new interaction: whatever the server held open for this one is no longer addressed
+    form?.removeAttribute("data-board-interaction");
     say("");
     if (window.MoabTraining) window.MoabTraining.cleared();
     if (binding) {
@@ -961,19 +1062,19 @@
     const href = link.getAttribute("href");
     if (!href || href.charAt(0) === "#") return;
     holdContext(event, () => { window.location.assign(link.href); });
-  }, true);
+  }, {capture: true, signal});
   document.addEventListener("submit", (event) => {
     const formEl = event.target;
     if (!formEl || formEl === form || !formEl.getAttribute) return;
     const action = (formEl.getAttribute("action") || "").split("?")[0];
     if (!action.endsWith("/logout/")) return;
     holdContext(event, () => { formEl.submit(); });
-  }, true);
+  }, {capture: true, signal});
   window.addEventListener("pagehide", () => {
     // Uncontrolled leave cannot wait. The in-flight save was sent without keepalive, so send the
     // same selection again; unload does not cancel a keepalive request, and an equal seq is idempotent.
     if (uncommitted()) deliverLatest(true);
-  });
+  }, {signal});
   $("context-tiles")?.addEventListener("contextchange", () => {
     const context = contextKeys();
     if (context !== boardContext) {
@@ -996,7 +1097,7 @@
       if (stage) { dismissStage(stage); return; }
     }
     syncKiosk();
-  });
+  }, {signal});
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       const full = document.fullscreenElement;
@@ -1021,7 +1122,7 @@
     if (!stage) return;
     event.preventDefault();
     stage.querySelector(".moab-board")?.dispatchEvent(new CustomEvent("board-page", { detail: event.key === "ArrowRight" ? 1 : -1 }));
-  });
+  }, {signal});
   input.addEventListener("keydown", (e) => {
     if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
@@ -1059,4 +1160,40 @@
   });
   $("clear-board").addEventListener("click", clear);
   document.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", (e) => { e.preventDefault(); ask(c.dataset.q); }));
+
+  // A restored section is painted HTML. Mount the held payloads back into their canvases,
+  // including an open full-screen board, and rebind stages and answer actions. The first
+  // visit has no held payload, so this does nothing.
+  // The canvas poller is mounted from the effect after this script returns. Until the
+  // painted event, a restored driver waits with the other pollers; after it, the driver
+  // catches up itself. An expanded answer asks for `board` on every re-run.
+  let catchingUp = false;
+  document.addEventListener("abos:section-painted", () => { catchingUp = false; }, {signal});
+  function armRestoredPoll(driver) {
+    if (!driver || !window.htmx) return;
+    if (catchingUp) driver.setAttribute("data-section-wait", "");
+    else window.htmx.trigger(driver, "abos:refocus");
+  }
+  let latest = null;
+  const overlay = $("board-view");
+  const overlayCanvas = $("board-view-canvas");
+  const heldNodes = [
+    ...thread.querySelectorAll(".canvas"),
+    ...pinnedResult.querySelectorAll(".board-view"),
+  ];
+  if (overlayCanvas && overlay && !overlay.hidden) heldNodes.push(overlayCanvas);
+  for (const canvas of heldNodes) {
+    if (canvas.classList.contains("board-view") && canvas.parentElement?.closest(".board-view, .canvas")) continue;
+    const payload = readHeld(canvas);
+    if (!payload) continue;
+    catchingUp = true;
+    canvas.replaceChildren();
+    const expanded = canvas.id === "board-view-canvas" && !payload.board;
+    draw(canvas, payload, { board: expanded, catchUp: true });
+    rebindAnswer(canvas, payload);
+    const binding = payload.shape === "board" && !payload.board && thread.contains(canvas) ? bindingFor(payload) : null;
+    if (binding) latest = { canvas, binding };
+  }
+  onBoard = latest;
+  for (const stage of document.querySelectorAll("#analytics-results .board-stage")) bindStage(stage);
 })();

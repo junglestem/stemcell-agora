@@ -8,7 +8,8 @@
 //     show(payload, draw, note) draws the board (draw(canvasElement) mounts it), fail(text) says why it cannot be opened in the frame, and `closed` says the person has closed it meanwhile.
 (function () {
   const screen = document.getElementById("board-view");
-  if (!screen) return;
+  if (!screen || !window.MoabBind) return;
+  const signal = window.MoabBind("board-view");
   const heading = document.getElementById("board-view-title"), meta = document.getElementById("board-view-meta");
   const closeButton = document.getElementById("board-view-close");
   const covered = () => ["thread", "dock"].map((id) => document.getElementById(id)).filter(Boolean);  // what the board is drawn over: the conversation and its question box
@@ -23,6 +24,10 @@
   }
 
   function wipe() {
+    // The held payload sits beside the canvas. Replacing the canvas alone
+    // leaves that payload for the next section snapshot.
+    const held = canvas.nextElementSibling;
+    if (held?.matches("pre.board-held")) held.remove();
     if (window.MoabCanvas) window.MoabCanvas.unmount(canvas);
     const fresh = document.createElement("div");
     fresh.className = "board-screen-canvas";  // not `canvas`: that class is the conversation answers' own, and the page has queries for it
@@ -77,12 +82,21 @@
     };
   }
 
-  closeButton.addEventListener("click", close);
+  // A restored section can still be showing this frame. The markup is open, but this script
+  // starts with no view, so Close and Escape would otherwise do nothing and the dock stays inert.
+  if (!screen.hidden) {
+    current = { token: ++counter, opener: document.getElementById("question") };
+    fit();
+    document.body.classList.add("board-open");
+    for (const node of covered()) node.setAttribute("inert", "");
+  }
+
+  closeButton?.addEventListener("click", close, {signal});
   document.addEventListener("keydown", (event) => {
     if (!current || event.key !== "Escape" || document.body.classList.contains("help-open")) return;
     event.preventDefault();
     close();
-  });
-  window.addEventListener("resize", () => { if (current) fit(); });
+  }, {signal});
+  window.addEventListener("resize", () => { if (current) fit(); }, {signal});
   window.MoabBoardView = { open, close, isOpen: () => current !== null };
 })();

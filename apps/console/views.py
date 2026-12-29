@@ -16,7 +16,6 @@ from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonRespons
 from django.shortcuts import redirect, render
 from django.templatetags.static import static
 from django.urls import reverse
-from django.utils.crypto import salted_hmac
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
@@ -60,6 +59,7 @@ from apps.tenancy import services as tenancy
 from apps.units import services as units
 
 from . import logo_theme
+from .services import section_scope
 from .forms import ContainerEditForm, ContainerForm, CustomerSiteForm, InviteForm, PatternForm, RenameForm, SiteForm, UnitEditForm, UnitForm
 from .logo_theme import MAX_BYTES, LogoImageError, NoUsableColor
 
@@ -142,9 +142,7 @@ def render_htmx_or_redirect(request, template, ctx, fallback_url):
 
 def _section_scope(request):
     """Public comparison tag for the shell, bound to this login and tenant."""
-    tenant = tenancy.deployment_tenant()
-    tenant_id = tenant.pk if tenant else None
-    return salted_hmac("shell.section.scope", f"{request.session.session_key}:{tenant_id}").hexdigest()
+    return section_scope(request)
 
 
 def _render_section(request, page, fragment, context):

@@ -54,7 +54,7 @@
   </div>
 </div>
 <dialog class="shell-detail" id="shell-detail" aria-label="{{ title }} details" data-detail-refresh="{{ results_url }}">
-  <header><form method="dialog"><button type="submit" class="shell-dismiss" aria-label="Close detail">×</button></form></header>
+  <header><form method="dialog"><button type="submit" class="shell-dismiss" data-shell-back aria-label="Back to {{ title }}" title="Back to {{ title }}">{% include "core/icon.html" with icon="back" only %}</button></form></header>
   <div class="shell-detail-content"></div>
 </dialog>
 {% endblock %}

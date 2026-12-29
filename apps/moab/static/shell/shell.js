@@ -285,10 +285,7 @@
     if (kiosk) stage.setAttribute("data-kiosk", "");
     const frame = el("div", "board-stage-frame");
     const expand = svgButton("shell-dismiss board-expand", "Present full screen", EXPAND_PATH);
-    const close = el("button", "shell-dismiss board-close", "×");
-    close.type = "button";
-    close.setAttribute("aria-label", "Close");
-    close.title = "Close (Esc)";
+    const close = document.getElementById("board-stage-back").content.firstElementChild.cloneNode(true);
     canvas.replaceWith(stage);
     frame.append(expand, close, canvas);
     stage.append(frame);

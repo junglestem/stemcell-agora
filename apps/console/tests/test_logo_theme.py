@@ -762,7 +762,7 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                             page.evaluate("(theme) => document.documentElement.dataset.theme = theme", theme)
                             expect(logo.locator(shown)).to_be_visible()
                             expect(logo.locator(hidden)).to_be_hidden()
-                expect(page.get_by_text("227 × 56 px", exact=False)).to_be_visible()
+                expect(page.get_by_text("227 by 56 px", exact=False)).to_be_visible()
                 self.assertEqual(page.evaluate("() => window.__logoSlot"), 1)
                 page.reload()
                 self.assertEqual(227, logo.evaluate("""element => {

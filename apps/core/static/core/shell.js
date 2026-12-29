@@ -89,7 +89,7 @@
   document.addEventListener("click", event => {
     if (!account.contains(event.target)) account.open = false;
   });
-  // One dismissal for every side card: a click off the card's box, in addition to Escape and the plain ×.
+  // One dismissal for every side card: a click off the card's box, in addition to Escape and the Back button.
   document.querySelectorAll("dialog.shell-detail").forEach(card => {
     card.addEventListener("click", event => {
       if (event.target !== card) return;

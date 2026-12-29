@@ -316,6 +316,12 @@ class PartnerIntegrationTests(TestCase):
         self.assertNotContains(production, "QuickBooks Demo")
         self.assertContains(demo, "QuickBooks Demo")
         self.assertContains(self.client.get(self.url), "QuickBooks Demo")
+        # Capture health lists enabled connections. Exercise the post-onboarding state.
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration SET enabled = true
+                WHERE integration_key IN ('quickbooks', 'quickbooks_demo')
+            """)
         health = self.client.get(reverse("console:integration_health"))
         self.assertContains(health, '<option value="quickbooks">QuickBooks</option>', html=True)
         self.assertContains(health, '<option value="quickbooks_demo">QuickBooks Demo</option>', html=True)

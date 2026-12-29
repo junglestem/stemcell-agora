@@ -8,7 +8,7 @@
         <form method="post" action="{% url 'intake:delete_document' intake_record.token document.id %}">
           {% csrf_token %}
           <input type="hidden" name="return_to_admin" value="1">
-          {% include "core/delete_button.html" with object_name=document.name kind="document" small=True only %}
+          {% include "core/delete_button.html" with object_name=document.name kind="document" only %}
         </form>
       {% endif %}
     </div>

@@ -3044,6 +3044,12 @@ class DismissGlyphContractTests(SimpleTestCase):
         self.assertNotIn(".doc-x", css)
         self.assertNotIn(".doc-x", form)
         self.assertNotIn("button.intake-delete", form)
+        self.assertIn(":is(.abos-delete, .abos-remove).view-x", css)
+        view_hit = css.split(":is(.abos-delete, .abos-remove).view-x {", 1)[1].split("}", 1)[0]
+        self.assertIn("width: 16px", view_hit)
+        self.assertIn("height: 16px", view_hit)
+        self.assertIn("min-width: 16px", view_hit)
+        self.assertIn("min-height: 16px", view_hit)
         block = css.split(".view-x:is(:hover, :focus-visible, :active) {", 1)[1].split("}", 1)[0]
         self.assertIn("border:0", block)
         self.assertIn("outline:none", block)
@@ -3088,7 +3094,7 @@ class DismissGlyphContractTests(SimpleTestCase):
         from django.conf import settings
 
         for path, selector in (
-            ("apps/moab/static/shell/shell.css", ".src.doc > .abos-delete"),
+            ("apps/moab/static/shell/shell.css", ".doc-grid:not(.document-list) .src.doc > .abos-delete"),
             ("apps/intake/static/intake/form.css", ".intake-documents .abos-delete"),
         ):
             css = Path(settings.BASE_DIR, path).read_text()

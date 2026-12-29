@@ -138,7 +138,9 @@
 .view.dragging { opacity:.35; }
 .view.dropmark { border-color:var(--accent); }
 .selector-views .view.dropmark { border-color:var(--text); }
-.view-x { flex: none; width: 16px; height: 16px; min-height: 16px; padding: 0; border: 0; border-radius: 0; box-shadow: none; outline: none; appearance: none; background: transparent; color: var(--muted); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+/* Compact pin/template cards keep a 16px target. Compound selectors beat the shared 28px rule that loads after this sheet. */
+.view-x,
+:is(.abos-delete, .abos-remove).view-x { flex: none; width: 16px; height: 16px; min-width: 16px; min-height: 16px; padding: 0; border: 0; border-radius: 0; box-shadow: none; outline: none; appearance: none; background: transparent; color: var(--muted); display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .view-x:is(:hover, :focus-visible, :active) { border:0; background:transparent; box-shadow:none; outline:none; color:var(--text); }
 
 /* the interpretation card (#204): which integration, entities and fields a generated dashboard used, with a way to correct it */
@@ -538,9 +540,9 @@ body.help-open { overflow:hidden; }
 .doc-fold { fill:var(--bubble); stroke:var(--field-line); stroke-width:1; stroke-linejoin:round; }
 .doc-band { fill:var(--doc-hue); }
 .doc-type { fill:var(--panel); font:700 7.4px/1 var(--font-ui); letter-spacing:.03em; }
-/* Document tiles keep a 44px target. Glyph size stays on the shared control. */
-.src.doc > .abos-delete,
-.src.doc > form .abos-delete {
+/* Compact document tiles keep a 44px target. The admin vertical list is Standard (shared 28px). Glyph size stays on the shared control. */
+.doc-grid:not(.document-list) .src.doc > .abos-delete,
+.doc-grid:not(.document-list) .src.doc > form .abos-delete {
   flex: none;
   width: 44px;
   height: 44px;

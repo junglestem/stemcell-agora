@@ -111,10 +111,25 @@ EXPOSURE_CASES = (
          "task": ("tasks", {"node": "pve", "type": "qmstart", "status": "OK", "start_time": 100, "upid": "old-task"}),
      }),
     ("porkbun", {"PORKBUN_API_KEY": "test-id", "PORKBUN_SECRET_API_KEY": "test-secret"}, {}, {}, {
-        "/api/json/v3/domain/listAll": {"status": "SUCCESS", "domains": [{"domain": "shop.test"}]},
+        "/api/json/v3/domain/listAll": {"status": "SUCCESS", "domains": [
+            {"domain": "shop.test", "labels": [{"name": "production"}]},
+        ]},
         "/api/json/v3/dns/retrieve/shop.test": (403, {"code": "API_ACCESS_DISABLED"}),
+        "/api/json/v3/domain/getNs/shop.test": {"status": "SUCCESS", "ns": ["ns1.porkbun.com"]},
+        "/api/json/v3/domain/getUrlForwarding/shop.test": {"status": "SUCCESS", "forwards": []},
+        "/api/json/v3/email/getForwards/shop.test": {"status": "SUCCESS", "forwards": [], "dnsConfigured": True},
+        "/api/json/v3/domain/getGlue/shop.test": {"status": "SUCCESS", "glue": [], "hosts": []},
+        "/api/json/v3/dns/getDnssecRecords/shop.test": {"status": "SUCCESS", "records": {}},
+        "/api/json/v3/ssl/retrieve/shop.test": {"status": "SUCCESS", "certificatechain": "chain", "publickey": "public"},
     }, {
         "dns_access": ("dns_access", {"domain": "shop.test", "api_access": False}),
+        "domain": ("domain", {"domain": "shop.test", "labels": '[{"name": "production"}]'}),
+        "nameservers": ("nameservers", {"domain": "shop.test", "nameservers": '["ns1.porkbun.com"]'}),
+        "url_forwarding": ("url_forwarding", {"domain": "shop.test", "forwards": "[]"}),
+        "email_forwarding": ("email_forwarding", {"domain": "shop.test", "dns_configured": True}),
+        "glue": ("glue", {"domain": "shop.test", "glue": "[]"}),
+        "dnssec": ("dnssec", {"domain": "shop.test", "records": "{}"}),
+        "ssl_bundle": ("ssl_bundle", {"domain": "shop.test", "certificate_chain": "chain"}),
     }),
     ("grafana", {"GRAFANA_READ_TOKEN": "test-token"}, {"GRAFANA_URL": "https://grafana.example.test"},
      {}, {

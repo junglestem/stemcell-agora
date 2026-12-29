@@ -443,6 +443,7 @@ class HeartbeatSchedulerTests(TestCase):
             return outcome
 
         registry = {key: SimpleNamespace(poll=poll)}
+        captured = set(poller.DATASETS) - getattr(poller, "DIAGNOSTIC_DATASETS", set())
         cycle(connection, now=self.now, environ={}, registry=registry)
 
         for _ in range(3):
@@ -458,7 +459,7 @@ class HeartbeatSchedulerTests(TestCase):
                     WHERE e.integration_key = %s AND f.observed_at = %s AND e.dataset <> '_attempt'
                     ORDER BY e.dataset
                 """, (key, at))
-                self.assertEqual(cursor.fetchall(), [("dns_record", "ditto"), ("domain", "ditto")])
+                self.assertEqual(cursor.fetchall(), [(dataset, "ditto") for dataset in sorted(captured)])
 
     def test_config_change_during_credential_resolution_refuses_the_prepared_poll(self):
         self._only()

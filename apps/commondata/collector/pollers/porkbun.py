@@ -1,4 +1,4 @@
-"""Read-only Porkbun poll. Both reads are POSTs; the key pair is in the request body and is never staged.
+"""Read-only Porkbun poll. Request credentials and TLS private keys are never staged.
 
 Every record type in a retrieve response is staged. A domain whose DNS is not local, or whose API
 access is disabled, is staged as a domain and its zone is not requested.
@@ -6,7 +6,7 @@ access is disabled, is staged as a domain and its zone is not requested.
 import re
 from urllib.parse import quote
 
-from apps.commondata.collector.errors import PollError
+from apps.commondata.collector.errors import PollError, propagate_throttle
 from apps.commondata.collector.http import status_error
 from apps.commondata.collector.stage import Outcome, Record
 
@@ -19,7 +19,18 @@ ACCESS_DISABLED = "API_ACCESS_DISABLED"
 ERROR_CODE = re.compile(r"[A-Z][A-Z0-9_]{2,63}")
 REJECTED = ("INVALID_API", "API_KEY_", "INVALID_USER")
 NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
-DATASETS = frozenset({"domain", "dns_access", "dns_record"})
+DOMAIN_READS = (
+    ("nameservers", "/domain/getNs"),
+    ("url_forwarding", "/domain/getUrlForwarding"),
+    ("email_forwarding", "/email/getForwards"),
+    ("glue", "/domain/getGlue"),
+    ("dnssec", "/dns/getDnssecRecords"),
+    ("ssl_bundle", "/ssl/retrieve"),
+)
+DATASETS = frozenset({
+    "domain", "dns_access", "dns_record", "nameservers", "url_forwarding",
+    "email_forwarding", "glue", "dnssec", "ssl_bundle",
+})
 
 DOMAIN_DATASET = "domain"
 DNS_ACCESS_DATASET = "dns_access"
@@ -54,13 +65,33 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
             if not isinstance(record, dict):
                 raise PollError("invalid_response")
             records.append(Record(DNS_RECORD_DATASET, f"{name}:{record.get('type')}:{record.get('name')}:{index}", record, snapshot=True))
-    return Outcome(records)
+    for item in domains:
+        name = item["domain"].lower()
+        for dataset, route in DOMAIN_READS:
+            pause(PACE_SECONDS)
+            try:
+                payload = _post(http, f"{route}/{quote(name, safe='')}", auth, tolerate=ACCESS_DISABLED)
+            except PollError as exc:
+                propagate_throttle(exc)
+                records.append(Record(dataset, name, state="failed", error_class=exc.error_class))
+                continue
+            if payload is None:
+                records.append(Record(dataset, name, {"domain": name, "api_access": False}, snapshot=True))
+                continue
+            if dataset == "ssl_bundle":
+                payload = {key: payload[key] for key in ("certificatechain", "publickey") if key in payload}
+            else:
+                payload = {key: value for key, value in payload.items() if key not in auth}
+                # Transport identifiers change on every call.
+                payload.pop("requestId", None)
+            records.append(Record(dataset, name, {**payload, "domain": name, "api_access": True}, snapshot=True))
+    return Outcome(records, partial=any(record.state == "failed" for record in records))
 
 
 def _domains(http, auth):
     rows, seen, external, start = [], set(), set(), 0
     while True:
-        payload = _post(http, "/domain/listAll", auth, extra={"start": start})
+        payload = _post(http, "/domain/listAll", auth, extra={"start": start, "includeLabels": "yes"})
         page = payload.get("domains")
         if not isinstance(page, list) or len(page) > PAGE_SIZE:
             raise PollError("invalid_response")

@@ -2826,23 +2826,55 @@ class GoDaddyTests(SimpleTestCase):
 
 
 class PorkbunTests(SimpleTestCase):
-    def test_skips_external_zones_and_stages_every_record_type(self):
+    def test_wide_poll_keeps_labels_zones_and_per_domain_reads(self):
+        responses = {
+            "/domain/getNs": {"ns": ["ns1.example.test"]},
+            "/domain/getUrlForwarding": {"forwards": [{"location": "https://example.test"}]},
+            "/email/getForwards": {"forwards": [], "dnsConfigured": False},
+            "/domain/getGlue": {"glue": [{"host": "ns1.example.test", "v4": ["192.0.2.1"], "v6": []}]},
+            "/dns/getDnssecRecords": {"records": {"1234": {"keyTag": "1234", "digest": "digest"}}},
+            "/ssl/retrieve": {"certificatechain": "public chain", "publickey": "public key", "privatekey": "tls-material"},
+        }
+        labels = [{"id": "1", "name": "production"}]
+        zone = [{"type": kind, "name": "local.test", "content": "data"} for kind in ("NS", "TXT", "CAA")]
+
         def handler(method, url, kwargs):
             self.assertEqual(method, "POST")
-            if url.endswith("/domain/listAll"):
+            path = url.removeprefix(porkbun.HOST)
+            if path == "/domain/listAll":
+                self.assertEqual(kwargs["json"]["includeLabels"], "yes")
                 return 200, {"status": "SUCCESS", "domains": [
-                    {"domain": "local.test", "status": "ACTIVE", "notLocal": 0},
+                    {"domain": "local.test", "status": "ACTIVE", "notLocal": 0, "labels": labels},
                     {"domain": "external.test", "status": "ACTIVE", "notLocal": 1},
+                    {"domain": "disabled.test", "status": "ACTIVE", "notLocal": 0},
                 ]}, None
-            self.assertIn("/dns/retrieve/local.test", url)
-            self.assertNotIn("external.test", url)
-            return 200, {"status": "SUCCESS", "records": [{"type": "NS", "name": "local.test", "content": "ns1"}]}, None
+            route, domain = path.rsplit("/", 1)
+            if domain == "disabled.test":
+                return 403, {"code": "API_ACCESS_DISABLED"}, None
+            if route == "/dns/retrieve":
+                self.assertEqual(domain, "local.test")
+                return 200, {"status": "SUCCESS", "records": zone}, None
+            return 200, {"status": "SUCCESS", **responses[route]}, None
 
         outcome, calls = run(porkbun.poll, {"PORKBUN_API_KEY": "key", "PORKBUN_SECRET_API_KEY": "secret"}, {}, handler)
+        self.assertFalse(outcome.partial)
+        rows = {(record.dataset, record.source_record): record for record in outcome.records}
+        self.assertEqual(rows["domain", "local.test"].payload["labels"], labels)
+        self.assertEqual(rows["dns_access", "disabled.test"].payload["api_access"], False)
+        self.assertEqual([record.payload for record in outcome.records if record.dataset == "dns_record"], zone)
+        self.assertNotIn(porkbun.HOST + "/dns/retrieve/external.test", urls(calls))
+        for dataset, route in porkbun.DOMAIN_READS:
+            for domain in ("local.test", "external.test"):
+                self.assertIn(f"{porkbun.HOST}{route}/{domain}", urls(calls))
+                record = rows[dataset, domain]
+                self.assertEqual(record.state, "settled")
+                for field, value in responses[route].items():
+                    if field != "privatekey":
+                        self.assertEqual(record.payload[field], value)
+            self.assertFalse(rows[dataset, "disabled.test"].payload["api_access"])
         dumped = json.dumps([record.payload for record in outcome.records])
+        self.assertNotIn("tls-material", dumped)
         self.assertNotIn("secret", dumped)
-        self.assertTrue(any(record.payload.get("type") == "NS" for record in outcome.records))
-        self.assertFalse(any("external.test" in url for url in urls(calls) if "/dns/" in url))
 
 
 class UniFiTests(SimpleTestCase):

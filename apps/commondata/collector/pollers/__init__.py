@@ -26,6 +26,7 @@ REGISTRY = {
     "porkbun": porkbun,
     "proxmox": proxmox,
     "quickbooks": quickbooks,
+    "quickbooks_demo": quickbooks,
     "render": render,
     "square": square,
     "unifi_home": unifi_home,

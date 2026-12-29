@@ -35,7 +35,7 @@ from apps.commondata.collector.heartbeat import (
 )
 from apps.commondata.collector.http import Http
 from apps.commondata.collector.pollers import DEFAULT_RUN_ORDER
-from apps.commondata.collector.pollers.qbo_auth import CLIENT_ENV, KEY_ENV
+from apps.commondata.collector.pollers.qbo_auth import CLIENT_ENV, INTEGRATION_KEYS, KEY_ENV
 from apps.commondata.collector.project import guard, guard_text, secret_values
 from apps.commondata.collector.stage import Outcome, Record, stage_records
 
@@ -676,7 +676,7 @@ def _finish_entry(ctx, launched, finished):
                     decision = _claim_entry(ctx, mark)
                 if decision != "ran":
                     return decision
-                if key == "quickbooks" and poll_connection is connection:
+                if key in INTEGRATION_KEYS and poll_connection is connection:
                     read = _run_entry(ctx, invoke)
                 else:
                     read = None
@@ -738,7 +738,10 @@ def warm_boundary(connection, target, environ, warmed, wall=None):
 def _cached_credentials(connection, row, environ, warmed):
     """``(kind, payload)`` for this integration. ``warmed`` remembers the pair for the wake."""
     key = row["key"]
-    names = (*CLIENT_ENV, KEY_ENV) if key == "quickbooks" else row["credential_env"]
+    names = (*CLIENT_ENV, KEY_ENV) if key in INTEGRATION_KEYS else row["credential_env"]
+    if key == "quickbooks_demo":
+        # OAuth app credentials must be stored for the sandbox connection.
+        environ = {KEY_ENV: environ.get(KEY_ENV, "")}
     cache_key = (key, row.get("revision"), tuple(names))
     if warmed is not None and cache_key in warmed:
         return warmed[cache_key]
@@ -1008,7 +1011,7 @@ def _run_entry(ctx, invoke):
 def _poll_connection(ctx):
     """Keep QuickBooks token rotation independently committed during a dispatch."""
     connection = ctx["connection"]
-    if ctx["row"]["key"] != "quickbooks" or ctx["caller_atomic"]:
+    if ctx["row"]["key"] not in INTEGRATION_KEYS or ctx["caller_atomic"]:
         yield connection
         return
     # Token refresh must commit before QuickBooks reads the data API, and its
@@ -1073,7 +1076,8 @@ def _bound_poll(ctx, poll_connection):
         "prober": ctx["prober"],
         "target_scope": row["target_scope"],
     }
-    if row["key"] == "quickbooks":
+    if row["key"] in INTEGRATION_KEYS:
+        kwargs["integration_key"] = row["key"]
         kwargs["connection"] = poll_connection
         kwargs["org_node_id"] = row["org_node_id"]
         kwargs["rbac_domain"] = row["rbac_domain"]

@@ -8,7 +8,7 @@ from django.db import DatabaseError, connections
 from django.db.utils import ConnectionDoesNotExist
 
 from apps.commondata.collector.errors import PollError
-from apps.commondata.collector.pollers.qbo_auth import KEY_ENV, cipher, validate
+from apps.commondata.collector.pollers.qbo_auth import INTEGRATION_KEYS, KEY_ENV, cipher, validate
 
 
 class Command(BaseCommand):
@@ -16,8 +16,9 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--database", default="agora_collector")
+        parser.add_argument("--integration-key", choices=sorted(INTEGRATION_KEYS), default="quickbooks")
 
-    def handle(self, *, database, **options):
+    def handle(self, *, database, integration_key, **options):
         if sys.stdin.isatty():
             raise CommandError("Pipe the Moab token row to stdin")
         try:
@@ -42,11 +43,11 @@ class Command(BaseCommand):
                 cursor.execute("""
                     INSERT INTO collector_secret.oauth_token (integration_key, ciphertext)
                     SELECT integration_key, %s FROM public.collector_integration
-                    WHERE integration_key = 'quickbooks'
+                    WHERE integration_key = %s
                       AND COALESCE(settings->>'QBO_ENVIRONMENT', 'sandbox') = %s
                       AND %s || '-' || (settings->>'QBO_REALM_ID') = %s
                     ON CONFLICT (integration_key) DO NOTHING
-                """, (ciphertext, environment, environment, pair["system"]))
+                """, (ciphertext, integration_key, environment, environment, pair["system"]))
                 if cursor.rowcount != 1:
                     raise CommandError(
                         f"Seed refused: {environment} realm does not match or a token row already exists"

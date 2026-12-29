@@ -234,7 +234,7 @@ class _EntityRefused(Exception):
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None, connection=None,
-         org_node_id=None, rbac_domain=None):
+         org_node_id=None, rbac_domain=None, integration_key="quickbooks"):
     realm = setting(settings, "QBO_REALM_ID")
     if not realm:
         raise NotConfigured()
@@ -246,7 +246,8 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         raise PollError("refused_environment")
     resume_index, resume_start, sweep, open_ids, trusted, resume_rates = _resume(state_cursor)
     try:
-        pair = access_pair(connection, credentials, realm, now, http, environment=environment)
+        pair = access_pair(connection, credentials, realm, now, http, environment=environment,
+                           integration_key=integration_key)
     except BudgetExhausted:
         # The window was already spent. Keep the page this sweep still owes.
         return _stopped([], resume_index, resume_start, sweep, open_ids, [], trusted, set(), {}, None)
@@ -326,7 +327,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                 if entity in ALL_STATUS_ENTITIES:
                     open_ids.extend(record.source_record for record in page)
                 changed, same = _split_known(
-                    connection, org_node_id, rbac_domain, entity, page, secrets,
+                    connection, org_node_id, rbac_domain, entity, page, secrets, integration_key,
                 )
                 records.extend(changed)
                 if eliding:
@@ -1031,7 +1032,7 @@ def _remember_same(elided, entity, records):
     elided.setdefault(entity.lower(), set()).update(record.source_record for record in records)
 
 
-def _split_known(connection, org_node_id, rbac_domain, entity, records, secrets):
+def _split_known(connection, org_node_id, rbac_domain, entity, records, secrets, integration_key):
     """Rows whose guarded payload already matches the stored fact, and the rest.
 
     No connection, no org, or an empty page: everything is new. The comparison
@@ -1047,12 +1048,12 @@ def _split_known(connection, org_node_id, rbac_domain, entity, records, secrets)
             FROM public.facts_record_current c
             JOIN public.facts_fact f ON f.id = c.fact_id
             JOIN public.facts_endpoint e ON e.id = c.endpoint_id
-            WHERE e.integration_key = 'quickbooks'
+            WHERE e.integration_key = %s
               AND e.dataset = %s
               AND e.org_node_id = %s
               AND e.rbac_domain = %s
               AND c.source_record = ANY(%s)
-        """, (dataset, org_node_id, rbac_domain, ids))
+        """, (integration_key, dataset, org_node_id, rbac_domain, ids))
         stored = {source: payload for source, payload in cursor.fetchall()}
     changed, same = [], []
     for record in records:

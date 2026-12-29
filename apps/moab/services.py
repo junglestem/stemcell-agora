@@ -31,12 +31,14 @@ from .model_registry import (
 _DISPLAY_NAMES = {
     "analytics": "Google Analytics", "github": "GitHub", "godaddy": "GoDaddy",
     "homeassistant": "Home Assistant", "grafana": "Grafana", "quickbooks": "QuickBooks",
+    "quickbooks_demo": "QuickBooks",
     "plaid_demo": "Plaid", "unifi_home": "UniFi",
 }
 INTEGRATION_NAMES = {key: _DISPLAY_NAMES.get(key, key.title()) for key in collector_datasets()}
 
 
-ICON_NAMES = {"godaddy": "domains", "porkbun": "registrar", "unifi_home": "unifi", "plaid_demo": "plaid"}
+ICON_NAMES = {"godaddy": "domains", "porkbun": "registrar", "unifi_home": "unifi", "plaid_demo": "plaid",
+              "quickbooks_demo": "quickbooks"}
 ON_DARK_ICONS = {"square", "github", "render", "godaddy", "plaid", "plaid_demo", "proxmox"}
 
 

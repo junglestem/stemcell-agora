@@ -26,6 +26,7 @@ INTEGRATIONS = (
     ("grafana", ("GRAFANA_READ_TOKEN",), ("GRAFANA_URL",), "operations"),
     ("websites", (), (), "operations"),
     ("quickbooks", ("QBO_CLIENT_ID", "QBO_CLIENT_SECRET", "COLLECTOR_VAULT_KEY"), ("QBO_REALM_ID", "QBO_ENVIRONMENT", "QBO_TIME_ZONE"), "finance"),
+    ("quickbooks_demo", ("QBO_CLIENT_ID", "QBO_CLIENT_SECRET", "COLLECTOR_VAULT_KEY"), ("QBO_REALM_ID", "QBO_ENVIRONMENT", "QBO_TIME_ZONE"), "finance"),
     # GA4. The property list and the service-account key are not seeded. The row stays disabled
     # until an operator sets GA_PROPERTY_IDS and the key path.
     ("analytics", ("GOOGLE_APPLICATION_CREDENTIALS",), ("GA_PROPERTY_IDS",), "sales_marketing"),
@@ -36,6 +37,7 @@ DEFAULT_SETTINGS = {
 }
 SCOPE_SETTINGS = {
     "quickbooks": ("account", "QBO_REALM_ID"),
+    "quickbooks_demo": ("account", "QBO_REALM_ID"),
     "plaid": ("account", "PLAID_ITEM_ID"),
     "plaid_demo": ("account", "PLAID_ITEM_ID"),
     "square": ("site", "SQUARE_LOCATION_IDS"),
@@ -127,9 +129,11 @@ class Command(BaseCommand):
                 document = settings_document(names, values)
                 if key == "plaid_demo":
                     document["PLAID_ENVIRONMENT"] = "sandbox"
+                if key == "quickbooks_demo":
+                    document = {"QBO_ENVIRONMENT": "sandbox", "QBO_REALM_ID": "9341458600290816"}
                 if key == "websites":
                     document = {**document, "sites": seed_rows()}
-                cadence_mode = "manual" if key == "plaid_demo" else "auto"
+                cadence_mode = "manual" if key in {"plaid_demo", "quickbooks_demo"} else "auto"
                 cursor.execute("""
                     INSERT INTO public.collector_integration
                         (integration_key, enabled, cadence_seconds, cadence_mode, org_node_id, rbac_domain,

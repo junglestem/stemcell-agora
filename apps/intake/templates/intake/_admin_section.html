@@ -1,0 +1,12 @@
+{% load static %}
+<div data-shell-section data-section-cache data-section-query data-section-class="intake-admin-list" data-section-styles="{% static 'intake/form.css' %}" data-section-title="Client intakes" data-section-scope="{{ section_scope }}" data-section-ttl="{{ section_ttl }}" hx-history="false">
+  <nav class="shell-crumbs crumbs" aria-label="Breadcrumb">/ {{ shell_current.trail }}</nav>
+  {% include "intake/_admin_heading.html" %}
+  <div id="intake-list-body">
+    {% include "intake/_admin_list_body.html" %}
+  </div>
+  {% if refresh_url %}
+  <div hidden hx-get="{{ refresh_url }}" hx-target="#intake-list-body"
+       hx-trigger="every 30s [!document.querySelector('#intake-list-body :focus')], abos:refocus"></div>
+  {% endif %}
+</div>

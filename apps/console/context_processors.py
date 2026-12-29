@@ -52,10 +52,11 @@ def shell(request):
     tier, _ = access.access_resolver().access_for(user.pk)
     current = request.path_info
 
-    def link(label, route, *args, active=None, icon="file"):
+    def link(label, route, *args, active=None, icon="file", section_query=False):
         url = reverse(route, args=args, urlconf="config.urls")
         return {"label": label, "url": url, "icon": icon,
-                "active": current == url or (active is not None and active)}
+                "active": current == url or (active is not None and active),
+                "section_route": section_query, "section_query": section_query}
 
     def group(label, children, icon):
         return {"label": label, "children": children, "icon": icon,
@@ -119,7 +120,7 @@ def shell(request):
             "canopy_thresholds", "set_threshold", "legacy_set_threshold",
         }))
     if canopy_visible or ctx.get("can_see_sites"):
-        health.append(link("Business events", "notifications:events", icon="flag"))
+        health.append(link("Business events", "notifications:events", icon="flag", section_query=True))
     if canopy_visible:
         health.append(group("Notifications", [
             link("Targets", "canopy_targets", icon="target", active=named in {
@@ -170,7 +171,7 @@ def shell(request):
             configure.append({"label": "Style guide", "url": guide_url, "active": current == guide_url})
         if django_apps.is_installed("apps.intake"):
             configure.append(link(
-                "Client intakes", "intake:admin_list",
+                "Client intakes", "intake:admin_list", section_query=True,
                 active=match.view_name in {"intake:admin_detail", "intake:admin_start"},
             ))
     if configure:

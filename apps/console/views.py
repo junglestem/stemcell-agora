@@ -59,7 +59,7 @@ from apps.tenancy import services as tenancy
 from apps.units import services as units
 
 from . import logo_theme
-from .services import section_scope
+from .services import render_section, section_scope
 from .forms import ContainerEditForm, ContainerForm, CustomerSiteForm, InviteForm, PatternForm, RenameForm, SiteForm, UnitEditForm, UnitForm
 from .logo_theme import MAX_BYTES, LogoImageError, NoUsableColor
 
@@ -140,23 +140,9 @@ def render_htmx_or_redirect(request, template, ctx, fallback_url):
     return render(request, template, ctx) if is_htmx(request) else redirect(fallback_url)
 
 
-def _section_scope(request):
-    """Public comparison tag for the shell, bound to this login and tenant."""
-    return section_scope(request)
-
-
-def _render_section(request, page, fragment, context):
-    template = fragment if is_htmx(request) and request.headers.get("X-ABOS-Section") == "true" else page
-    return render(request, template, {
-        **context,
-        "section_scope": _section_scope(request),
-        "section_ttl": accounts.session_seconds_remaining(request),
-    })
-
-
 # --- home -----------------------------------------------------------------------------------------------------------------------
 def _overview(request):
-    return _render_section(request, "console/tenant_home.html", "console/_home_section.html", base_context(request))
+    return render_section(request, "console/tenant_home.html", "console/_home_section.html", base_context(request))
 
 
 @login_required
@@ -1200,7 +1186,7 @@ def _health_rows():
 def integration_health(request):
     _health_operator(request)
     rows = _health_rows()
-    return _render_section(request, "console/integration_health.html", "console/_health_section.html", {
+    return render_section(request, "console/integration_health.html", "console/_health_section.html", {
         "rows": rows, "totals": capture_totals(rows), "refresh_beat": system_beat_seconds(),
         "note": CAPTURE_HEALTH_NOTE,
     })
@@ -1216,7 +1202,7 @@ def integration_health_refresh(request):
     response = render(request, "console/_health_live.html", {
         "rows": rows, "totals": capture_totals(rows), "poll": True,
     })
-    response.headers["X-ABOS-Section-Scope"] = _section_scope(request)
+    response.headers["X-ABOS-Section-Scope"] = section_scope(request)
     return response
 
 

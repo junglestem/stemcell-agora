@@ -18,10 +18,13 @@ from django.http import FileResponse, Http404, HttpResponse, HttpResponseRedirec
 from django.shortcuts import render
 from django.urls import reverse
 from django.utils.cache import add_never_cache_headers
+from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
+from django.views.decorators.vary import vary_on_headers
 
 from apps.access import services as access
+from apps.console import services as console
 from apps.core.throttle import client_ip
 from apps.tenancy import services as tenancy
 
@@ -551,14 +554,25 @@ def _admin_page(request, *, error="", status=200):
                 for number in paginator.page_range
             ],
         }
-    response = render(request, "intake/admin_list.html", {
+    context = {
         "tab": tab, "rows": listed, "count": paginator.count, "pagination": pagination, "error": error,
-    }, status=status)
-    return response
+    }
+    if status != 200:
+        return render(request, "intake/admin_list.html", context, status=status)
+
+    if request.headers.get("HX-Request") == "true" and request.headers.get("HX-Target") == "intake-list-body":
+        response = render(request, "intake/_admin_list_body.html", context)
+        response.headers["X-ABOS-Section-Scope"] = console.section_scope(request)
+        return response
+
+    context["refresh_url"] = reverse("intake:admin_list") + href(page.number)
+    return console.render_section(request, "intake/admin_list.html", "intake/_admin_section.html", context)
 
 
+@never_cache
 @owner_only
 @require_GET
+@vary_on_headers("HX-Request", "X-ABOS-Section", "HX-Target")
 def admin_list(request):
     return _admin_page(request)
 

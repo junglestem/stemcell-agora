@@ -894,7 +894,8 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   border: 1px solid var(--line);
   border-inline-start: 3px solid var(--callout-ink);
   border-radius: var(--radius-row);
-  background: linear-gradient(105deg, var(--callout-surface), var(--panel));
+  background: linear-gradient(105deg in oklch, var(--callout-surface),
+      oklch(from var(--callout-surface) calc(l * .92) c h));
   color: var(--text);
 }
 .callout--positive { --callout-ink: var(--ok); --callout-surface: var(--success-surface); }

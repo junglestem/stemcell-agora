@@ -1,7 +1,7 @@
 // One ABOS dropdown. A signed-in page's native <select> stays in the document and is the
 // submitted control (its name and value, HTMX change handlers, and React onChange). This
 // element draws the trigger and the menu. The filter variant (variant="filter") is the
-// filter-panel reading: title, plain ×, marked current row, and a text Reset.
+// filter-panel reading: title, text Close, marked current row, and a text Reset.
 (() => {
   const openMenus = new Set();
 
@@ -148,7 +148,7 @@
       close.type = "button";
       close.className = "abos-dropdown-close";
       close.setAttribute("aria-label", "Close");
-      close.textContent = "×";
+      close.textContent = "Close";
       head.append(title, close);
       const options = document.createElement("div");
       options.className = "abos-dropdown-options";

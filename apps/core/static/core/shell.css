@@ -616,7 +616,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 }
 .shell-detail::backdrop { background: color-mix(in oklch, var(--backdrop) 35%, transparent); }
 .shell-detail > header { display: flex; justify-content: flex-end; }
-/* Pointer chrome is shared, including the Smart Board Back arrow. A dismiss glyph also drops the suite focus ring: that ring is a square around this 32px control, which reads as a bordered × (#214). Focus on a glyph is the accent recolor, the same as hover. The Back arrow keeps the suite ring. */
+/* Back buttons keep the suite focus ring. Other dismiss controls use the accent color on focus and hover. */
 .app-frame .shell-dismiss,
 .app-signed-in .abos-dropdown-close {
   display: inline-grid;
@@ -635,6 +635,10 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   font-size: var(--type-20);
   line-height: var(--leading-20);
   text-decoration: none;
+}
+.app-signed-in .abos-dropdown-close {
+  width: auto;
+  font-size: var(--type-14);
 }
 /* The page link hover is one element more specific than the shared glyph hover. A Back arrow used as a link keeps the glyph color. */
 .app-frame a.shell-dismiss:is(:hover, :active) {

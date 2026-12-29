@@ -35,7 +35,7 @@
 
 {% if selector or documents %}
 <dialog id="scope-card" class="shell-detail" aria-labelledby="scope-card-title">
-  <header><form method="dialog"><button type="submit" class="shell-dismiss" aria-label="Close scope">×</button></form></header>
+  <header><form method="dialog"><button type="submit" class="shell-dismiss" data-shell-back aria-label="Back to {{ board_title }}" title="Back to {{ board_title }}">{% include "core/icon.html" with icon="back" only %}</button></form></header>
   <h2 id="scope-card-title">Scope</h2>
   {% url 'moab_settings:preferences' as preferences_url %}
   {% include "core/switch.html" with id="smart-board" label="Smart Board" checked=smart_board_enabled url=preferences_url only %}
@@ -111,7 +111,7 @@
     <section class="upload-panel help-panel" data-url="{% url 'shell:document_upload' %}" data-accept="{{ documents.accept }}" data-refused="{{ documents.refused }}" data-file-limit="{{ documents.limits.file_bytes }}" data-quota-full="{{ documents.quota_full }}">
       <header class="help-bar">
         <h2 id="upload-title">Add documents</h2>
-        <button type="button" id="upload-close" class="shell-dismiss" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        <button type="button" id="upload-close" class="shell-dismiss" data-shell-back aria-label="Back to {{ board_title }}" title="Back to {{ board_title }}">{% include "core/icon.html" with icon="back" only %}</button>
       </header>
       <div class="upload-body">
         {% include "core/document_upload.html" with accept=documents.accept multiple=True only %}
@@ -120,6 +120,10 @@
     </section>
   </dialog>
 
+<template id="board-stage-back">
+  <button type="button" class="shell-dismiss board-close" data-shell-back aria-label="Back to {{ board_title }}" title="Back to {{ board_title }}">{% include "core/icon.html" with icon="back" only %}</button>
+</template>
+<template id="dashboard-template-delete-icon">{% include "core/icon.html" with icon="trash" only %}</template>
 {{ rotation|json_script:"rotation-state" }}
 {{ query_history|json_script:"query-history" }}
 {{ selected_context|json_script:"selected-context" }}

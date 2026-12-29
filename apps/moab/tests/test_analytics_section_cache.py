@@ -190,43 +190,39 @@ class AnalyticsSectionCacheBrowserTests(StaticLiveServerTestCase, RealCommitTest
         from playwright.sync_api import expect, sync_playwright
 
         from apps.moab.components.descriptors import load
+        from apps.moab.integrations import generation, query
 
         registry = load()
-        names = {"Column", "Table", "PeriodPicker", "Card", "Row", "Section", "FilterBar", "Dashboard"}
+        names = {"Column", "Table", "PeriodPicker", "Card", "Row", "Section", "FilterBar", "Dashboard", "TableFilter"}
         lang = "\n".join([
             "root = Dashboard([bar, section])",
-            "bar = FilterBar([period])",
+            "bar = FilterBar([period, stateFilter])",
             'period = PeriodPicker("status", "observed", "Period")',
+            'stateFilter = TableFilter("State", "status", "state")',
             'section = Section("Held status board", [row])',
             "row = Row([card])",
             'card = Card("Status", [table], "full")',
             'table = Table("status", [state])',
             'state = Column("state", "State")',
         ])
-        board = {
-            "shape": "board",
-            "outcome": "matched",
-            "source": "composer",
-            "feedback_token": "tok",
-            "lang": lang,
-            "manifest": {
-                "version": registry["version"],
-                "structure": registry["structure"],
-                "components": [item for item in registry["components"] if item["name"] in names],
-            },
-            "datasets": {"status": {
-                "fields": [
-                    {"name": "state", "type": "text"},
-                    {"name": "observed", "type": "date"},
-                ],
-                "rows": [{"state": "open", "observed": "2026-12-01"}],
-                "total": 1,
-                "source": {"mode": "live", "state": "ok", "outcome": "matched"},
-            }},
-            "controls": {"params": {}, "options": {}},
+        manifest = {
+            "version": registry["version"],
+            "structure": registry["structure"],
+            "components": [item for item in registry["components"] if item["name"] in names],
         }
-        accepted = {"params": {}}
-        scope_header = {"value": ""}
+        datasets = {"status": {
+            "fields": [
+                {"name": "state", "type": "text"},
+                {"name": "observed", "type": "date"},
+            ],
+            "rows": [{"state": "open", "observed": "2026-12-01"}],
+            "total": 1,
+            "source": {"mode": "live", "state": "ok", "outcome": "matched"},
+        }}
+        generated = generation.Generation(
+            ok=True, lang=lang, summary="Held status board",
+            queries=[query.Query("status", "status", ("state", "observed"))],
+        )
 
         def posted(request):
             raw = request.post_data or ""
@@ -235,22 +231,23 @@ class AnalyticsSectionCacheBrowserTests(StaticLiveServerTestCase, RealCommitTest
             payload = parse_qs(raw).get("payload", ["{}"])[0]
             return json.loads(payload)
 
-        def fulfill_rerun(route):
-            request = route.request
-            if request.method != "POST":
-                route.continue_()
-                return
-            body = posted(request)
-            params = body.get("params")
-            if params is None:
-                params = accepted["params"]
-            else:
-                accepted["params"] = params
-            fresh = {**board, "controls": {"params": params, "options": {}}}
-            route.fulfill(json=fresh, headers={
-                "Content-Type": "application/json",
-                "X-ABOS-Section-Scope": scope_header["value"],
-            })
+        def fake_payload(_generated, _scope):
+            return {
+                "shape": "board", "outcome": "matched", "source": "composer",
+                "lang": lang, "manifest": manifest, "datasets": datasets,
+                "title": "Held status board",
+            }
+
+        def fake_rerun(_key, _queries, lang_text, summary, params, _scope, **_kwargs):
+            accepted = params if isinstance(params, dict) else {}
+            result = generation.Generation(ok=True, integration=object(), lang=lang_text or lang, summary=summary or "")
+            return result, accepted
+
+        # The ask, rerun, vote, clear, and template routes stay on the server.
+        # A route that accepts either interaction id would hide a rejected binding.
+        self.enterContext(patch("apps.moab.query_views.integrations.generate", return_value=generated))
+        self.enterContext(patch("apps.moab.query_views.integrations.payload", side_effect=fake_payload))
+        self.enterContext(patch("apps.moab.query_views.integrations.rerun", side_effect=fake_rerun))
 
         world = World()
         call_command("seed_collector_config", org_node_id=world.acme_root.pk, verbosity=0)
@@ -267,10 +264,7 @@ class AnalyticsSectionCacheBrowserTests(StaticLiveServerTestCase, RealCommitTest
             browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
             page = browser.new_page()
             page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
-            page.route("**/monitor/analytics/ask/query", lambda route: route.fulfill(json=board) if route.request.method == "POST" else route.continue_())
-            page.route("**/monitor/analytics/rerun", fulfill_rerun)
             page.goto(analytics)
-            scope_header["value"] = page.locator("[data-shell-section]").get_attribute("data-section-scope")
             page.evaluate("""() => {
                 window.__sectionPaints = 0;
                 document.addEventListener("abos:section-painted", () => { window.__sectionPaints += 1; });
@@ -320,14 +314,33 @@ class AnalyticsSectionCacheBrowserTests(StaticLiveServerTestCase, RealCommitTest
             page.locator('#scope-card button[aria-label="Back to Analytics"]').click()
             expect(page.locator("#scope-card")).to_be_hidden()
 
+            def rerun_response(response, *, hx=None, board=None):
+                request = response.request
+                if request.method != "POST" or "/monitor/analytics/rerun" not in request.url:
+                    return False
+                if hx is not None and (request.headers.get("hx-request") == "true") != hx:
+                    return False
+                if board is not None and (posted(request).get("board") is True) != board:
+                    return False
+                return True
+
             question = page.locator("#question")
             question.fill("What is the status?")
-            question.press("Enter")
+            with page.expect_response(lambda response: "/monitor/analytics/ask/query" in response.url and response.request.method == "POST") as asked:
+                question.press("Enter")
+            self.assertEqual(asked.value.status, 200, asked.value.text())
             period = page.locator('#thread [aria-label="Period"]')
             week = period.get_by_role("button", name="Week", exact=True)
             expect(week).to_be_visible()
             expect(week).to_have_attribute("aria-pressed", "false")
-            week.click()
+            with page.expect_response(lambda response: rerun_response(response, hx=False)) as filtered:
+                week.click()
+            self.assertEqual(filtered.value.status, 200, filtered.value.text())
+            original = posted(filtered.value.request)
+            self.assertEqual(original.get("params", {}).get("period"), {"status": "week"})
+            interaction = original.get("interaction")
+            self.assertTrue(interaction)
+            self.assertEqual(page.locator("#ask").get_attribute("data-board-interaction"), interaction)
             expect(week).to_have_attribute("aria-pressed", "true")
             held_period = page.evaluate("""() => {
                 const slot = document.querySelector("#thread .canvas + pre.board-held");
@@ -335,21 +348,44 @@ class AnalyticsSectionCacheBrowserTests(StaticLiveServerTestCase, RealCommitTest
             }""")
             self.assertEqual(held_period, {"status": "week"})
 
+            state_filter = page.locator('#thread input[aria-label="State"]')
+            state_filter.fill("not-applied")
+            expect(state_filter).to_have_value("not-applied")
+            held_filters = page.evaluate("""() => {
+                const slot = document.querySelector("#thread .canvas + pre.board-held");
+                const params = slot ? JSON.parse(slot.textContent).controls.params : {};
+                return params.filters || null;
+            }""")
+            self.assertNotIn("not-applied", json.dumps(held_filters))
+
             leave_for(home)
-            return_to_analytics()
+            page.evaluate("""() => {
+                window.__restoredFilter = "missing";
+                document.addEventListener("htmx:afterSwap", (event) => {
+                    const input = event.target?.querySelector?.('#thread input[aria-label="State"]');
+                    if (!input || window.__restoredFilter !== "missing") return;
+                    window.__restoredFilter = input.getAttribute("value");
+                });
+            }""")
+            with page.expect_response(lambda response: rerun_response(response, hx=True, board=False), timeout=8000) as caught_up:
+                return_to_analytics()
+            self.assertEqual(caught_up.value.status, 200, caught_up.value.text())
+            restored = posted(caught_up.value.request)
+            self.assertEqual(restored.get("interaction"), interaction)
+            self.assertEqual(restored.get("params", {}).get("period"), {"status": "week"})
+            self.assertIsNot(restored.get("board"), True)
+            restored_filter = page.evaluate("window.__restoredFilter")
+            self.assertNotEqual(restored_filter, "missing")
+            self.assertNotIn("not-applied", restored_filter or "")
             expect(week).to_have_attribute("aria-pressed", "true", timeout=10000)
-            page.wait_for_function("() => document.querySelector('#thread .canvas [hx-post]')")
-            with page.expect_request(
-                lambda request: "/monitor/analytics/rerun" in request.url and request.headers.get("hx-request") == "true",
-                timeout=5000,
-            ) as refreshed:
-                page.evaluate("""() => {
-                    const driver = document.querySelector("#thread .canvas [hx-post]");
-                    window.htmx.trigger(driver, "abos:refocus");
-                }""")
-            self.assertEqual(posted(refreshed.value).get("params", {}).get("period"), {"status": "week"})
+            expect(state_filter).to_have_value("")
 
             release_follow()
+            with page.expect_response(lambda response: "/monitor/analytics/ask/vote" in response.url and response.request.method == "POST") as voted:
+                page.get_by_role("button", name="Thumbs up").click()
+            self.assertEqual(voted.value.status, 200, voted.value.text())
+            self.assertEqual(posted(voted.value.request).get("interaction"), interaction)
+
             page.get_by_role("button", name="Save as template").click()
             expect(page.locator("#scope-card")).to_be_visible()
             title = page.locator("#template-title")
@@ -364,9 +400,25 @@ class AnalyticsSectionCacheBrowserTests(StaticLiveServerTestCase, RealCommitTest
             expect(week).to_have_attribute("aria-pressed", "true", timeout=10000)
             expect(github).to_have_attribute("aria-pressed", "true")
             self.assertEqual(page.locator("#template-title").input_value(), "")
+            self.assertEqual(page.locator("#ask").get_attribute("data-board-interaction"), interaction)
 
             release_follow()
-            page.get_by_role("button", name="Open this answer as a board").click()
+            page.get_by_role("button", name="Save as template").click()
+            expect(page.locator("#scope-card")).to_be_visible()
+            title.fill("Held status template")
+            page.get_by_role("button", name="North", exact=True).click()
+            with page.expect_response(lambda response: response.url.rstrip("/").endswith("/monitor/analytics/templates") and response.request.method == "POST") as saved_template:
+                page.locator("#template-save").click()
+            self.assertEqual(saved_template.value.status, 201, saved_template.value.text())
+            self.assertEqual(posted(saved_template.value.request).get("interaction"), interaction)
+            page.locator('#scope-card button[aria-label="Back to Analytics"]').click()
+            expect(page.locator("#scope-card")).to_be_hidden()
+
+            release_follow()
+            with page.expect_response(lambda response: rerun_response(response, hx=False, board=True)) as expanded:
+                page.get_by_role("button", name="Open this answer as a board").click()
+            self.assertEqual(expanded.value.status, 200, expanded.value.text())
+            self.assertEqual(posted(expanded.value.request).get("interaction"), interaction)
             expect(page.locator("#board-view")).to_be_visible()
             page.wait_for_function("() => document.body.classList.contains('board-open') && document.getElementById('dock')?.hasAttribute('inert')")
             self.assertTrue(page.locator("#dock").evaluate("el => el.hasAttribute('inert')"))
@@ -375,13 +427,29 @@ class AnalyticsSectionCacheBrowserTests(StaticLiveServerTestCase, RealCommitTest
 
             leave_for(home)
             self.assertFalse(page.evaluate("() => document.body.classList.contains('board-open')"))
-            return_to_analytics()
+            with page.expect_response(lambda response: rerun_response(response, hx=True, board=True), timeout=8000) as overlay_catch:
+                return_to_analytics()
+            self.assertEqual(overlay_catch.value.status, 200, overlay_catch.value.text())
+            overlay_body = posted(overlay_catch.value.request)
+            self.assertEqual(overlay_body.get("interaction"), interaction)
+            self.assertIs(overlay_body.get("board"), True)
             expect(page.locator("#board-view")).to_be_visible()
             page.wait_for_function("() => document.body.classList.contains('board-open') && window.MoabBoardView.isOpen()")
             page.keyboard.press("Escape")
             expect(page.locator("#board-view")).to_be_hidden()
             self.assertFalse(page.locator("#dock").evaluate("el => el.hasAttribute('inert')"))
-            page.locator("#clear-board").click()
+            self.assertIsNone(page.query_selector("#board-view pre.board-held"))
+            with page.expect_response(lambda response: "/monitor/analytics/ask/clear" in response.url and response.request.method == "POST") as cleared:
+                page.locator("#clear-board").click()
+            self.assertEqual(cleared.value.status, 200, cleared.value.text())
+            self.assertEqual(posted(cleared.value.request).get("interaction"), interaction)
             expect(period).to_have_count(0)
             expect(page.locator("#board-view")).to_be_hidden()
+            self.assertIsNone(page.query_selector("#board-view pre.board-held"))
+
+            leave_for(home)
+            return_to_analytics()
+            expect(page.locator("h3.board-title, #thread [aria-label='Period']")).to_have_count(0)
+            self.assertIsNone(page.query_selector("#board-view pre.board-held"))
+            self.assertIsNone(page.query_selector("pre.board-held"))
             browser.close()

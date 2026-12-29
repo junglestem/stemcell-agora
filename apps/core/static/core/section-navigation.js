@@ -67,11 +67,15 @@
   }
 
   function restoreDefault(live, copy) {
+    // A draft contributes nothing. React writes a controlled input's current
+    // text into defaultValue, so copying that default would keep keystrokes
+    // the visitor never submitted. The markup default is empty.
+    const draft = live.matches("[data-section-draft]");
     if (live.matches("textarea")) {
-      copy.textContent = live.defaultValue;
+      copy.textContent = draft ? "" : live.defaultValue;
     } else if (live.matches("input") && live.type !== "file") {
-      if (live.type === "checkbox" || live.type === "radio") copy.toggleAttribute("checked", live.defaultChecked);
-      else if (live.defaultValue) copy.setAttribute("value", live.defaultValue);
+      if (live.type === "checkbox" || live.type === "radio") copy.toggleAttribute("checked", !draft && live.defaultChecked);
+      else if (!draft && live.defaultValue) copy.setAttribute("value", live.defaultValue);
       else copy.removeAttribute("value");
     } else if (live.matches("select")) {
       for (const option of copy.options) {
@@ -251,8 +255,12 @@
     if (restore) {
       // Give the restored shape a paint before starting the catch-up. A section
       // with behavior scripts rebinds first, so the catch-up lands on the new nodes.
+      // Behavior scripts mount pollers that were not in the snapshot (the
+      // canvas driver is an hx-post, and the snapshot drops those). Mark every
+      // poller that exists at catch-up, then let the painted event start it.
       const paint = () => requestAnimationFrame(() => setTimeout(() => {
         if (!stopped && mounted.isConnected) {
+          mounted.querySelectorAll(pollers).forEach(source => source.setAttribute("data-section-wait", ""));
           mounted.dispatchEvent(new Event("abos:section-painted", {bubbles: true}));
         }
       }, 0));

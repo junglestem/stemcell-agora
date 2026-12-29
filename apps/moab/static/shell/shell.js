@@ -79,7 +79,10 @@
   }
   function interaction() {
     if (window.MoabTraining) return window.MoabTraining.interaction();
-    boardId ??= mintId();
+    if (!boardId) {
+      boardId = form?.getAttribute("data-board-interaction") || mintId();
+      form?.setAttribute("data-board-interaction", boardId);
+    }
     return boardId;
   }
 
@@ -149,8 +152,10 @@
       if (!apply || !xhr.status || boardWrites.size || clearing) return;
       let data;
       try { data = JSON.parse(xhr.responseText); } catch { data = null; }
-      apply(successful ? data : null, xhr.status);
-      if (successful && data && !data.error) writeHeld(driver.closest(".canvas, .board-view, #board-view-canvas"), data, true);
+      const adopted = apply(successful ? data : null, xhr.status);
+      // The canvas declines a poll that a newer filter already superseded.
+      // Writing it anyway would put the older filter back in the cache.
+      if (adopted) writeHeld(driver.closest(".canvas, .board-view, #board-view-canvas"), data, true);
     };
     driver.addEventListener("htmx:configRequest", configure);
     driver.addEventListener("htmx:beforeRequest", before);
@@ -706,7 +711,12 @@
       const binding = bindingFor(payload, options);
       window.MoabCanvas.mount(canvas, payload, {
         checkNow, rerun: rerunFor(binding),
-        poll: binding ? (driver, refresh) => pollAnswer(binding, driver, refresh) : null,
+        poll: binding ? (driver, refresh) => {
+          pollAnswer(binding, driver, refresh);
+          // The driver is created after the snapshot's pollers were marked.
+          // Arm it for the painted catch-up, or start it if that event already ran.
+          if (options?.catchUp) armRestoredPoll(driver);
+        } : null,
         // The island adopts a filter here, before the next poll. The held copy has to match.
         accepted: (fresh) => writeHeld(canvas, fresh, true),
       });
@@ -835,6 +845,8 @@
     document.dispatchEvent(new CustomEvent("abos:section-forget", {
       detail: { route: location.pathname + location.search },
     }));
+    // A closed expanded board can leave its payload beside the replacement canvas.
+    document.querySelectorAll("#board-view pre.board-held").forEach((node) => node.remove());
     window.MoabRotation?.interrupt?.();
     const binding = onBoard?.binding;
     closePin();
@@ -845,6 +857,7 @@
     if (welcome && !welcome.parentNode) thread.appendChild(welcome);
     onBoard = null;  // the board the words could steer is gone with the rest
     boardId = null;  // the next board is a new interaction: whatever the server held open for this one is no longer addressed
+    form?.removeAttribute("data-board-interaction");
     say("");
     if (window.MoabTraining) window.MoabTraining.cleared();
     if (binding) {
@@ -1151,6 +1164,16 @@
   // A restored section is painted HTML. Mount the held payloads back into their canvases,
   // including an open full-screen board, and rebind stages and answer actions. The first
   // visit has no held payload, so this does nothing.
+  // The canvas poller is mounted from the effect after this script returns. Until the
+  // painted event, a restored driver waits with the other pollers; after it, the driver
+  // catches up itself. An expanded answer asks for `board` on every re-run.
+  let catchingUp = false;
+  document.addEventListener("abos:section-painted", () => { catchingUp = false; }, {signal});
+  function armRestoredPoll(driver) {
+    if (!driver || !window.htmx) return;
+    if (catchingUp) driver.setAttribute("data-section-wait", "");
+    else window.htmx.trigger(driver, "abos:refocus");
+  }
   let latest = null;
   const overlay = $("board-view");
   const overlayCanvas = $("board-view-canvas");
@@ -1163,8 +1186,10 @@
     if (canvas.classList.contains("board-view") && canvas.parentElement?.closest(".board-view, .canvas")) continue;
     const payload = readHeld(canvas);
     if (!payload) continue;
+    catchingUp = true;
     canvas.replaceChildren();
-    draw(canvas, payload);
+    const expanded = canvas.id === "board-view-canvas" && !payload.board;
+    draw(canvas, payload, { board: expanded, catchUp: true });
     rebindAnswer(canvas, payload);
     const binding = payload.shape === "board" && !payload.board && thread.contains(canvas) ? bindingFor(payload) : null;
     if (binding) latest = { canvas, binding };

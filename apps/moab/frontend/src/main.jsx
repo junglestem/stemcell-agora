@@ -82,11 +82,14 @@ function Canvas({ payload: first, onCheckNow, onRerun, onAdopt, onAccepted, poll
     return {
       params,
       accept(fresh, status) {
-        if (editing || seen !== latest.current || status === 403) return;
-        if (!fresh || fresh.error) { setStale(true); return; }
+        // False tells the shell this response was declined, so an older poll
+        // cannot replace the filter the canvas already accepted.
+        if (editing || seen !== latest.current || status === 403) return false;
+        if (!fresh || fresh.error) { setStale(true); return false; }
         setPayload(fresh);
         setParams(fresh.controls?.params || {});
         setStale(false);
+        return true;
       },
     };
   };

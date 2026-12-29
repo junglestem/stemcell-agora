@@ -4,7 +4,10 @@
   const url = form && form.dataset.vote;
   const template = document.getElementById("answer-feedback");
   const status = document.getElementById("status");
-  let boardId = null;
+  // The board's name has to survive a section restore. Reloading this script
+  // would otherwise mint a new id, and the server rejects the original answer
+  // handle paired with that id. The attribute is the name, not a draft.
+  const interactionAttribute = "data-board-interaction";
 
   function mintId() {
     if (typeof crypto !== "undefined" && crypto.randomUUID) return crypto.randomUUID();
@@ -14,8 +17,19 @@
     });
   }
 
+  function remember(id) {
+    if (!form) return;
+    if (id) form.setAttribute(interactionAttribute, id);
+    else form.removeAttribute(interactionAttribute);
+  }
+
+  let boardId = form?.getAttribute(interactionAttribute) || null;
+
   function interaction() {
-    boardId ??= mintId();
+    if (!boardId) {
+      boardId = mintId();
+      remember(boardId);
+    }
     return boardId;
   }
 
@@ -143,7 +157,7 @@
   window.MoabTraining = {
     interaction,
     answered(payload, article) { mount(article, payload); },
-    cleared() { boardId = null; },
+    cleared() { boardId = null; remember(null); },
     recent() { return []; },
   };
 })();

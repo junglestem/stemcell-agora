@@ -24,6 +24,10 @@
   }
 
   function wipe() {
+    // The held payload sits beside the canvas. Replacing the canvas alone
+    // leaves that payload for the next section snapshot.
+    const held = canvas.nextElementSibling;
+    if (held?.matches("pre.board-held")) held.remove();
     if (window.MoabCanvas) window.MoabCanvas.unmount(canvas);
     const fresh = document.createElement("div");
     fresh.className = "board-screen-canvas";  // not `canvas`: that class is the conversation answers' own, and the page has queries for it

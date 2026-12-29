@@ -2,7 +2,7 @@
 
 Staged GitHub records for every repository the collector token can read. Bottom-up, the pages in this wiki are the read catalog: the datasets and fields Analytics can query, drafted from those staged records, from the pinned vendor text in `raw/`, and from questions the operations lexicon already asks. There is no query-history extract in this pack. Query history is per-person runtime data. Synonyms on these pages are the names a question may use.
 
-The collector pages through repositories, open and closed pull requests, branches, branch commit histories, repository workflow runs, all workflow job attempts, and check runs for discovered commits and heads. Pull requests use the full JSON media type for Markdown, plain-text, and HTML descriptions.
+The collector pages through repositories, open and closed pull requests, branch names, branch commit histories, repository workflow runs, all workflow job attempts, and check runs for discovered commits and heads. Each staged branch is the detail read for that name. Pull requests use the full JSON media type for Markdown, plain-text, and HTML descriptions.
 
 Top-down, this pack borrows Schema.org terms where a term exists, and states no Dublin Core or FIBO term. Those vocabularies land with the packs they belong to. A borrowed term is an alignment on the page that uses it. The export copies the wiki.
 

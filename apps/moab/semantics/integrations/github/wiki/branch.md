@@ -1,6 +1,6 @@
 # branch
 
-One branch from the repository branch listing.
+One branch the collector stored. Bottom-up, the payload is the branch detail in `raw/get-a-branch.txt` (`GET /repos/{owner}/{repo}/branches/{branch}`), including the tip commit and the branch protection object. The collector enumerates names with the branch list and fetches that detail for each reachable branch. The staged row is that detail.
 
 Preferred label: GitHub branch
 Synonyms: Git branch

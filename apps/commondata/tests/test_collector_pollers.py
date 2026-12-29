@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from io import StringIO
 from unittest.mock import Mock, patch
+from urllib.parse import unquote
 
 import requests
 
@@ -2137,6 +2138,21 @@ def github_repo_path(url):
     return f"{parts[0]}/{parts[1]}", "/".join(parts[2:])
 
 
+def _branch_detail(name, sha, **extra):
+    """A get-a-branch body. The list entry has neither ``_links`` nor ``commit.commit``."""
+    body = {
+        "name": name,
+        "commit": {"sha": sha, "commit": {"message": sha}},
+        "_links": {
+            "self": f"https://api.github.com/branches/{name}",
+            "html": f"https://github.com/branches/{name}",
+        },
+        "protected": False,
+    }
+    body.update(extra)
+    return body
+
+
 def quiet_github_repo(url):
     """One repository with nothing open, nothing merged, and no Actions runs."""
     full, kind = github_repo_path(url)
@@ -2263,6 +2279,10 @@ class GitHubTests(SimpleTestCase):
             if kind == "branches":
                 return 200, [{"name": "main", "commit": {"sha": "main-sha"}},
                              {"name": "feature", "commit": {"sha": "feature-sha"}}], None
+            if kind.startswith("branches/"):
+                name = unquote(kind.removeprefix("branches/"))
+                sha = {"main": "main-sha", "feature": "feature-sha"}[name]
+                return 200, _branch_detail(name, sha), None
             if kind == "commits":
                 return 200, [{"sha": params["sha"]}, {"sha": "ancestor"}], None
             if kind == "actions/runs":
@@ -2296,6 +2316,8 @@ class GitHubTests(SimpleTestCase):
         self.assertEqual(staged["pull", "stemcell-agora#101"]["body_html"], "<p>description</p>")
         self.assertEqual(staged["pull", "stemcell-agora#202"]["state"], "closed")
         self.assertIn(("pull", "stemcell-agora#201"), staged)
+        self.assertEqual(staged["branch", "stemcell-agora:feature"]["_links"]["self"], "https://api.github.com/branches/feature")
+        self.assertEqual(staged["branch", "stemcell-agora:main"]["commit"]["commit"]["message"], "main-sha")
         self.assertIn(("branch", "stemcell-agora:feature"), staged)
         self.assertIn(("commit", "stemcell-agora:ancestor"), staged)
         self.assertIn(("commit", "stemcell-agora:feature-sha"), staged)
@@ -2306,6 +2328,53 @@ class GitHubTests(SimpleTestCase):
         self.assertEqual({row.scope["account"] for row in outcome.records}, {"junglestem"})
         self.assertFalse({"gate", "main_ci"} & {row.dataset for row in outcome.records})
 
+    def test_a_detail_only_branch_field_survives_staging(self):
+        listed = [
+            {"name": "main", "commit": {"sha": "main-sha", "url": "https://api.github.com/commits/main-sha"}, "protected": True},
+            {"name": "feature/widget", "commit": {"sha": "feature-sha", "url": "https://api.github.com/commits/feature-sha"}, "protected": False},
+        ]
+        details = {
+            "main": _branch_detail("main", "main-sha", protected=True, protection={
+                "enabled": True,
+                "required_pull_request_reviews": {"required_approving_review_count": 1},
+            }),
+            "feature/widget": _branch_detail("feature/widget", "feature-sha"),
+        }
+        for row in listed:
+            self.assertNotIn("_links", row)
+            self.assertNotIn("commit", row["commit"])
+            self.assertNotIn("protection", row)
+
+        def handler(method, url, kwargs):
+            if url.endswith("/user/repos"):
+                return 200, [{"full_name": "junglestem/example"}], None
+            full, kind = github_repo_path(url)
+            self.assertEqual(full, "junglestem/example")
+            if kind == "branches":
+                return 200, listed, None
+            if kind.startswith("branches/"):
+                name = unquote(kind.removeprefix("branches/"))
+                if name == "feature/widget":
+                    self.assertIn("/branches/feature%2Fwidget", url)
+                return 200, details[name], None
+            if kind.endswith("/check-suites"):
+                return 200, {"total_count": 0}, None
+            return quiet_github_repo(url)
+
+        outcome, calls = run(github.poll, {"GITHUB_TOKEN": "token"}, {}, handler)
+        self.assertFalse(outcome.failed)
+        staged = {(row.dataset, row.source_record): row.payload for row in outcome.records}
+        main = staged["branch", "example:main"]
+        widget = staged["branch", "example:feature/widget"]
+        self.assertEqual(main["_links"]["self"], details["main"]["_links"]["self"])
+        self.assertEqual(main["commit"]["commit"]["message"], "main-sha")
+        self.assertEqual(main["protection"]["required_pull_request_reviews"]["required_approving_review_count"], 1)
+        self.assertEqual(widget["_links"]["self"], "https://api.github.com/branches/feature/widget")
+        self.assertEqual(widget["commit"]["sha"], "feature-sha")
+        self.assertNotEqual(main, listed[0])
+        self.assertIn("https://api.github.com/repos/junglestem/example/branches/feature%2Fwidget", urls(calls))
+        self.assertIn("https://api.github.com/repos/junglestem/example/branches/main", urls(calls))
+
     def test_check_runs_walk_suites_when_the_ref_listing_is_capped(self):
         def handler(method, url, kwargs):
             params = kwargs["params"] or {}
@@ -2314,6 +2383,8 @@ class GitHubTests(SimpleTestCase):
             _, kind = github_repo_path(url)
             if kind == "branches":
                 return 200, [{"name": "main", "commit": {"sha": "abc"}}], None
+            if kind.startswith("branches/"):
+                return 200, _branch_detail("main", "abc"), None
             if kind == "commits/abc/check-suites":
                 if params["per_page"] == 1:
                     return 200, {"total_count": 1001}, None
@@ -2384,6 +2455,8 @@ class GitHubTests(SimpleTestCase):
                 return 200, [], None
             if kind == "branches":
                 return 200, [{"name": "main", "commit": {"sha": f"{slug}-main"}}], None
+            if kind.startswith("branches/"):
+                return 200, _branch_detail("main", f"{slug}-main"), None
             if kind == "actions/runs":
                 return 200, {"total_count": 2, "workflow_runs": [
                     {"id": 1, "head_sha": f"{slug}-main"},

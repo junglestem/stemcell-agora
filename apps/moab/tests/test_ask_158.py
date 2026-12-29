@@ -66,6 +66,15 @@ EXPOSURE_CASES = (
         "/repos/junglestem/example": {"default_branch": "main"},
         "/repos/junglestem/example/pulls": [{"number": 1, "body_text": "Full text", "body_html": "<p>Full text</p>"}],
         "/repos/junglestem/example/branches": [{"name": "main", "commit": {"sha": "abc"}}],
+        "/repos/junglestem/example/branches/main": {
+            "name": "main",
+            "commit": {"sha": "abc", "commit": {"message": "Initial commit"}},
+            "_links": {
+                "self": "https://api.github.com/repos/junglestem/example/branches/main",
+                "html": "https://github.com/junglestem/example/tree/main",
+            },
+            "protection": {"enabled": False},
+        },
         "/repos/junglestem/example/commits": [{"sha": "abc", "commit": {"message": "Initial commit"}}],
         "/repos/junglestem/example/commits/abc/check-suites": {"total_count": 1},
         "/repos/junglestem/example/commits/abc/check-runs": {

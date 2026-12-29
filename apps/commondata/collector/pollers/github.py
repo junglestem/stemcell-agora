@@ -151,7 +151,7 @@ def _repo(http, headers, repo, slug, checks):
 
     branches = _collect(
         records, failures, slug, "branch",
-        _pages(http, headers, f"{base}/branches", "name"), failed_read,
+        _branches(http, headers, repo, failed_read), failed_read,
     )
     branch_heads = {name: (row.get("commit") or {}).get("sha") for name, row in branches.items()}
     commits = _collect(
@@ -266,6 +266,35 @@ def _pages(http, headers, path, key, *, envelope=None, **params):
                 raise PollError("incomplete_github_listing")
             return
         page += 1
+
+
+def _branches(http, headers, repo, failed_read):
+    """Name branches from the list, then stage each reachable branch's detail.
+
+    The staged payload is the ``GET /repos/{owner}/{repo}/branches/{branch}``
+    body, which carries the tip commit and the branch protection object. A
+    failed detail read records the branch dataset failure and leaves that name
+    unstaged.
+    """
+    for name, _listed in _pages(http, headers, f"/repos/{repo}/branches", "name"):
+        if not isinstance(name, str):
+            raise PollError("invalid_response")
+        try:
+            detail = _get(http, headers, f"/repos/{repo}/branches/{quote(name, safe='')}")
+            if _branch_sha(detail) is None:
+                raise PollError("invalid_response")
+        except PollError as exc:
+            failed_read("branch", exc)
+            continue
+        yield name, detail
+
+
+def _branch_sha(detail):
+    commit = detail.get("commit") if isinstance(detail, dict) else None
+    sha = commit.get("sha") if isinstance(commit, dict) else None
+    if isinstance(sha, str) and sha:
+        return sha
+    return None
 
 
 def _commits(http, headers, repo, heads, failed_read):

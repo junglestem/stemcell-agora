@@ -1,6 +1,6 @@
 # workflow_job
 
-One GitHub Actions job the collector stored. Bottom-up, the payload is the workflow job object in `raw/list-jobs-for-a-workflow-run.txt` (`GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs`). Every repository contributes the jobs on its default-branch head. junglestem/stemcell-canopy and junglestem/stemcell-moab also contribute the jobs on each open pull request's head commit. The collector does not call the check-runs API. The roster asks "Is CI green?", "Which checks are failing?", and "What is the CI status?" against this job stream and the `main_ci` rollup.
+One GitHub Actions job the collector stored. Bottom-up, the payload is the workflow job object in `raw/list-jobs-for-a-workflow-run.txt` (`GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs`). The collector pages through all jobs for every listed repository workflow run, including earlier attempts. The roster asks "Is CI green?", "Which checks are failing?", and "What is the CI status?" against this job stream and the `main_ci` rollup.
 
 This dataset cites no schema.org type.
 

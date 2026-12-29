@@ -52,7 +52,11 @@ PROJECTIONS = {
     "github": {
         "workflow_job": ("workflow_job", "id:i run_id:i name workflow_name head_sha status conclusion started_at completed_at"),
         "repository": ("repository", "name full_name description default_branch private:b"),
-        "pull": ("pull", "number:i title state created_at merged_at"),
+        "pull": ("pull", "number:i title state created_at merged_at body body_text body_html"),
+        "branch": ("branch", "name sha:commit.sha protected:b"),
+        "commit": ("commit", "sha message:commit.message committed_at:commit.committer.date html_url"),
+        "workflow_run": ("workflow_run", "id:i name head_branch head_sha run_attempt:i status conclusion created_at updated_at"),
+        "check_run": ("check_run", "id:i name head_sha status conclusion started_at completed_at details_url"),
         "open_count": ("open_count", "number:i"),
         "main_ci": ("main_ci", "conclusion total:i"),
         "merges": ("merges", "count:i"),

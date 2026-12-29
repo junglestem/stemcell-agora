@@ -98,8 +98,8 @@ def _quiet_github(method, url, **kwargs):
         body = [{"full_name": "junglestem/stemcell-agora"}]
     elif "/pulls" in url:
         body = []
-    elif url.endswith("/branches/main"):
-        body = {"commit": {"sha": "abc"}}
+    elif url.endswith("/branches"):
+        body = []
     elif url.endswith("/actions/runs"):
         body = {"total_count": 0, "workflow_runs": []}
     elif url.endswith("/repos/junglestem/stemcell-agora"):

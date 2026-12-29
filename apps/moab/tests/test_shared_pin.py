@@ -73,6 +73,14 @@ class SharedPinTests(TestCase):
         self.assertRegex(path, r"^/s/[A-Za-z0-9_-]{43}/$")
         self.assertEqual(self._enable(), path)
         self._stage("Current repository")
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT f.payload->>'name'
+                FROM facts_fact f JOIN facts_endpoint e ON e.id = f.endpoint_id
+                WHERE e.integration_key = 'github' AND e.dataset = 'repository'
+                  AND f.source_record = 'other'
+            """)
+            self.assertEqual(cursor.fetchone(), ("Other account",))
         with (
             patch.object(staged, "connections", {"moab_ro": connection}),
             patch.object(staged.shared, "connections", {"default": connection, "moab_ro": connection}),

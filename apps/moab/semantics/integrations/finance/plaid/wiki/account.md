@@ -71,4 +71,4 @@ Alignment: https://spec.edmcouncil.org/fibo/ontology/FND/Accounting/CurrencyAmou
 
 ## Notes
 
-The mask, the official name, and the unofficial currency code stay on the payload and are not projected. The collector does not call `/accounts/balance/get`, so these amounts are the cached balances `/accounts/get` returns.
+The mask, the official name, and the unofficial currency code stay on the payload and are not projected. These amounts are the cached balances `/accounts/get` returns. The real-time amounts from `/accounts/balance/get` are the balance rows.

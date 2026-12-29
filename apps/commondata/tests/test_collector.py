@@ -1371,11 +1371,16 @@ class SchedulerTests(TestCase):
             "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret", "PLAID_ACCESS_TOKEN": "access-token",
         }, transport=_Transport(_plaid_handler))
         stored = self._source_records()
-        self.assertIn("item-home", stored)
-        self.assertIn("acc-home", stored)
-        self.assertIn("tx-home", stored)
-        self.assertNotIn("tx-guest", stored)
-        self.assertEqual(self._visible(domain, node_id), ["acc-home", "acc-other", "item-home", "tx-home"])
+        # Account and balance share a source key, and the liability reuses acc-other.
+        # The guest transaction is staged; the item binding is what still narrows the read.
+        expected = [
+            "acc-home", "acc-home",
+            "acc-other", "acc-other", "acc-other", "acc-other:0",
+            "item-home",
+            "tx-guest", "tx-home", "tx-old",
+        ]
+        self.assertEqual(stored, expected)
+        self.assertEqual(self._visible(domain, node_id), expected)
         self.assertEqual(self._visible(domain, "00000000-0000-0000-0000-000000000000"), [])
 
     def test_plaid_records_are_not_staged_for_an_empty_or_different_item(self):
@@ -1656,9 +1661,13 @@ class SchedulerTests(TestCase):
             '"modified":[],"removed":[],"next_cursor":"done","has_more":false}'
         )
 
+        liabilities = '{"liabilities":{"credit":[],"mortgage":[],"student":[]}}'
+
         def handler(method, url, kwargs):
-            if url.endswith("/accounts/get"):
+            if url.endswith("/accounts/get") or url.endswith("/accounts/balance/get"):
                 return 200, accounts, None
+            if url.endswith("/liabilities/get"):
+                return 200, liabilities, None
             if url.endswith("/transactions/sync"):
                 return 200, sync, None
             raise AssertionError(url)
@@ -2422,13 +2431,25 @@ def _plaid_handler(method, url, kwargs):
             ],
             "item": {"item_id": "item-home"},
         }, None
+    if url.endswith("/accounts/balance/get"):
+        return 200, {"accounts": [
+            {"account_id": "acc-home", "balances": {"current": 1}},
+            {"account_id": "acc-other", "balances": {"current": 2}},
+        ]}, None
+    if url.endswith("/liabilities/get"):
+        return 200, {"liabilities": {
+            "credit": [{"account_id": "acc-other", "aprs": [{"apr_percentage": 19.99, "apr_type": "purchase_apr"}]}],
+            "mortgage": [], "student": [],
+        }}, None
     if url.endswith("/transactions/sync"):
         return 200, {
             "added": [
                 {"transaction_id": "tx-home", "account_id": "acc-home", "amount": 1},
                 {"transaction_id": "tx-guest", "account_id": "acc-guest", "amount": 2},
             ],
-            "modified": [], "removed": [], "next_cursor": "done", "has_more": False,
+            "modified": [],
+            "removed": [{"transaction_id": "tx-old", "account_id": "acc-guest"}],
+            "next_cursor": "done", "has_more": False,
         }, None
     raise AssertionError(url)
 

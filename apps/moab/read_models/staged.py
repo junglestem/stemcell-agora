@@ -76,7 +76,11 @@ PROJECTIONS = {
     "plaid": {
         "item": ("item", "item_id institution_id consent_expiration_time update_type error_code:error.error_code"),
         "account": ("account", "account_id name type subtype current:n:balances.current available:n:balances.available currency:balances.iso_currency_code"),
+        "balance": ("balance", "account_id name type subtype current:n:balances.current available:n:balances.available limit:n:balances.limit currency:balances.iso_currency_code last_updated:balances.last_updated_datetime"),
         "transaction": ("transaction", "transaction_id account_id name date amount:n pending:b currency:iso_currency_code"),
+        "removed_transaction": ("removed_transaction", "transaction_id account_id"),
+        "liability": ("liability", "account_id minimum_payment_amount:n next_monthly_payment:n next_payment_amount:n next_payment_due_date last_payment_amount:n last_payment_date last_statement_balance:n last_statement_issue_date interest_rate_percentage:n interest_rate:n:interest_rate.percentage is_overdue:b"),
+        "liability_apr": ("liability_apr", "apr_percentage:n apr_type balance_subject_to_apr:n interest_charge_amount:n"),
     },
     "porkbun": {
         "dns_access": ("dns_access", "domain api_access:b"),
@@ -231,6 +235,15 @@ SCHEMA_NOTES = {
     ),
     "analytics": (
         "host_name is the property's busiest hostname in the collection window.",
+    ),
+    "plaid": (
+        "balance is the real-time balance from /accounts/balance/get. account keeps the cached balance from /accounts/get.",
+        "removed_transaction is a transaction id Plaid reported in the transactions/sync removed set.",
+        "A transaction is staged for every account the sync returns, including an account_id that /accounts/get did not list.",
+        "liability is one credit, mortgage, student, closed-end loan, or line-of-credit object as Plaid returned it. "
+        "minimum_payment_amount, last statement fields, and interest_rate_percentage are the credit, student, and line-of-credit fields. "
+        "next_monthly_payment is the mortgage's next payment. interest_rate is the mortgage, closed-end loan, or line-of-credit percentage. "
+        "liability_apr is one APR object from a credit card or line of credit. Its source_record is the liability record key, a colon, and the APR's index.",
     ),
 }
 TYPES = {"i": "integer", "n": "decimal", "b": "boolean", "s": "string"}

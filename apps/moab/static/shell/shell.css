@@ -12,6 +12,7 @@
 .board-embed { width:100%; height:min(34rem, 70vh); border:1px solid var(--line); border-radius:var(--radius-tile); background:var(--panel); }
 /* the conversation */
 .analytics-page { display:flex; flex-direction:column; height:100dvh; }
+.analytics-page > [data-shell-section] { display:flex; flex-direction:column; flex:1; min-height:0; }
 #analytics-results { display:flex; flex-direction:column; flex:1; min-height:0; overflow:auto; }
 #analytics-results > .thread { flex:none; }
 #analytics-results > #thread { margin-top:auto; }

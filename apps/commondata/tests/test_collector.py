@@ -481,7 +481,7 @@ class QuickBooksRotationTests(TestCase):
             environ.update(QBO_CLIENT_ID="other-client", QBO_CLIENT_SECRET="other-client-secret")
         for minutes in (0, 5, 10, 55):
             cycle(connection, now=start + timedelta(minutes=minutes), environ=environ,
-                  transport=transport, log=logs.append,
+                  registry=REGISTRY, transport=transport, log=logs.append,
                   sleep=lambda seconds: None)
 
         self.assertEqual(refreshes, ["fixture-original-refresh", "fixture-rotated-refresh"])

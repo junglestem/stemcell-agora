@@ -21,6 +21,8 @@
   {% if chrome_user %}<script src="{% static 'core/section-navigation.js' %}" defer></script>{% endif %}
 </head>
 <body class="{% block bodyclass %}{% endblock %}" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+  {# Ahead of page tables so a read-only console's content stays free of forms. The dialog is top-layer. #}
+  {% include "core/delete_dialog.html" only %}
   {% block frame %}
   <div class="app-frame{% if chrome_user %} app-signed-in{% endif %}">
     {% if chrome_user %}{% include "core/sidebar.html" %}{% endif %}
@@ -37,7 +39,6 @@
   </div>
   {% endblock %}
   {% if chrome_user %}<script src="{% static 'core/dropdown.js' %}" defer></script><script src="{% static 'core/shell.js' %}" defer></script>{% endif %}
-  {% include "core/delete_dialog.html" only %}
   {% take_removal_undo as undo_action %}
   {% include "core/undo_toast.html" %}
 </body>

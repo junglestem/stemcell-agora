@@ -735,10 +735,23 @@ def warm_boundary(connection, target, environ, warmed, wall=None):
         )
 
 
+def _credential_names(row):
+    """Names resolved before the poll. Plaid adds each item's vault key."""
+    key = row["key"]
+    if key in INTEGRATION_KEYS:
+        return (*CLIENT_ENV, KEY_ENV)
+    names = row["credential_env"]
+    if key in {"plaid", "plaid_demo"}:
+        from apps.commondata.collector.pollers.plaid import credential_names
+
+        return credential_names(names, row.get("settings"))
+    return names
+
+
 def _cached_credentials(connection, row, environ, warmed):
     """``(kind, payload)`` for this integration. ``warmed`` remembers the pair for the wake."""
     key = row["key"]
-    names = (*CLIENT_ENV, KEY_ENV) if key in INTEGRATION_KEYS else row["credential_env"]
+    names = _credential_names(row)
     if key == "quickbooks_demo":
         # OAuth app credentials must be stored for the sandbox connection.
         environ = {KEY_ENV: environ.get(KEY_ENV, "")}

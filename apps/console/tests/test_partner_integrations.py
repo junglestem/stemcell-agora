@@ -66,6 +66,7 @@ class PartnerIntegrationTests(TestCase):
             "grafana": ("Read token",),
             "websites": (),
             "quickbooks": ("Client ID", "Client secret"),
+            "quickbooks_demo": ("Client ID", "Client secret"),
             "analytics": ("Service-account JSON",),
         }
         call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
@@ -97,7 +98,7 @@ class PartnerIntegrationTests(TestCase):
         self.assertNotRegex(html, r"(?i)partner integrations")
         guide = self.client.get(reverse("core:app_help_view")).content.decode()
         self.assertNotRegex(guide, r"(?i)partner integrations")
-        self.assertContains(response, 'role="switch"', count=14)
+        self.assertContains(response, 'role="switch"', count=15)
         self.client.force_login(self.operator)
         self.assertNotContains(self.client.get("/"), self.url)
         self.assertEqual(self.client.get(self.url).status_code, 404)
@@ -303,9 +304,27 @@ class PartnerIntegrationTests(TestCase):
         for url in (self.url, health_url, board_url):
             page = self.client.get(url)
             self.assertContains(page, "QuickBooks")
-            self.assertNotContains(page, "QuickBooks Demo")
             self.assertContains(page, "Square Demo")
         self.assertEqual(page.context["board_title"], "QuickBooks")
+
+    def test_quickbooks_labels_distinguish_sandbox_twin_from_production(self):
+        call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO(),
+                     integration_settings='{"QBO_ENVIRONMENT": "production"}')
+        production = self.client.get(self.detail("quickbooks"))
+        demo = self.client.get(self.detail("quickbooks_demo"))
+        self.assertContains(production, "<h1>QuickBooks</h1>", html=True)
+        self.assertNotContains(production, "QuickBooks Demo")
+        self.assertContains(demo, "QuickBooks Demo")
+        self.assertContains(self.client.get(self.url), "QuickBooks Demo")
+        # Capture health lists enabled connections. Exercise the post-onboarding state.
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration SET enabled = true
+                WHERE integration_key IN ('quickbooks', 'quickbooks_demo')
+            """)
+        health = self.client.get(reverse("console:integration_health"))
+        self.assertContains(health, '<option value="quickbooks">QuickBooks</option>', html=True)
+        self.assertContains(health, '<option value="quickbooks_demo">QuickBooks Demo</option>', html=True)
 
     def test_plaid_labels_distinguish_sandbox_twin_from_production(self):
         call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO(),
@@ -836,17 +855,10 @@ class PartnerIntegrationTests(TestCase):
 
     def test_two_manual_pins_are_called_out_on_the_list(self):
         self._seed()
-        self.assertNotContains(self.client.get(self.url), "Manual cadence pins")
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                UPDATE collector_integration
-                SET cadence_mode = 'manual', cadence_seconds = 60
-                WHERE integration_key = 'github'
-            """)
         self.assertContains(self.client.get(self.url), "Manual cadence pins")
         with connection.cursor() as cursor:
             cursor.execute("""
-                UPDATE collector_integration SET cadence_mode = 'auto' WHERE integration_key = 'github'
+                UPDATE collector_integration SET cadence_mode = 'auto' WHERE integration_key = 'quickbooks_demo'
             """)
         self.assertNotContains(self.client.get(self.url), "Manual cadence pins")
 

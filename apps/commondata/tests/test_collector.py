@@ -142,11 +142,11 @@ class SeedTests(TestCase):
         _, scope = grafana_row()
         self.assertEqual(scope, {})
 
-    def test_seed_inserts_fourteen_disabled_rows_and_leaves_existing_rows_unchanged(self):
+    def test_seed_inserts_fifteen_disabled_rows_and_leaves_existing_rows_unchanged(self):
         node_id = str(World().north.pk)
         output = StringIO()
         call_command("seed_collector_config", "--org-node-id", node_id, "--integration-settings",
-                     '{"PROXMOX_HOST":"proxmox.example.test","PLAID_ENVIRONMENT":"production","PLAID_ITEM_ID":"item-home"}',
+                     '{"QBO_REALM_ID":"1234","QBO_ENVIRONMENT":"production","PROXMOX_HOST":"proxmox.example.test","PLAID_ENVIRONMENT":"production","PLAID_ITEM_ID":"item-home"}',
                      stdout=output)
         with connection.cursor() as cursor:
             cursor.execute("""
@@ -154,7 +154,7 @@ class SeedTests(TestCase):
                 FROM collector_integration ORDER BY integration_key
             """)
             first = cursor.fetchall()
-            self.assertEqual(len(first), 14)
+            self.assertEqual(len(first), 15)
             self.assertTrue(all(not enabled and cadence == 300 for _, enabled, cadence, *_ in first))
             by_key = {row[0]: row for row in first}
             self.assertEqual(set(by_key), set(REGISTRY))
@@ -178,13 +178,28 @@ class SeedTests(TestCase):
             self.assertEqual(json.loads(by_key["grafana"][4]), {
                 "GRAFANA_URL": "https://junglestem.grafana.net/",
             })
-            self.assertEqual(json.loads(by_key["quickbooks"][4])["QBO_ENVIRONMENT"], "sandbox")
+            self.assertIs(REGISTRY["quickbooks_demo"], quickbooks)
+            qbo_demo = by_key["quickbooks_demo"]
+            self.assertEqual(qbo_demo[3], by_key["quickbooks"][3])
+            self.assertEqual(qbo_demo[7], "manual")
+            self.assertEqual(json.loads(qbo_demo[4]), {
+                "QBO_ENVIRONMENT": "sandbox", "QBO_REALM_ID": "9341458600290816",
+            })
+            self.assertEqual(json.loads(by_key["quickbooks"][4]), {
+                "QBO_ENVIRONMENT": "production", "QBO_REALM_ID": "1234",
+            })
+            cursor.execute("""
+                SELECT 1 FROM public.collector_credential WHERE integration_key = 'quickbooks_demo'
+                UNION ALL
+                SELECT 1 FROM collector_secret.oauth_token WHERE integration_key = 'quickbooks_demo'
+            """)
+            self.assertIsNone(cursor.fetchone())
             self.assertEqual(
-                {row[0] for row in first if row[5] == "finance"}, {"plaid", "plaid_demo", "quickbooks", "square"},
+                {row[0] for row in first if row[5] == "finance"}, {"plaid", "plaid_demo", "quickbooks", "quickbooks_demo", "square"},
             )
             self.assertEqual({row[0] for row in first if row[5] == "sales_marketing"}, {"analytics"})
             self.assertTrue(all(row[5] == "operations" for row in first
-                                if row[0] not in {"plaid", "plaid_demo", "quickbooks", "square", "analytics"}))
+                                if row[0] not in {"plaid", "plaid_demo", "quickbooks", "quickbooks_demo", "square", "analytics"}))
             self.assertNotIn("ga4", by_key)
             self.assertEqual(by_key["analytics"][3], ["GOOGLE_APPLICATION_CREDENTIALS"])
             self.assertEqual(json.loads(by_key["analytics"][4]), {"GA_PROPERTY_IDS": None})
@@ -195,8 +210,10 @@ class SeedTests(TestCase):
             self.assertEqual(scopes["github"], {"account": ["junglestem"]})
             self.assertEqual(scopes["plaid"], {"account": ["item-home"]})
             self.assertEqual(scopes["plaid_demo"], scopes["plaid"])
+            self.assertEqual(scopes["quickbooks"], {"account": ["1234"]})
+            self.assertEqual(scopes["quickbooks_demo"], {"account": ["9341458600290816"]})
             self.assertTrue(all(value == {} for key, value in scopes.items()
-                                if key not in {"github", "plaid", "plaid_demo"}))
+                                if key not in {"github", "plaid", "plaid_demo", "quickbooks", "quickbooks_demo"}))
 
             call_command("seed_collector_config", "--org-node-id", node_id, stdout=output)
             cursor.execute("""
@@ -205,7 +222,7 @@ class SeedTests(TestCase):
             """)
             self.assertEqual(cursor.fetchall(), first)
         self.assertEqual(output.getvalue().splitlines(), [
-            "Created 14 disabled collector integrations", "Created 0 disabled collector integrations",
+            "Created 15 disabled collector integrations", "Created 0 disabled collector integrations",
         ])
 
     def test_fresh_seed_omits_the_influx_bucket_when_the_environment_sets_it(self):
@@ -375,36 +392,49 @@ class QuickBooksRotationTests(TestCase):
     def test_production_cycles_seed_refresh_and_read_company_info(self):
         self._assert_rotation({"QBO_ENVIRONMENT": "production"}, "production", "quickbooks.api.intuit.com")
 
-    def _assert_rotation(self, settings, environment, host):
-        settings = {"QBO_REALM_ID": "1234", **settings}
+    def test_demo_cycles_rotate_and_stage_under_the_demo_key(self):
+        self._assert_rotation({}, "sandbox", "sandbox-quickbooks.api.intuit.com",
+                              integration_key="quickbooks_demo", realm="9341458600290816")
+
+    def _assert_rotation(self, settings, environment, host, *, integration_key="quickbooks", realm="1234"):
+        settings = {"QBO_REALM_ID": realm, **settings}
         call_command("seed_collector_config", "--org-node-id", str(World().north.pk),
                      "--integration-settings", json.dumps(settings), stdout=StringIO())
         with connection.cursor() as cursor:
             cursor.execute("""
                 UPDATE collector_integration
                 SET enabled = true, credential_env = ARRAY['QBO_ACCESS_TOKEN'], request_budget = 1000000
-                WHERE integration_key = 'quickbooks'
-            """)
+                WHERE integration_key = %s
+            """, (integration_key,))
         start = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
         key = Fernet.generate_key().decode()
+        if integration_key == "quickbooks_demo":
+            with connection.cursor() as cursor:
+                cursor.executemany("""
+                    INSERT INTO public.collector_credential (integration_key, name, ciphertext)
+                    VALUES (%s, %s, %s)
+                """, [
+                    (integration_key, "QBO_CLIENT_ID", Fernet(key).encrypt(b"fixture-client")),
+                    (integration_key, "QBO_CLIENT_SECRET", Fernet(key).encrypt(b"fixture-client-secret")),
+                ])
         seed = {
-            "system": f"{environment}-1234",
+            "system": f"{environment}-{realm}",
             "access_token": "fixture-original-access",
             "refresh_token": "fixture-original-refresh",
             "access_expires_at": (start + timedelta(minutes=15)).isoformat(),
             "refresh_expires_at": (start + timedelta(days=90)).isoformat(),
         }
         other_environment = "production" if environment == "sandbox" else "sandbox"
-        wrong_seed = seed | {"system": f"{other_environment}-1234"}
+        wrong_seed = seed | {"system": f"{other_environment}-{realm}"}
         with patch.dict(os.environ, {"COLLECTOR_VAULT_KEY": key}):
             with patch("sys.stdin", StringIO(json.dumps(wrong_seed))):
                 with self.assertRaisesRegex(CommandError, "realm does not match"):
-                    call_command("seed_qbo_token", database=connection.alias, stdout=StringIO())
+                    call_command("seed_qbo_token", database=connection.alias, integration_key=integration_key, stdout=StringIO())
             with patch("sys.stdin", StringIO(json.dumps(seed))):
-                call_command("seed_qbo_token", database=connection.alias, stdout=StringIO())
+                call_command("seed_qbo_token", database=connection.alias, integration_key=integration_key, stdout=StringIO())
             with patch("sys.stdin", StringIO(json.dumps(seed))):
                 with self.assertRaisesRegex(CommandError, "a token row already exists"):
-                    call_command("seed_qbo_token", database=connection.alias, stdout=StringIO())
+                    call_command("seed_qbo_token", database=connection.alias, integration_key=integration_key, stdout=StringIO())
 
         presented = []
         refreshes = []
@@ -423,7 +453,7 @@ class QuickBooksRotationTests(TestCase):
                     "access_token": "fixture-rotated-access", "refresh_token": "fixture-rotated-refresh",
                     "expires_in": 3600, "x_refresh_token_expires_in": 8640000,
                 }))
-            self.assertTrue(url.startswith(f"https://{host}/v3/company/1234/"))
+            self.assertTrue(url.startswith(f"https://{host}/v3/company/{realm}/"))
             presented.append(kwargs["headers"]["Authorization"])
             params = kwargs.get("params") or {}
             query = params.get("query")
@@ -434,7 +464,7 @@ class QuickBooksRotationTests(TestCase):
                 return Response(200, '{"QueryResponse":{}}')
             if url.endswith("/preferences"):
                 return Response(200, '{"Preferences":{"Id":"1"}}')
-            if url == f"https://{host}/v3/company/1234/companyinfo/1234":
+            if url == f"https://{host}/v3/company/{realm}/companyinfo/{realm}":
                 company_reads.append(kwargs["headers"]["Authorization"])
                 return Response(200, '{"CompanyInfo":{"Id":"1"}}')
             raise AssertionError(url)
@@ -445,11 +475,13 @@ class QuickBooksRotationTests(TestCase):
         with self.assertRaisesRegex(PollError, "qbo_token_realm_mismatch"):
             quickbooks.poll(
                 environ, settings | {"QBO_ENVIRONMENT": other_environment}, now=start,
-                timeout=(5, 30), state_cursor=None, http=None, connection=connection,
+                timeout=(5, 30), state_cursor=None, http=None, connection=connection, integration_key=integration_key,
             )
+        if integration_key == "quickbooks_demo":
+            environ.update(QBO_CLIENT_ID="other-client", QBO_CLIENT_SECRET="other-client-secret")
         for minutes in (0, 5, 10, 55):
             cycle(connection, now=start + timedelta(minutes=minutes), environ=environ,
-                  registry={"quickbooks": quickbooks}, transport=transport, log=logs.append,
+                  registry=REGISTRY, transport=transport, log=logs.append,
                   sleep=lambda seconds: None)
 
         self.assertEqual(refreshes, ["fixture-original-refresh", "fixture-rotated-refresh"])
@@ -461,7 +493,7 @@ class QuickBooksRotationTests(TestCase):
             ["Bearer fixture-original-access"] * reads + ["Bearer fixture-rotated-access"] * (reads * 2),
         )
         with connection.cursor() as cursor:
-            cursor.execute("SELECT ciphertext FROM collector_secret.oauth_token WHERE integration_key = 'quickbooks'")
+            cursor.execute("SELECT ciphertext FROM collector_secret.oauth_token WHERE integration_key = %s", (integration_key,))
             ciphertext = bytes(cursor.fetchone()[0])
             self.assertNotIn(b"fixture-rotated-refresh", ciphertext)
             pair = json.loads(Fernet(key).decrypt(ciphertext))
@@ -475,8 +507,8 @@ class QuickBooksRotationTests(TestCase):
             self.assertEqual(cursor.fetchall(), [("settled", None)] * 3 + [("failed", "qbo_refresh_invalid_grant")])
             cursor.execute("""
                 SELECT latest_settled_fact_id FROM facts_endpoint
-                WHERE integration_key = 'quickbooks' AND dataset = 'invoice'
-            """)
+                WHERE integration_key = %s AND dataset = 'invoice'
+            """, (integration_key,))
             self.assertIsNotNone(cursor.fetchone()[0])
         self.assertNotIn("fixture-", " ".join(logs))
 

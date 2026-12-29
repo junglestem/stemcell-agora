@@ -16,3 +16,8 @@ reason = "The websites poller is Agora's own probe of public hostnames. There is
 integration = "plaid_demo"
 status = "later"
 reason = "The sandbox connection stages the same datasets as Plaid. The Plaid pack documents their schema."
+
+[[gap]]
+integration = "quickbooks_demo"
+status = "later"
+reason = "The sandbox connection stages the same datasets as QuickBooks. The QuickBooks pack documents their schema."

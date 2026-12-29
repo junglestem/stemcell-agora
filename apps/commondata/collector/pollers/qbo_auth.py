@@ -10,6 +10,7 @@ from django.utils.dateparse import parse_datetime
 from apps.commondata.collector.errors import PollError, propagate_throttle
 from apps.commondata.collector.http import status_error
 
+INTEGRATION_KEYS = frozenset({"quickbooks", "quickbooks_demo"})
 KEY_ENV = "COLLECTOR_VAULT_KEY"
 CLIENT_ENV = ("QBO_CLIENT_ID", "QBO_CLIENT_SECRET")
 TOKEN_URL = "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer"
@@ -94,7 +95,7 @@ def _refresh(http, client, pair, now):
         raise PollError("qbo_refresh_invalid_response") from None
 
 
-def access_pair(connection, credentials, realm, now, http, *, environment):
+def access_pair(connection, credentials, realm, now, http, *, environment, integration_key="quickbooks"):
     if connection is None:
         raise PollError("qbo_token_store_unavailable")
     encryption = cipher(credentials.get(KEY_ENV, ""))
@@ -104,8 +105,8 @@ def access_pair(connection, credentials, realm, now, http, *, environment):
         with transaction.atomic(using=connection.alias), connection.cursor() as cursor:
             cursor.execute("""
                 SELECT ciphertext FROM collector_secret.oauth_token
-                WHERE integration_key = 'quickbooks' FOR UPDATE
-            """)
+                WHERE integration_key = %s FOR UPDATE
+            """, (integration_key,))
             row = cursor.fetchone()
             if row is None:
                 raise PollError("qbo_token_unseeded")
@@ -128,8 +129,8 @@ def access_pair(connection, credentials, realm, now, http, *, environment):
             pair = _refresh(http, client, pair, now)
             cursor.execute("""
                 UPDATE collector_secret.oauth_token SET ciphertext = %s, updated_at = now()
-                WHERE integration_key = 'quickbooks'
-            """, (encryption.encrypt(json.dumps(pair).encode()),))
+                WHERE integration_key = %s
+            """, (encryption.encrypt(json.dumps(pair).encode()), integration_key))
             return pair
     except DatabaseError:
         raise PollError("qbo_token_store_failed") from None

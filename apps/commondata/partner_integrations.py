@@ -18,7 +18,7 @@ from apps.commondata.collector.heartbeat import (
 )
 from apps.commondata.collector.pollers import DEFAULT_RUN_ORDER
 from apps.commondata.collector.pollers.analytics import parse_service_account
-from apps.commondata.collector.pollers.qbo_auth import expires_at, validate
+from apps.commondata.collector.pollers.qbo_auth import INTEGRATION_KEYS, expires_at, validate
 from apps.commondata.collector.pollers.quickbooks import HOSTS, REALM
 from apps.commondata.collector.scope import scope_values
 from apps.commondata.collector.website_sites import SiteError, add_site, remove_site, restore_site, rows_from_document
@@ -40,7 +40,7 @@ ONBOARDING_SCOPE_SETTINGS = {
     "analytics": ("account", "GA_PROPERTY_IDS"),
 }
 OPTIONAL_SETTINGS = {"QBO_TIME_ZONE"}
-NAMES = {"unifi_home": "UniFi", "quickbooks": "QuickBooks",
+NAMES = {"unifi_home": "UniFi", "quickbooks": "QuickBooks", "quickbooks_demo": "QuickBooks",
          "github": "GitHub", "godaddy": "GoDaddy", "grafana": "Grafana",
          "analytics": "Google Analytics", "plaid_demo": "Plaid", "homeassistant": "Home Assistant"}
 
@@ -94,7 +94,7 @@ def _credential_label(key, name):
     if name == "RENDER_API_KEY":
         return "Read-only Render API key"
 
-    prefix = {"quickbooks": "QBO", "plaid_demo": "PLAID"}.get(key, key.upper())
+    prefix = {"quickbooks": "QBO", "quickbooks_demo": "QBO", "plaid_demo": "PLAID"}.get(key, key.upper())
     words = name.removeprefix(f"{prefix}_").split("_")
     acronyms = {"API", "ID"}
     return " ".join(
@@ -174,7 +174,7 @@ def partner_catalog(*, actor, node, selected=None):
                     {"name": name, "value": field_values.get(name), "required": name not in OPTIONAL_SETTINGS}
                     for name in fields
                 ]
-                if key == "quickbooks" and not enabled and not department and not _qbo_seeded(cursor):
+                if key in INTEGRATION_KEYS and not enabled and not department and not _qbo_seeded(cursor, key):
                     row["qbo_tokens"] = QBO_TOKENS
                     row["qbo_expiries"] = QBO_EXPIRIES
             if key == "websites":
@@ -294,8 +294,8 @@ def change_partner(*, actor, node, key, action, data):
             if any(not document[name] for name in fields if name not in OPTIONAL_SETTINGS):
                 raise PartnerError("Enter the required settings.")
             scope = _onboarding_scope(key, document, current, scope)
-            if key == "quickbooks":
-                _seed_qbo(cursor, document, current, data)
+            if key in INTEGRATION_KEYS:
+                _seed_qbo(cursor, key, document, current, data)
         _write_credentials(cursor, key, {name: value for name, value in values.items() if value})
         if not enabled:
             _store_run_order(cursor, [*_run_order(cursor, node.tenant), key])
@@ -539,17 +539,17 @@ def _onboarding_scope(key, document, current, scope):
     return bind_scope(key, document, scope)
 
 
-def _qbo_seeded(cursor):
-    cursor.execute("SELECT 1 FROM collector_secret.oauth_token WHERE integration_key = 'quickbooks'")
+def _qbo_seeded(cursor, key):
+    cursor.execute("SELECT 1 FROM collector_secret.oauth_token WHERE integration_key = %s", (key,))
     return cursor.fetchone() is not None
 
 
 @sensitive_variables("data", "pair")
-def _seed_qbo(cursor, document, current, data):
+def _seed_qbo(cursor, key, document, current, data):
     realm = document["QBO_REALM_ID"]
     if not REALM.fullmatch(realm) or document["QBO_ENVIRONMENT"] not in HOSTS:
         raise PartnerError("Enter a valid QuickBooks sandbox realm.")
-    if _qbo_seeded(cursor):
+    if _qbo_seeded(cursor, key):
         if realm != current.get("QBO_REALM_ID"):
             raise PartnerError("Use the realm of the existing QuickBooks OAuth pair.")
         return
@@ -564,8 +564,8 @@ def _seed_qbo(cursor, document, current, data):
     ciphertext = vault.cipher(os.environ).encrypt(json.dumps(pair).encode())
     cursor.execute("""
         INSERT INTO collector_secret.oauth_token (integration_key, ciphertext)
-        VALUES ('quickbooks', %s) ON CONFLICT DO NOTHING
-    """, (ciphertext,))
+        VALUES (%s, %s) ON CONFLICT DO NOTHING
+    """, (key, ciphertext))
 
 
 @sensitive_variables("values", "value", "cipher")

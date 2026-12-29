@@ -19,6 +19,7 @@ SCOPED_BINDINGS = {
     "plaid": "account",
     "plaid_demo": "account",
     "quickbooks": "account",
+    "quickbooks_demo": "account",
     "unifi_home": "site",
 }
 

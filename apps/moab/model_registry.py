@@ -17,7 +17,7 @@ from django.core.exceptions import PermissionDenied
 # existed. The recurring collector seed does not.
 INITIAL_TUNED = {
     "anthropic/claude-sonnet-4.6": (
-        "github", "godaddy", "plaid", "prism", "proxmox", "quickbooks", "unifi_home", "websites",
+        "github", "godaddy", "plaid", "grafana", "proxmox", "quickbooks", "unifi_home", "websites",
     ),
     "meta/muse-wonder": ("homeassistant", "porkbun", "render"),
 }

@@ -32,40 +32,36 @@ from apps.commondata.collector.stage import Outcome, Record, stage_records
 from apps.commondata.dbroles import relation_grants
 from apps.logs.models import LogEntry
 from apps.notifications.models import NotificationEvent
-from apps.commondata.management.commands.seed_collector_config import PRISM_ALERT_GROUPS, bind_scope
+from apps.commondata.management.commands.seed_collector_config import bind_scope, scrub_settings
 from config.db_router import ModuleRouter
 from config.testkit import RealCommitTestCase, World
 
 
-class PrismBindingTests(SimpleTestCase):
-    def test_bind_scope_replaces_a_bucket_only_row_with_the_airport_groups(self):
-        scope = bind_scope("prism", {"INFLUX_PRISM_BUCKET": "stemcell-moab-prism"},
-                           {"project": ["stemcell-moab-prism"]})
-        self.assertEqual(scope["project"], list(PRISM_ALERT_GROUPS))
-        again = bind_scope("prism", {"INFLUX_PRISM_BUCKET": "stemcell-moab-prism"}, scope)
-        self.assertEqual(again, scope)
+class GrafanaBindingTests(SimpleTestCase):
+    def test_bind_scope_clears_a_project_allow_list(self):
+        scope = bind_scope("grafana", {"INFLUX_PRISM_BUCKET": "stemcell-moab-prism"},
+                           {"project": ["stemcell-moab-prism", "Home/PRISM Alerts"]})
+        self.assertEqual(scope, {})
+        again = bind_scope("grafana", {"INFLUX_PRISM_BUCKET": "stemcell-moab-prism"}, scope)
+        self.assertEqual(again, {})
 
-    def test_bind_scope_keeps_an_operator_selector_and_drops_the_bucket(self):
-        scope = bind_scope("prism", {"INFLUX_PRISM_BUCKET": "production-prism"},
+    def test_bind_scope_clears_an_operator_selector(self):
+        scope = bind_scope("grafana", {"GRAFANA_URL": "https://grafana.example.test"},
                            {"project": ["Home/PRISM Alerts", "production-prism"]})
-        self.assertEqual(scope["project"], ["Home/PRISM Alerts", *PRISM_ALERT_GROUPS])
+        self.assertEqual(scope, {})
 
-    def test_fresh_binding_is_grafana_only_when_a_bucket_is_configured(self):
-        scope = bind_scope("prism", {"INFLUX_PRISM_BUCKET": "stemcell-moab-prism"}, None)
-        self.assertEqual(scope, {"project": list(PRISM_ALERT_GROUPS)})
+    def test_a_fresh_binding_stays_empty(self):
+        self.assertEqual(bind_scope("grafana", {"INFLUX_PRISM_BUCKET": "stemcell-moab-prism"}, None), {})
+        self.assertEqual(bind_scope("grafana", {}, {"project": ["stemcell-moab-prism"]}), {})
 
-    def test_bind_scope_adds_groups_when_the_influx_bucket_is_absent(self):
-        self.assertEqual(bind_scope("prism", {}, None), {"project": list(PRISM_ALERT_GROUPS)})
-        scope = bind_scope("prism", {}, {"project": ["stemcell-moab-prism"]})
-        self.assertEqual(scope["project"], list(PRISM_ALERT_GROUPS))
-
-    def test_alert_groups_are_the_nine_airport_folders(self):
-        self.assertEqual(len(PRISM_ALERT_GROUPS), 9)
-        self.assertTrue(all(group.endswith("/PRISM Alerts") for group in PRISM_ALERT_GROUPS))
-        joined = " ".join(PRISM_ALERT_GROUPS)
-        self.assertNotIn("G9n53gO4z", joined)
-        self.assertNotIn("-L-tI0O4z", joined)
-        self.assertNotIn("PRISM Alerts/PRISM Alerts", joined)
+    def test_scrub_settings_drops_influx_keys(self):
+        document = scrub_settings("grafana", {
+            "GRAFANA_URL": "https://grafana.example.test",
+            "INFLUX_URL": "https://influx.example.test",
+            "INFLUX_PRISM_BUCKET": "stemcell-moab-prism",
+        })
+        self.assertEqual(document, {"GRAFANA_URL": "https://grafana.example.test"})
+        self.assertEqual(scrub_settings("github", {"INFLUX_URL": "keep"}), {"INFLUX_URL": "keep"})
 
 
 class SeedTests(TestCase):
@@ -91,12 +87,11 @@ class SeedTests(TestCase):
         world = World()
         integration_settings = json.dumps({
             "QBO_REALM_ID": "1234", "PLAID_ITEM_ID": "item-home", "SQUARE_LOCATION_IDS": "LOC1, LOC2",
-            "RENDER_OWNER_ID": "tea-home", "INFLUX_PRISM_BUCKET": "production-prism",
+            "RENDER_OWNER_ID": "tea-home",
         })
         expected = {
             "quickbooks": {"account": ["1234"]}, "plaid": {"account": ["item-home"]},
             "square": {"site": ["LOC1", "LOC2"]}, "render": {"account": ["tea-home"]},
-            "prism": {"project": list(PRISM_ALERT_GROUPS)},
         }
 
         def bindings():
@@ -104,14 +99,30 @@ class SeedTests(TestCase):
                 cursor.execute("SELECT integration_key, target_scope::text FROM collector_integration")
                 return {key: json.loads(scope) for key, scope in cursor.fetchall() if key in expected}
 
+        def grafana_row():
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    SELECT settings, target_scope
+                    FROM collector_integration WHERE integration_key = 'grafana'
+                """)
+                settings_raw, scope_raw = cursor.fetchone()
+            document = json.loads(settings_raw) if isinstance(settings_raw, str) else settings_raw
+            scope = json.loads(scope_raw) if isinstance(scope_raw, str) else scope_raw
+            return document, scope
+
         call_command("seed_collector_config", org_node_id=world.acme_root.pk,
                      integration_settings=integration_settings, stdout=StringIO())
         self.assertEqual(bindings(), expected)
+        document, scope = grafana_row()
+        self.assertEqual(scope, {})
+        self.assertNotIn("INFLUX_URL", document)
         with connection.cursor() as cursor:
             cursor.execute("UPDATE collector_integration SET target_scope = '{}'::jsonb")
             cursor.execute("""
-                UPDATE collector_integration SET target_scope = '{"project":["Home/PRISM Alerts"]}'
-                WHERE integration_key = 'prism'
+                UPDATE collector_integration
+                SET target_scope = '{"project":["Home/PRISM Alerts","stemcell-moab-prism"]}'::jsonb,
+                    settings = settings || '{"INFLUX_URL":"https://influx.example.test","INFLUX_PRISM_BUCKET":"stemcell-moab-prism"}'::jsonb
+                WHERE integration_key = 'grafana'
             """)
             cursor.execute("""
                 UPDATE collector_integration SET settings = settings - 'PLAID_ITEM_ID'
@@ -119,27 +130,17 @@ class SeedTests(TestCase):
             """)
         world.acme.slug = "junglestem"
         world.acme.save(update_fields=["slug"])
-        with patch.dict(os.environ, {"PLAID_ITEM_ID": "item-home"}):
+        with patch.dict(os.environ, {"PLAID_ITEM_ID": "item-home", "INFLUX_PRISM_BUCKET": "stemcell-moab-prism"}):
             call_command("reconcile_junglestem_moab", stdout=StringIO())
-            self.assertEqual(bindings(), expected | {
-                "prism": {"project": ["Home/PRISM Alerts", *PRISM_ALERT_GROUPS]},
-            })
+            self.assertEqual(bindings(), expected)
+            document, scope = grafana_row()
+            self.assertEqual(scope, {})
+            self.assertNotIn("INFLUX_URL", document)
+            self.assertNotIn("INFLUX_PRISM_BUCKET", document)
             call_command("reconcile_junglestem_moab", stdout=StringIO())
-        self.assertEqual(bindings(), expected | {
-            "prism": {"project": ["Home/PRISM Alerts", *PRISM_ALERT_GROUPS]},
-        })
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                UPDATE collector_integration
-                SET target_scope = '{"project":["stemcell-moab-prism"]}'::jsonb,
-                    settings = jsonb_set(settings, '{INFLUX_PRISM_BUCKET}', '"stemcell-moab-prism"')
-                WHERE integration_key = 'prism'
-            """)
-        with patch.dict(os.environ, {"INFLUX_PRISM_BUCKET": "stemcell-moab-prism"}):
-            call_command("reconcile_junglestem_moab", stdout=StringIO())
-            self.assertEqual(bindings()["prism"], {"project": list(PRISM_ALERT_GROUPS)})
-            call_command("reconcile_junglestem_moab", stdout=StringIO())
-        self.assertEqual(bindings()["prism"], {"project": list(PRISM_ALERT_GROUPS)})
+        self.assertEqual(bindings(), expected)
+        _, scope = grafana_row()
+        self.assertEqual(scope, {})
 
     def test_seed_inserts_thirteen_disabled_rows_and_leaves_existing_rows_unchanged(self):
         node_id = str(World().north.pk)
@@ -163,7 +164,8 @@ class SeedTests(TestCase):
             self.assertEqual(json.loads(by_key["websites"][4]), {"sites": seed_rows()})
             self.assertEqual(by_key["websites"][3], [])
             self.assertEqual(by_key["github"][3], ["GITHUB_TOKEN"])
-            self.assertEqual(json.loads(by_key["prism"][4]), {
+            self.assertEqual(by_key["grafana"][3], ["GRAFANA_READ_TOKEN"])
+            self.assertEqual(json.loads(by_key["grafana"][4]), {
                 "GRAFANA_URL": "https://junglestem.grafana.net/",
             })
             self.assertEqual(json.loads(by_key["quickbooks"][4])["QBO_ENVIRONMENT"], "sandbox")
@@ -179,9 +181,9 @@ class SeedTests(TestCase):
             self.assertFalse(by_key["analytics"][1])
             cursor.execute("SELECT integration_key, target_scope FROM collector_integration")
             scopes = {key: json.loads(raw) if isinstance(raw, str) else raw for key, raw in cursor.fetchall()}
-            self.assertEqual(scopes["prism"], {"project": list(PRISM_ALERT_GROUPS)})
+            self.assertEqual(scopes["grafana"], {})
             self.assertEqual(scopes["github"], {"account": ["junglestem"]})
-            self.assertTrue(all(value == {} for key, value in scopes.items() if key not in {"prism", "github"}))
+            self.assertTrue(all(value == {} for key, value in scopes.items() if key != "github"))
 
             call_command("seed_collector_config", "--org-node-id", node_id, stdout=output)
             cursor.execute("""
@@ -199,13 +201,13 @@ class SeedTests(TestCase):
             call_command("seed_collector_config", "--org-node-id", node_id, stdout=StringIO())
         with connection.cursor() as cursor:
             cursor.execute("""
-                SELECT settings, target_scope FROM collector_integration WHERE integration_key = 'prism'
+                SELECT settings, target_scope FROM collector_integration WHERE integration_key = 'grafana'
             """)
             settings_raw, scope_raw = cursor.fetchone()
         document = json.loads(settings_raw) if isinstance(settings_raw, str) else settings_raw
         scope = json.loads(scope_raw) if isinstance(scope_raw, str) else scope_raw
         self.assertEqual(document, {"GRAFANA_URL": "https://junglestem.grafana.net/"})
-        self.assertEqual(scope, {"project": list(PRISM_ALERT_GROUPS)})
+        self.assertEqual(scope, {})
 
     def test_a_second_seed_keeps_an_edited_watched_list(self):
         node_id = str(World().north.pk)
@@ -1544,76 +1546,64 @@ class SchedulerTests(TestCase):
         self.assertEqual(deploy_rows["srv-0:dep-old"]["commit"], "abc123")
         self.assertEqual(deploy_rows["srv-0:dep-new"]["status"], "live")
 
-    def test_prism_writes_only_bound_registered_measurements(self):
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                WITH type AS (
-                    INSERT INTO registry_device_type (key, label) VALUES ('scanner', 'Scanner') RETURNING id
-                ), gateway AS (
-                    INSERT INTO registry_gateway (location_id, identifier)
-                    SELECT id, 'prism-gateway' FROM locations_location WHERE name = 'North' RETURNING id
-                ), device AS (
-                    INSERT INTO registry_device (device_type_id, gateway_id, identifier)
-                    SELECT type.id, gateway.id, 'kpxe01rpi4' FROM type, gateway RETURNING id
-                )
-                INSERT INTO registry_sensor (device_id, key)
-                SELECT id, 'low_loc' FROM device RETURNING id
-            """)
-            sensor_id = cursor.fetchone()[0]
-
-        document = {
+    def test_influx_credentials_stage_nothing(self):
+        self._enable("grafana", {}, {
             "INFLUX_URL": "https://influx.example.test", "INFLUX_ORG": "org",
             "INFLUX_PRISM_BUCKET": "production-prism",
-        }
-        timestamp = "2026-12-16T11:55:00Z"
-
-        def influx(method, url, **kwargs):
-            self.assertIn('from(bucket: "production-prism")', kwargs["data"])
-            return Response(200, f",result,table,_time,_field,devicename,_value\n"
-                                 f",_result,0,{timestamp},LOW_LOC,kpxe01rpi4,2.5\n")
-
-        credentials = {"INFLUX_PRISM_READ_TOKEN": "fixture-influx-token"}
-        for scope in ({}, {"project": ["other-bucket"]}):
-            self._enable("prism", scope, document)
-            dispatch_due(connection, now=self.now, environ=credentials, transport=influx)
-            self.assertEqual(self._source_records(), [])
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT count(*) FROM telemetry_measurement")
-                self.assertEqual(cursor.fetchone()[0], 0)
-
-        for minute in (0, 5):
-            node, domain = self._enable("prism", {"project": ["production-prism"]}, document)
-            dispatch_due(connection, now=self.now + timedelta(minutes=minute),
-                         environ=credentials, transport=influx)
-        self.assertIn(f"kpxe01rpi4/LOW_LOC/{timestamp}", self._visible(domain, node))
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT sensor_id, metric, ts, value FROM telemetry_measurement")
-            self.assertEqual(cursor.fetchall(), [(sensor_id, "low_loc", datetime.fromisoformat(timestamp), 2.5)])
-
-    def test_prism_stages_only_the_bound_folder(self):
-        node_id, domain = self._enable("prism", {"project": ["Home/PRISM Alerts", "stemcell-moab-prism"]}, {
-            "GRAFANA_URL": "https://grafana.example.test", "INFLUX_PRISM_BUCKET": "stemcell-moab-prism",
         })
-        dispatch_due(connection, now=self.now, environ={"GRAFANA_READ_TOKEN": "grafana-token"}, transport=_Transport(_prism_handler))
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET credential_env = ARRAY['INFLUX_PRISM_READ_TOKEN']
+                WHERE integration_key = 'grafana'
+            """)
+
+        def transport(method, url, **kwargs):
+            raise AssertionError(url)
+
+        dispatch_due(connection, now=self.now, environ={
+            "INFLUX_PRISM_READ_TOKEN": "fixture-influx-token",
+        }, transport=transport)
+        self.assertEqual(self._source_records(), [])
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM telemetry_measurement")
+            self.assertEqual(cursor.fetchone()[0], 0)
+
+    def test_grafana_stages_every_folder_the_token_can_see(self):
+        node_id, domain = self._enable("grafana", {}, {"GRAFANA_URL": "https://grafana.example.test"})
+        transport = _Transport(_grafana_handler)
+        dispatch_due(connection, now=self.now, environ={"GRAFANA_READ_TOKEN": "grafana-token"}, transport=transport)
         stored = self._source_records()
+        text = self._stored_text()
         self.assertIn("rule-1:0", stored)
-        self.assertNotIn("rule-away:0", stored)
-        self.assertNotIn("rule-away", self._stored_text())
-        self.assertNotIn("Away", self._stored_text())
+        self.assertIn("rule-away:0", stored)
+        self.assertIn("rule-away", text)
+        self.assertIn("folder-away", stored)
+        self.assertIn("G9n53gO4z", stored)
+        self.assertIn("-L-tI0O4z", stored)
+        self.assertIn("GrafanaCloud", text)
+        self.assertIn("PRISM Dashboards", text)
+        self.assertIn("sil-1", stored)
+        self.assertIn("dash-1", stored)
+        self.assertIn("fp-1", stored)
+        self.assertIn('"airport": "Americus Airport"', text)
+        self.assertIn('"airport": "Away Airport"', text)
+        search = next(index for index, (_, url, _) in enumerate(transport.calls) if url.endswith("/api/search"))
+        body = next(index for index, (_, url, _) in enumerate(transport.calls) if "/api/dashboards/uid/" in url)
+        self.assertLess(search, body)
+        self.assertFalse(any("/api/v2/query" in url for _, url, _ in transport.calls))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM telemetry_measurement")
+            self.assertEqual(cursor.fetchone()[0], 0)
         self.assertEqual(self._visible(domain, node_id), sorted(stored))
         self.assertEqual(self._visible(domain, "00000000-0000-0000-0000-000000000000"), [])
 
-    def test_prism_grafana_is_not_staged_for_an_empty_binding_or_a_bare_group_name(self):
-        settings_document = {"GRAFANA_URL": "https://grafana.example.test", "INFLUX_PRISM_BUCKET": "stemcell-moab-prism"}
-        self._enable("prism", {}, settings_document)
-        dispatch_due(connection, now=self.now, environ={"GRAFANA_READ_TOKEN": "grafana-token"}, transport=_Transport(_prism_handler))
+    def test_a_stale_project_scope_drops_unscoped_grafana_records(self):
+        self._enable("grafana", {"project": ["Home/PRISM Alerts"]}, {"GRAFANA_URL": "https://grafana.example.test"})
+        transport = _Transport(_grafana_handler)
+        dispatch_due(connection, now=self.now, environ={"GRAFANA_READ_TOKEN": "grafana-token"}, transport=transport)
+        self.assertTrue(any(url.endswith("/api/folders") for _, url, _ in transport.calls))
         self.assertEqual(self._source_records(), [])
-        self._retarget("prism", {"project": ["PRISM Alerts", "stemcell-moab-prism"]})
-        dispatch_due(connection, now=self.now, environ={"GRAFANA_READ_TOKEN": "grafana-token"}, transport=_Transport(_prism_handler))
-        self.assertNotIn("rule-1", self._stored_text())
-        self.assertNotIn("rule-away", self._stored_text())
-        self.assertNotIn("rule-1:0", self._source_records())
-        self.assertNotIn("rule-away:0", self._source_records())
 
     def test_a_numeric_credential_is_not_stored(self):
         secret = "123456"
@@ -2406,21 +2396,52 @@ def _plaid_handler(method, url, kwargs):
     raise AssertionError(url)
 
 
-def _prism_handler(method, url, kwargs):
+def _grafana_handler(method, url, kwargs):
     if url.endswith("/api/folders"):
         return 200, [
-            {"uid": "folder-home", "title": "Home"},
-            {"uid": "folder-away", "title": "Away"},
+            {"uid": "folder-home", "title": "Americus Airport", "id": 7},
+            {"uid": "folder-away", "title": "Away Airport"},
+            {"uid": "G9n53gO4z", "title": "GrafanaCloud"},
+            {"uid": "-L-tI0O4z", "title": "PRISM Dashboards"},
         ], None
+    if url.endswith("/api/alertmanager/grafana/api/v2/silences"):
+        return 200, [{
+            "id": "sil-1", "status": {"state": "active"}, "comment": "night", "createdBy": "ops",
+            "startsAt": "2026-12-16T00:00:00Z", "endsAt": "2026-12-17T00:00:00Z",
+            "matchers": [{"name": "airport", "value": "Americus Airport"}],
+        }], None
+    if url.endswith("/api/alertmanager/grafana/api/v2/alerts"):
+        return 200, [{
+            "fingerprint": "fp-1", "status": {"state": "active"},
+            "labels": {"airport": "Americus Airport"},
+        }], None
+    if url.endswith("/api/search"):
+        return 200, [{
+            "uid": "dash-1", "title": "Americus", "folderTitle": "Americus Airport",
+            "folderUid": "folder-home", "url": "/d/dash-1", "type": "dash-db",
+        }], None
+    if "/api/dashboards/uid/" in url:
+        return 200, {
+            "meta": {"folderUid": "folder-home", "folderTitle": "Americus Airport"},
+            "dashboard": {"uid": "dash-1", "title": "Americus", "version": 3},
+        }, None
+    if url.endswith("/api/annotations"):
+        return 200, [{
+            "id": 9, "dashboardUID": "dash-1", "text": "note", "tags": ["aid"], "time": 1700000000000,
+        }], None
     if url.endswith("/api/ruler/grafana/api/v1/rules"):
         return 200, {
-            "Home": [{"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-1", "namespace_uid": "folder-home"}, "labels": {}}]}],
-            "Away": [{"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-away", "namespace_uid": "folder-away"}, "labels": {}}]}],
+            "Americus Airport": [{"name": "PRISM Alerts", "rules": [
+                {"grafana_alert": {"uid": "rule-1", "namespace_uid": "folder-home", "title": "LOC Offline"}},
+            ]}],
+            "Away Airport": [{"name": "PRISM Alerts", "rules": [
+                {"grafana_alert": {"uid": "rule-away", "namespace_uid": "folder-away"}},
+            ]}],
         }, None
     if url.endswith("/api/prometheus/grafana/api/v1/rules"):
         return 200, {"data": {"groups": [
-            {"name": "PRISM Alerts", "file": "Home", "rules": [{"uid": "rule-1"}]},
-            {"name": "PRISM Alerts", "file": "Away", "rules": [{"uid": "rule-away"}]},
+            {"name": "PRISM Alerts", "file": "Americus Airport", "rules": [{"uid": "rule-1", "name": "LOC Offline"}]},
+            {"name": "PRISM Alerts", "file": "Away Airport", "rules": [{"uid": "rule-away"}]},
         ]}}, None
     if "/rules/history" in url:
         return 200, {"data": {"values": []}}, None

@@ -191,14 +191,9 @@ job environment. Supply the non-secret `PLAID_ITEM_ID` (the item returned by Pla
 and `SQUARE_LOCATION_IDS` (a comma-separated list of authorized Square location IDs) if the
 rows do not already have them. QuickBooks uses `QBO_REALM_ID` and Render uses `RENDER_OWNER_ID`.
 Fresh seed uses the same bindings and also accepts these settings via `--integration-settings`.
-An existing account or site binding is preserved. PRISM's project scope is the nine airport
-alert groups as `<folder uid>/PRISM Alerts` (Americus, Athens, Carrollton, Douglas, Eastman,
-Perry, Rome, Thomaston, Tifton). A Grafana selector already on the row is kept. Fresh seed does
-not write `INFLUX_PRISM_BUCKET`, and reconcile does not authorize that bucket: a bucket-only
-scope such as `stemcell-moab-prism` is replaced by the nine groups. GrafanaCloud and PRISM
-Dashboards are not bound. Seed does not rewrite an existing row; reconcile does, which is how
-the live PRISM row picks up the airport groups.
-
-For PRISM telemetry, the Influx `devicename` must match the enrolled scanner's registry device
-identifier and each sensor key must be the lowercase Influx field (for example, `low_loc`).
-Authorized readings without a matching registry sensor remain available as staged PRISM facts.
+An existing account or site binding is preserved. Grafana's token is the gate. Reconcile
+clears a project allow-list, including the old nine airport groups and any Influx bucket
+such as `stemcell-moab-prism`, and drops leftover `INFLUX_*` settings. Folders the token
+can list are staged, including GrafanaCloud and PRISM Dashboards. Seed does not rewrite
+an existing row; reconcile does. Influx is not read. Airport identity on a staged Grafana
+fact is the folder title, or an explicit airport label when Grafana sent one.

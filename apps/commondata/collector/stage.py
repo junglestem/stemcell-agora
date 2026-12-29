@@ -128,7 +128,6 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
     touched = {}
     staged = 0
     admitted_count = 0
-    measurements = []
     admitted = [record for record in records if _admits(integration, target_scope, record)]
     # A scope drop means this batch is not the poll the caller described. A failed row
     # that did not opt into capture is an isolated fact: QuickBooks records a validation
@@ -185,13 +184,6 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
                     WHERE endpoint_id = %s AND source_record = %s AND fact_id = %s
                 """, (digest, endpoint_id, source, fact_id))
         touched[endpoint_id] = record
-        if integration["key"] == "prism" and record.dataset == "prism_sensor" and record.state == "settled":
-            point = payload
-            if isinstance(point.get("value"), (int, float)):
-                measurements.append({
-                    "device": point["device"], "metric": point["field"].lower(),
-                    "ts": observed.isoformat(), "value": point["value"],
-                })
     retired = 0
     if capture and capture.can_retire and complete_datasets:
         retired = _retire_absent(
@@ -199,17 +191,6 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
         )
     if capture:
         capture.finish()
-    if measurements:
-        # The scanner name is the enrolled device identifier. Preserve the registry's
-        # sensor and twin identities so Canopy can find the same measurements.
-        cursor.execute("""
-            INSERT INTO public.telemetry_measurement (sensor_id, metric, ts, twin_id, value)
-            SELECT sensor.id, point.metric, point.ts, sensor.twin_id, point.value
-            FROM jsonb_to_recordset(%s) AS point(device text, metric text, ts timestamptz, value double precision)
-            JOIN public.registry_device AS device ON device.identifier = point.device
-            JOIN public.registry_sensor AS sensor ON sensor.device_id = device.id AND sensor.key = point.metric
-            ON CONFLICT DO NOTHING
-        """, (Jsonb(measurements),))
     for endpoint_id, record in touched.items():
         cursor.execute("""
             UPDATE public.facts_endpoint AS endpoint

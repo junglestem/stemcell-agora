@@ -1,0 +1,9 @@
+Integration: grafana
+API version: Grafana HTTP API (Grafana v12.3.0 alerting spec and folder, dashboard, annotation, and silence routes)
+Pinned: 2026-12-29
+Source URL: https://raw.githubusercontent.com/grafana/grafana/v12.3.0/pkg/services/ngalert/api/tooling/spec.json
+SHA-256: 2fdd2c88208f1e8981b529d42581949ec4210341f007fd4fd9eb09c6c5912a5a
+Source URL: https://grafana.com/docs/grafana/v12.3/developer-resources/api-reference/http-api/folder/
+SHA-256: 3e5c4ebc824da18e8b4c6afd6a49f2643da4063f139a4c2fde8015a8865d6cf7
+InfluxDB is not read. Owner ruling Dec 20, 2026 cut that intake. This pack stages the Grafana token's folders, dashboards, alert rules, states, instances, silences, annotations, and history.
+A re-pin replaces this directory wholesale.

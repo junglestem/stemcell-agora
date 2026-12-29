@@ -189,7 +189,7 @@ class OssieEmitterTests(SimpleTestCase):
             "homeassistant": INTEGRATIONS / "operations" / "homeassistant",
             "porkbun": INTEGRATIONS / "operations" / "porkbun",
             "plaid": INTEGRATIONS / "finance" / "plaid",
-            "prism": INTEGRATIONS / "operations" / "prism",
+            "grafana": INTEGRATIONS / "operations" / "grafana",
             "proxmox": INTEGRATIONS / "operations" / "proxmox",
             "quickbooks": INTEGRATIONS / "finance" / "quickbooks",
             "render": INTEGRATIONS / "operations" / "render",

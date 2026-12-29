@@ -1,8 +1,8 @@
 # alert_state
 
-The collector stages this data as `grafana_states`. The collector stages the selected groups in the Prometheus-compatible rules response from `raw/grafana-states.txt`. The catalog expands `data.groups[].rules[]`. The `state` and `health` projections reference `prism.grafana.rule_state` and `prism.grafana.rule_health` in `semantics/packs/prism-aviation.toml`.
+The collector stages this data as `grafana_states`. The Prometheus-compatible rules response from `raw/grafana-states.txt` is staged in full. The catalog expands `data.groups[].rules[]`. The `state` and `health` projections reference `prism.grafana.rule_state` and `prism.grafana.rule_health` in `semantics/packs/prism-aviation.toml`.
 
-Preferred label: PRISM Grafana rule state
+Preferred label: Grafana rule state
 Synonyms: current alert state, rule evaluation state
 
 ## Fields
@@ -11,7 +11,7 @@ Synonyms: current alert state, rule evaluation state
 
 The envelope key `prometheus`, shared across the expanded rules.
 
-Preferred label: PRISM Grafana rule state record key
+Preferred label: state record key
 Synonyms: collector key, staged identifier
 
 ### uid
@@ -39,7 +39,7 @@ Synonyms: evaluation group
 
 ### folder_uid
 
-`folder_uid` supplies this projection. Folder UID from the rule or its group when present. Folder-name binding used by the collector is not a projected UID.
+`folder_uid` supplies this projection. Folder UID from the rule or its group when present.
 
 Preferred label: state folder identifier
 Synonyms: Grafana folder id
@@ -65,3 +65,10 @@ Synonyms: evaluation health
 
 Preferred label: last evaluation time
 Synonyms: evaluation timestamp
+
+### airport
+
+`airport` supplies this projection. Folder title for the rule, unless a label names the airport.
+
+Preferred label: airport name
+Synonyms: state airport, folder airport

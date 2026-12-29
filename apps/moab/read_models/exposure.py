@@ -18,12 +18,6 @@ EXCLUSIONS = {
     ("analytics", "property"): (
         "Failure marker for a property poll that did not report. There is no settled payload to project."
     ),
-    ("prism", "influx_readings"): (
-        "Influx path cut by owner ruling. The window record is not a composer binding."
-    ),
-    ("prism", "influx_newest"): (
-        "Influx path cut by owner ruling. The newest-point marker is not a composer binding."
-    ),
 }
 
 

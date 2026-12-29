@@ -161,7 +161,7 @@ class CapturePageTests(ConsoleBase):
         now = utcnow()
         enabled = {
             "analytics", "github", "godaddy", "homeassistant",
-            "prism", "proxmox", "quickbooks", "square", "unifi_home", "websites",
+            "grafana", "proxmox", "quickbooks", "square", "unifi_home", "websites",
         }
         with connection.cursor() as cursor:
             cursor.execute(

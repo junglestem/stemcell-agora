@@ -22,8 +22,7 @@ INTEGRATIONS = (
     ("github", ("GITHUB_TOKEN",), (), "operations"),
     ("godaddy", ("GODADDY_API_KEY", "GODADDY_API_SECRET"), (), "operations"),
     ("porkbun", ("PORKBUN_API_KEY", "PORKBUN_SECRET_API_KEY"), (), "operations"),
-    ("prism", ("INFLUX_PRISM_READ_TOKEN", "GRAFANA_READ_TOKEN"),
-     ("INFLUX_URL", "INFLUX_ORG", "INFLUX_PRISM_BUCKET", "GRAFANA_URL"), "operations"),
+    ("grafana", ("GRAFANA_READ_TOKEN",), ("GRAFANA_URL",), "operations"),
     ("websites", (), (), "operations"),
     ("quickbooks", ("QBO_CLIENT_ID", "QBO_CLIENT_SECRET", "COLLECTOR_VAULT_KEY"), ("QBO_REALM_ID", "QBO_ENVIRONMENT", "QBO_TIME_ZONE"), "finance"),
     # GA4. The property list and the service-account key are not seeded. The row stays disabled
@@ -40,32 +39,14 @@ SCOPE_SETTINGS = {
     "square": ("site", "SQUARE_LOCATION_IDS"),
     "render": ("account", "RENDER_OWNER_ID"),
 }
-# The pre-#239 project value. It matches no Grafana folder. Seed does not write it, and
-# reconcile removes it from project scope instead of authorizing an Influx read.
-LEGACY_PRISM_BUCKET = "stemcell-moab-prism"
-# junglestem.grafana.net airport folders, enumerated Dec 20, 2026. The poller binds
-# "<folder>/<group>", and every airport folder reuses the group "PRISM Alerts", so the
-# folder UID is the stable half. GrafanaCloud (G9n53gO4z) and PRISM Dashboards
-# (-L-tI0O4z) are not alert folders and are not listed.
-PRISM_ALERT_GROUPS = (
-    "a19016ec-cda5-4722-92b2-84832321e167/PRISM Alerts",  # Americus Airport
-    "c15e31f0-2c74-4014-958a-70891dcf0aa3/PRISM Alerts",  # Athens Airport
-    "b94fecfd-ae4d-4070-8009-8e11fb33da9d/PRISM Alerts",  # Carrollton Airport
-    "bds90qawzvxtsd/PRISM Alerts",  # Douglas Airport
-    "0uKmZ9c4z/PRISM Alerts",  # Eastman Airport
-    "c3f25a8f-7e2d-443c-8829-19a65d720afe/PRISM Alerts",  # Perry Airport
-    "dc009938-714e-49b7-9276-3df313f4d1bb/PRISM Alerts",  # Rome Airport
-    "vicvW9cVz/PRISM Alerts",  # Thomaston Airport
-    "f08a015a-798d-4ed7-b979-8a89dfd87d55/PRISM Alerts",  # Tifton Airport
-)
 
 
 def bind_scope(key, document, current=None):
     scope = dict(current or {})
     if key == "github" and not scope_values(scope, "account"):
         scope["account"] = ["junglestem"]
-    if key == "prism":
-        return _bind_prism_scope(scope, document)
+    if key == "grafana":
+        return _bind_grafana_scope(scope)
     if key not in SCOPE_SETTINGS:
         return scope
     dimension, name = SCOPE_SETTINGS[key]
@@ -81,29 +62,17 @@ def bind_scope(key, document, current=None):
     return scope
 
 
-def _prism_buckets(document):
-    """Bucket names that are not Grafana selectors and must not stay in project scope."""
-    dropped = {LEGACY_PRISM_BUCKET}
-    bucket = document.get("INFLUX_PRISM_BUCKET") if isinstance(document, dict) else None
-    if isinstance(bucket, str) and bucket.strip():
-        dropped.add(bucket.strip())
-    return dropped
-
-
-def _bind_prism_scope(scope, document):
-    """Nine airport alert groups. The Influx bucket is not a project binding.
-
-    A Grafana selector already on the row is kept. The legacy bucket and any configured
-    bucket are removed, so a bucket-only row becomes the groups and a second reconcile
-    does not put the bucket back. Missing groups are appended and are not duplicated.
-    """
-    dropped = _prism_buckets(document)
-    existing = [value for value in scope_values(scope, "project") if value not in dropped]
-    additions = [group for group in PRISM_ALERT_GROUPS if group not in existing]
-    project = [*existing, *additions]
-    if project != scope_values(scope, "project"):
-        scope["project"] = project
+def _bind_grafana_scope(scope):
+    """The token is the gate. A project allow-list, including the old airport groups, is a staging cut."""
+    scope.pop("project", None)
     return scope
+
+
+def scrub_settings(key, document):
+    """Drop leftover Influx settings. That intake stays cut."""
+    if key != "grafana" or not isinstance(document, dict):
+        return document
+    return {name: value for name, value in document.items() if not str(name).startswith("INFLUX_")}
 
 
 def integration_settings(raw):

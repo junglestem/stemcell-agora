@@ -20,7 +20,7 @@ from apps.commondata.collector.http import Http, Response, rate_limit_snapshot, 
 from apps.commondata.collector.project import guard, guard_text
 from apps.commondata.collector.scope import scope_allows
 from apps.commondata.collector.pollers import (
-    analytics, github, godaddy, homeassistant, plaid, porkbun, prism, proxmox, quickbooks, render, square, unifi_home, websites,
+    analytics, github, godaddy, grafana, homeassistant, plaid, porkbun, proxmox, quickbooks, render, square, unifi_home, websites,
 )
 from apps.commondata.collector.website_sites import SiteError
 from apps.commondata.collector.redact import redact
@@ -3504,212 +3504,382 @@ class WebsitesTests(SimpleTestCase):
             run(websites.poll, {}, {"sites": "nope"}, lambda *args: None)
 
 
-class PrismTests(SimpleTestCase):
-    def test_stages_grafana_when_influx_fails_and_keeps_the_sensor_window(self):
+class GrafanaTests(SimpleTestCase):
+    def test_the_catalog_is_the_nine_grafana_datasets(self):
+        emitted, unresolved = emitted_datasets(grafana)
+        self.assertEqual(unresolved, [])
+        self.assertEqual(emitted, set(grafana.DATASETS))
+        self.assertEqual(grafana.expected_datasets(
+            {"GRAFANA_URL": "https://grafana.example.test"}, {"GRAFANA_READ_TOKEN": "token"},
+        ), [
+            grafana.FOLDERS_DATASET, grafana.SILENCES_DATASET, grafana.ALERTS_DATASET,
+            grafana.ANNOTATIONS_DATASET, grafana.DASHBOARDS_DATASET, grafana.DASHBOARD_DATASET,
+            grafana.RULES_DATASET, grafana.STATES_DATASET, grafana.HISTORY_DATASET,
+        ])
+        self.assertEqual(grafana.expected_datasets(
+            {"INFLUX_URL": "https://influx.example.test", "INFLUX_ORG": "org", "INFLUX_PRISM_BUCKET": "bucket"},
+            {"INFLUX_PRISM_READ_TOKEN": "token"},
+        ), [])
+
+    def test_influx_credentials_do_not_poll(self):
         def handler(method, url, kwargs):
-            if "/api/v2/query" in url:
-                self.assertTrue(kwargs["headers"]["Authorization"].startswith("Token "))
-                self.assertIn("LOW_LOC", kwargs["data"])
-                return 500, "nope", None
-            if url.endswith("/api/folders"):
-                return 200, [
-                    {"uid": "folder-home", "title": "Home"},
-                    {"uid": "folder-away", "title": "Away"},
-                ], None
-            if url.endswith("/api/ruler/grafana/api/v1/rules"):
-                return 200, {
-                    "Home": [
-                        {"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-1", "namespace_uid": "folder-home"}, "labels": {}}]},
-                        {"name": "Other Alerts", "rules": [{"grafana_alert": {"uid": "rule-2", "namespace_uid": "folder-home"}, "labels": {}}]},
-                    ],
-                    "Away": [
-                        {"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-away", "namespace_uid": "folder-away"}, "labels": {}}]},
-                    ],
-                }, None
-            if url.endswith("/api/prometheus/grafana/api/v1/rules"):
-                return 200, {"data": {"groups": [
-                    {"name": "PRISM Alerts", "file": "Home", "rules": [{"uid": "rule-1"}]},
-                    {"name": "PRISM Alerts", "file": "Away", "rules": [{"uid": "rule-away"}]},
-                    {"name": "Other Alerts", "file": "Home", "rules": [{"uid": "rule-2"}]},
-                ]}}, None
-            if "/rules/history" in url:
-                self.assertEqual(kwargs["params"]["ruleUID"], "rule-1")
-                return 200, {"data": {"values": []}}, None
-            return 500, {}, None
-
-        outcome, calls = run(prism.poll, {
-            "INFLUX_PRISM_READ_TOKEN": "influx", "GRAFANA_READ_TOKEN": "grafana",
-        }, {
-            "INFLUX_URL": "https://influx.example.test", "INFLUX_ORG": "c1f12acc67e302ea",
-            "INFLUX_PRISM_BUCKET": "stemcell-moab-prism", "GRAFANA_URL": "https://junglestem.grafana.net",
-        }, handler, cursor={"readings_through": "2026-12-16T10:00:00+00:00"}, target_scope={
-            "project": ["Home/PRISM Alerts", "stemcell-moab-prism"],
-        })
-        self.assertTrue(outcome.failed)
-        self.assertIsNone(outcome.cursor)
-        rules = next(record for record in outcome.records if record.dataset == "grafana_rules")
-        self.assertEqual(rules.state, "settled")
-        self.assertIn("PRISM Alerts", json.dumps(rules.payload))
-        self.assertNotIn("Other Alerts", json.dumps(rules.payload))
-        self.assertNotIn("rule-2", json.dumps(rules.payload))
-        self.assertNotIn("rule-away", json.dumps(rules.payload))
-        self.assertNotIn("Away", json.dumps(rules.payload))
-        states = next(record for record in outcome.records if record.dataset == "grafana_states")
-        self.assertNotIn("Other Alerts", json.dumps(states.payload))
-        self.assertNotIn("rule-2", json.dumps(states.payload))
-        self.assertNotIn("rule-away", json.dumps(states.payload))
-        self.assertNotIn("Away", json.dumps(states.payload))
-        self.assertTrue(all(
-            record.scope == {"project": "Home/PRISM Alerts"}
-            for record in outcome.records if record.dataset.startswith("grafana")
-        ))
-        history = [kwargs["params"]["ruleUID"] for _, url, kwargs in calls if "/rules/history" in url]
-        self.assertEqual(history, ["rule-1"])
-        self.assertTrue(any(record.dataset == "grafana_history" for record in outcome.records))
-        self.assertTrue(any("range(start: 2026-12-16T09:00:00Z)" in kwargs.get("data", "") for _, _, kwargs in calls if "/query" in _))
-
-    def test_ruler_and_provisioning_bind_the_same_folder_uid(self):
-        """A path-like folder is one UID. Ruler 403/404 must not compare that path to folderUID."""
-        folders = [
-            {"uid": "folder-ops", "title": "Ops"},
-            {"uid": "folder-home", "title": "Home", "parentUid": "folder-ops"},
-            {"uid": "Home", "title": "Decoy"},
-            {"uid": "folder-away", "title": "Away", "parentUid": "folder-other"},
-            {"uid": "folder-other", "title": "Other"},
-        ]
-        ruler = {
-            "Ops/Home": [{"name": "PRISM Alerts", "rules": [
-                {"grafana_alert": {"uid": "rule-home", "namespace_uid": "folder-home"}},
-            ]}],
-            "Home": [{"name": "PRISM Alerts", "rules": [
-                {"grafana_alert": {"uid": "rule-decoy", "namespace_uid": "Home"}},
-            ]}, {"name": "PRISM Alerts", "rules": [
-                {"grafana_alert": {"uid": "rule-namespace-collision"}},
-            ]}],
-            "Other/Away": [{"name": "PRISM Alerts", "rules": [
-                {"grafana_alert": {"uid": "rule-away", "namespace_uid": "folder-away"}},
-            ]}],
-            "Ops": [{"name": "Home/PRISM Alerts", "rules": [
-                {"grafana_alert": {"uid": "rule-split", "namespace_uid": "folder-ops"}},
-            ]}],
-        }
-        provisioning = [
-            {"uid": "rule-home", "folderUID": "folder-home", "ruleGroup": "PRISM Alerts"},
-            {"uid": "rule-decoy", "folderUID": "Home", "ruleGroup": "PRISM Alerts"},
-            {"uid": "rule-away", "folderUID": "folder-away", "ruleGroup": "PRISM Alerts"},
-            {"uid": "rule-split", "folderUID": "folder-ops", "ruleGroup": "Home/PRISM Alerts"},
-        ]
-        states = {"data": {"groups": [
-            {"name": "PRISM Alerts", "file": "Ops/Home", "folderUid": "folder-home", "rules": [
-                {"uid": "rule-home"}, {"uid": "rule-folder-conflict", "folderUid": "Home"},
-            ]},
-            {"name": "PRISM Alerts", "file": "Home", "rules": [{"uid": "rule-file-collision"}]},
-            {"name": "PRISM Alerts", "file": "Decoy", "folderUid": "Home", "rules": [{"uid": "rule-decoy"}]},
-            {"name": "PRISM Alerts", "file": "Other/Away", "folderUid": "folder-away", "rules": [{"uid": "rule-away"}]},
-            {"name": "Home/PRISM Alerts", "file": "Ops", "folderUid": "folder-ops", "rules": [{"uid": "rule-split"}]},
-        ]}}
-        def poll_at(status):
-            def handler(method, url, kwargs):
-                if url.endswith("/api/folders"):
-                    return 200, folders, None
-                if url.endswith(prism.RULER_PATH):
-                    return (200, ruler, None) if status == 200 else (status, {}, None)
-                if url.endswith(prism.PROVISIONING_PATH):
-                    return 200, provisioning, None
-                if url.endswith(prism.STATES_PATH):
-                    return 200, states, None
-                if "/rules/history" in url:
-                    self.assertEqual(kwargs["params"]["ruleUID"], "rule-home")
-                    return 200, {"data": {"values": []}}, None
-                return 500, {}, None
-
-            outcome, calls = run(prism.poll, {"GRAFANA_READ_TOKEN": "grafana"}, {
-                "GRAFANA_URL": "https://junglestem.grafana.net", "INFLUX_PRISM_BUCKET": "stemcell-moab-prism",
-            }, handler, target_scope={"project": [configured, "stemcell-moab-prism"]})
-            return outcome, calls
-
-        for status, configured in (
-            (200, "Home/PRISM Alerts"), (200, "Ops/Home/PRISM Alerts"),
-            (403, "Ops/Home/PRISM Alerts"), (404, "Ops/Home/PRISM Alerts"),
-        ):
-            outcome, calls = poll_at(status)
-            self.assertFalse(outcome.failed, status)
-            staged = json.dumps([
-                record.payload for record in outcome.records if record.dataset.startswith("grafana") and record.state == "settled"
-            ])
-            self.assertIn("rule-home", staged)
-            self.assertNotIn("rule-decoy", staged)
-            self.assertNotIn("rule-namespace-collision", staged)
-            self.assertNotIn("rule-folder-conflict", staged)
-            self.assertNotIn("rule-file-collision", staged)
-            self.assertNotIn("rule-away", staged)
-            self.assertNotIn("rule-split", staged)
-            self.assertTrue(all(
-                record.scope == {"project": configured}
-                for record in outcome.records if record.dataset.startswith("grafana")
-            ))
-            paths = [url[url.index("/api/"):] for _, url, _ in calls]
-            self.assertTrue(paths[0].endswith("/api/folders"), status)
-            self.assertEqual(any(path == prism.PROVISIONING_PATH for path in paths), status != 200)
-            history = [kwargs["params"]["ruleUID"] for _, url, kwargs in calls if "/rules/history" in url]
-            self.assertEqual(history, ["rule-home"], status)
-
-    def test_an_unresolved_folder_is_not_compared_to_folder_uid(self):
-        def handler(method, url, kwargs):
-            if url.endswith("/api/folders"):
-                return 200, [{"uid": "Home/PRISM Alerts", "title": "Elsewhere"}], None
             raise AssertionError(url)
 
-        outcome, calls = run(prism.poll, {"GRAFANA_READ_TOKEN": "grafana"}, {
-            "GRAFANA_URL": "https://junglestem.grafana.net", "INFLUX_PRISM_BUCKET": "stemcell-moab-prism",
-        }, handler, target_scope={"project": ["Home/PRISM Alerts", "stemcell-moab-prism"]})
-        self.assertTrue(outcome.failed)
-        self.assertEqual(outcome.records[0].error_class, "out_of_scope")
-        self.assertEqual([url[url.index("/api/"):] for _, url, _ in calls], ["/api/folders"])
+        with self.assertRaises(NotConfigured):
+            run(grafana.poll, {"INFLUX_PRISM_READ_TOKEN": "influx"}, {
+                "INFLUX_URL": "https://influx.example.test", "INFLUX_ORG": "org",
+                "INFLUX_PRISM_BUCKET": "stemcell-moab-prism",
+            }, handler)
 
-    def test_a_single_segment_path_binds_the_title_not_a_colliding_uid(self):
-        def handler(status):
-            def respond(method, url, kwargs):
-                if url.endswith("/api/folders"):
-                    return 200, [
-                        {"uid": "folder-home", "title": "Home"},
-                        {"uid": "Home", "title": "Decoy"},
-                        {"uid": "folder-away", "title": "Away"},
-                    ], None
-                if url.endswith(prism.RULER_PATH):
-                    return status, {}, None
-                if url.endswith(prism.PROVISIONING_PATH):
-                    return 200, [
-                        {"uid": "rule-home", "folderUID": "folder-home", "ruleGroup": "PRISM Alerts"},
-                        {"uid": "rule-decoy", "folderUID": "Home", "ruleGroup": "PRISM Alerts"},
-                        {"uid": "rule-away", "folderUID": "folder-away", "ruleGroup": "PRISM Alerts"},
-                    ], None
-                if url.endswith(prism.STATES_PATH):
-                    return 200, {"data": {"groups": [
-                        {"name": "PRISM Alerts", "file": "Home", "rules": [{"uid": "rule-home", "folderUid": "folder-home"}]},
-                        {"name": "PRISM Alerts", "file": "Decoy", "rules": [{"uid": "rule-decoy", "folderUid": "Home"}]},
-                        {"name": "PRISM Alerts", "file": "Away", "rules": [{"uid": "rule-away", "folderUid": "folder-away"}]},
-                    ]}}, None
-                if "/rules/history" in url:
-                    self.assertEqual(kwargs["params"]["ruleUID"], "rule-home")
-                    return 200, {"data": {"values": []}}, None
-                return 500, {}, None
-            return respond
+    def test_stages_every_folder_rule_silence_dashboard_and_annotation(self):
+        """Previously withheld rows land: unbound folders, every rule, silences, dashboards, annotations."""
+        folders = [
+            {"uid": "folder-home", "title": "Americus Airport", "id": 7},
+            {"uid": "folder-away", "title": "Away Airport"},
+            {"uid": "G9n53gO4z", "title": "GrafanaCloud"},
+            {"uid": "-L-tI0O4z", "title": "PRISM Dashboards"},
+        ]
+        ruler = {
+            "Americus Airport": [{"name": "PRISM Alerts", "rules": [
+                {"grafana_alert": {"uid": "rule-1", "namespace_uid": "folder-home", "title": "LOC Offline"}},
+            ]}],
+            "Away Airport": [{"name": "PRISM Alerts", "rules": [
+                {"grafana_alert": {"uid": "rule-away", "namespace_uid": "folder-away"}},
+            ]}],
+        }
+        states = {"data": {"groups": [
+            {"name": "PRISM Alerts", "file": "Americus Airport", "rules": [
+                {"uid": "rule-1", "name": "LOC Offline", "state": "firing"},
+            ]},
+            {"name": "PRISM Alerts", "file": "Away Airport", "rules": [
+                {"uid": "rule-away", "state": "pending"},
+            ]},
+        ]}}
 
+        def handler(method, url, kwargs):
+            path = self._path(url)
+            if path == grafana.FOLDERS_PATH:
+                return 200, folders, None
+            if path == grafana.SILENCES_PATH:
+                return 200, [{
+                    "id": "sil-1", "status": {"state": "active"}, "comment": "night", "createdBy": "ops",
+                    "startsAt": "2026-12-16T00:00:00Z", "endsAt": "2026-12-17T00:00:00Z",
+                    "matchers": [{"name": "airport", "value": "Americus Airport"}],
+                }], None
+            if path == grafana.ALERTS_PATH:
+                return 200, [{
+                    "fingerprint": "fp-1", "status": {"state": "active"},
+                    "startsAt": "2026-12-16T00:00:00Z", "endsAt": "2026-12-16T01:00:00Z",
+                    "labels": {"airport": "Americus Airport"},
+                }], None
+            if path == grafana.SEARCH_PATH:
+                return 200, [{
+                    "uid": "dash-1", "title": "Americus", "folderTitle": "Americus Airport",
+                    "folderUid": "folder-home", "url": "/d/dash-1", "type": "dash-db",
+                }], None
+            if path == grafana.ANNOTATIONS_PATH:
+                return 200, [{
+                    "id": 9, "dashboardUID": "dash-1", "text": "note", "tags": ["aid"], "time": 1700000000000,
+                }], None
+            if path == grafana.RULER_PATH:
+                return 200, ruler, None
+            if path == grafana.STATES_PATH:
+                return 200, states, None
+            if path == grafana.HISTORY_PATH:
+                self.assertEqual(kwargs["params"]["from"], 0)
+                return 200, {"data": {"values": []}}, None
+            if path == grafana.DASHBOARD_PATH + "dash-1":
+                return 200, {
+                    "meta": {"folderUid": "folder-home", "folderTitle": "Americus Airport"},
+                    "dashboard": {"uid": "dash-1", "title": "Americus", "version": 3},
+                }, None
+            raise AssertionError(path)
+
+        for scope in ({}, {"project": ["Home/PRISM Alerts"]}):
+            outcome, calls = run(grafana.poll, {"GRAFANA_READ_TOKEN": "grafana"}, {
+                "GRAFANA_URL": "https://grafana.example.test",
+            }, handler, target_scope=scope)
+            self.assertFalse(outcome.failed, outcome.error_class)
+            self.assertTrue(all(record.scope is None for record in outcome.records))
+            self.assertFalse(any("/api/v2/query" in url for _, url, _ in calls))
+            self.assertEqual(
+                {record.dataset for record in outcome.records if record.state == "settled"},
+                set(grafana.DATASETS),
+            )
+            paths = [self._path(url) for _, url, _ in calls]
+            self.assertLess(paths.index(grafana.SEARCH_PATH), paths.index(grafana.DASHBOARD_PATH + "dash-1"))
+            rules = next(record for record in outcome.records if record.dataset == "grafana_rules")
+            airports = {
+                rule["grafana_alert"]["uid"]: rule["grafana_alert"]["airport"]
+                for groups in rules.payload.values() for group in groups for rule in group["rules"]
+            }
+            self.assertEqual(airports, {"rule-1": "Americus Airport", "rule-away": "Away Airport"})
+            silence = next(record for record in outcome.records if record.dataset == "grafana_silences")
+            self.assertEqual(silence.payload["airport"], "Americus Airport")
+            self.assertEqual(silence.payload["status"], "active")
+            cloud = next(record for record in outcome.records if record.source_record == "G9n53gO4z")
+            self.assertEqual(cloud.payload["title"], "GrafanaCloud")
+            boards = next(record for record in outcome.records if record.source_record == "-L-tI0O4z")
+            self.assertEqual(boards.payload["title"], "PRISM Dashboards")
+            listed = next(record for record in outcome.records if record.dataset == "grafana_dashboards")
+            self.assertEqual(listed.payload["url"], "/d/dash-1")
+            body = next(record for record in outcome.records if record.dataset == "grafana_dashboard")
+            self.assertEqual(body.payload["version"], 3)
+            self.assertEqual(body.payload["airport"], "Americus Airport")
+            note = next(record for record in outcome.records if record.dataset == "grafana_annotations")
+            self.assertEqual(note.payload["text"], "note")
+            self.assertEqual(note.payload["airport"], "Americus Airport")
+            firing = next(record for record in outcome.records if record.dataset == "grafana_alerts")
+            self.assertEqual(firing.payload["airport"], "Americus Airport")
+            self._assert_wide_rows_are_readable(outcome)
+
+    def test_alertmanager_folder_label_is_the_folder_title(self):
+        """Reserved grafana_folder is the folder title, not a UID.
+
+        Grafana documents alertname and grafana_folder as the reserved labels.
+        The deployment's Rome Airport folder holds the KRMG localizer rule (#239).
+        """
+        def handler(method, url, kwargs):
+            path = self._path(url)
+            if path == grafana.FOLDERS_PATH:
+                return 200, [{"uid": "rome-uid", "title": "Rome Airport"}], None
+            if path == grafana.ALERTS_PATH:
+                return 200, [{
+                    "fingerprint": "krmg-fp",
+                    "status": {"state": "active"},
+                    "startsAt": "2026-12-20T17:08:00Z",
+                    "endsAt": "0001-01-01T00:00:00Z",
+                    "labels": {"alertname": "KRMG localizer", "grafana_folder": "Rome Airport"},
+                }], None
+            if path == grafana.RULER_PATH:
+                return 200, {}, None
+            if path == grafana.STATES_PATH:
+                return 200, {"data": {"groups": []}}, None
+            if path in (grafana.SILENCES_PATH, grafana.SEARCH_PATH, grafana.ANNOTATIONS_PATH):
+                return 200, [], None
+            raise AssertionError(path)
+
+        outcome, _calls = run(grafana.poll, {"GRAFANA_READ_TOKEN": "grafana"}, {
+            "GRAFANA_URL": "https://grafana.example.test",
+        }, handler)
+        self.assertFalse(outcome.failed, outcome.error_class)
+        firing = next(record for record in outcome.records if record.dataset == "grafana_alerts")
+        self.assertEqual(firing.payload["labels"], {
+            "alertname": "KRMG localizer", "grafana_folder": "Rome Airport",
+        })
+        self.assertEqual(firing.payload["airport"], "Rome Airport")
+        row = self._read("alert_instance", {
+            "grafana_alerts": [(firing.source_record, NOW, NOW, firing.payload)],
+        }).rows[0]
+        self.assertEqual(row["airport"], "Rome Airport")
+        self.assertEqual(row["fingerprint"], "krmg-fp")
+
+    def test_ruler_forbidden_falls_back_to_every_provisioned_rule(self):
+        folders = [
+            {"uid": "folder-home", "title": "Home"},
+            {"uid": "Home", "title": "Decoy"},
+            {"uid": "folder-away", "title": "Away"},
+        ]
+        provisioning = [
+            {"uid": "rule-home", "folderUID": "folder-home", "title": "Home rule", "ruleGroup": "PRISM Alerts"},
+            {"uid": "rule-decoy", "folderUID": "Home", "title": "Decoy rule", "ruleGroup": "PRISM Alerts"},
+            {"uid": "rule-away", "folderUID": "folder-away", "title": "Away rule", "ruleGroup": "PRISM Alerts"},
+        ]
         for status in (403, 404):
-            outcome, calls = run(prism.poll, {"GRAFANA_READ_TOKEN": "grafana"}, {
-                "GRAFANA_URL": "https://junglestem.grafana.net", "INFLUX_PRISM_BUCKET": "stemcell-moab-prism",
-            }, handler(status), target_scope={"project": ["Home/PRISM Alerts", "stemcell-moab-prism"]})
-            self.assertFalse(outcome.failed, status)
-            staged = json.dumps([record.payload for record in outcome.records if record.state == "settled"])
-            self.assertIn("rule-home", staged)
-            self.assertNotIn("rule-decoy", staged)
-            self.assertNotIn("rule-away", staged)
-            self.assertTrue(any(url.endswith(prism.PROVISIONING_PATH) for _, url, _ in calls))
-            self.assertTrue(all(
-                record.scope == {"project": "Home/PRISM Alerts"}
-                for record in outcome.records if record.dataset.startswith("grafana")
-            ))
+            def handler(method, url, kwargs, status=status):
+                path = self._path(url)
+                if path == grafana.FOLDERS_PATH:
+                    return 200, folders, None
+                if path == grafana.RULER_PATH:
+                    return status, {}, None
+                if path == grafana.PROVISIONING_PATH:
+                    return 200, provisioning, None
+                if path == grafana.STATES_PATH:
+                    return 200, {"data": {"groups": []}}, None
+                if path == grafana.HISTORY_PATH:
+                    return 200, {"data": {"values": []}}, None
+                if path in (grafana.SILENCES_PATH, grafana.ALERTS_PATH, grafana.SEARCH_PATH, grafana.ANNOTATIONS_PATH):
+                    return 200, [], None
+                raise AssertionError(path)
+
+            outcome, calls = run(grafana.poll, {"GRAFANA_READ_TOKEN": "grafana"}, {
+                "GRAFANA_URL": "https://grafana.example.test",
+            }, handler)
+            self.assertFalse(outcome.failed, (status, outcome.error_class))
+            rules = next(record for record in outcome.records if record.dataset == "grafana_rules")
+            self.assertEqual(rules.source_record, "provisioning")
+            self.assertEqual({item["uid"] for item in rules.payload}, {"rule-home", "rule-decoy", "rule-away"})
+            self.assertEqual(
+                {item["uid"]: item["airport"] for item in rules.payload},
+                {"rule-home": "Home", "rule-decoy": "Decoy", "rule-away": "Away"},
+            )
+            self.assertTrue(all(record.scope is None for record in outcome.records))
+            self.assertTrue(any(self._path(url) == grafana.PROVISIONING_PATH for _, url, _ in calls))
+            history = {kwargs["params"]["ruleUID"] for _, url, kwargs in calls if grafana.HISTORY_PATH in url}
+            self.assertEqual(history, {"rule-home", "rule-decoy", "rule-away"})
+
+    def test_an_extra_folder_is_staged_and_rules_are_still_read(self):
+        def handler(method, url, kwargs):
+            path = self._path(url)
+            if path == grafana.FOLDERS_PATH:
+                return 200, [{"uid": "Home/PRISM Alerts", "title": "Elsewhere"}], None
+            if path == grafana.RULER_PATH:
+                return 200, {}, None
+            if path == grafana.STATES_PATH:
+                return 200, {"data": {"groups": []}}, None
+            if path in (grafana.SILENCES_PATH, grafana.ALERTS_PATH, grafana.SEARCH_PATH, grafana.ANNOTATIONS_PATH):
+                return 200, [], None
+            raise AssertionError(path)
+
+        outcome, calls = run(grafana.poll, {"GRAFANA_READ_TOKEN": "grafana"}, {
+            "GRAFANA_URL": "https://grafana.example.test",
+        }, handler, target_scope={"project": ["Home/PRISM Alerts"]})
+        self.assertFalse(outcome.failed, outcome.error_class)
+        folder = next(record for record in outcome.records if record.dataset == "grafana_folders")
+        self.assertEqual(folder.payload["uid"], "Home/PRISM Alerts")
+        self.assertEqual(folder.payload["airport"], "Elsewhere")
+        self.assertFalse(any(record.error_class == "out_of_scope" for record in outcome.records))
+        self.assertIn(grafana.RULER_PATH, [self._path(url) for _, url, _ in calls])
+
+    def test_history_walks_past_twenty_pages_from_the_epoch(self):
+        pages = {"n": 0}
+
+        def handler(method, url, kwargs):
+            path = self._path(url)
+            if path == grafana.FOLDERS_PATH:
+                self.assertEqual(kwargs["params"]["page"], 1)
+                return 200, [{"uid": "folder-home", "title": "Home", "id": 7}], None
+            if path == grafana.RULER_PATH:
+                return 200, {"Home": [{"name": "PRISM Alerts", "rules": [
+                    {"grafana_alert": {"uid": "rule-1", "namespace_uid": "folder-home", "title": "Temperature"}},
+                ]}]}, None
+            if path == grafana.STATES_PATH:
+                return 200, {"data": {"groups": [
+                    {"name": "PRISM Alerts", "file": "Home", "rules": [{"uid": "rule-1", "state": "firing"}]},
+                ]}}, None
+            if path == grafana.HISTORY_PATH:
+                self.assertEqual(kwargs["params"]["from"], 0)
+                self.assertEqual(kwargs["params"]["limit"], 2)
+                page = pages["n"]
+                pages["n"] += 1
+                if page < 21:
+                    newest = 1_700_000_000_000 - page * 86_400_000
+                    older = newest - 3_600_000
+                    return 200, {"data": {"values": [[newest, older], [
+                        {"previous": "Normal", "current": "Alerting"},
+                        {"previous": "Alerting", "current": "Normal"},
+                    ]]}}, None
+                return 200, {"data": {"values": [[1_600_000_000_000], [{"previous": "Normal", "current": "Pending"}]]}}, None
+            if path in (grafana.SILENCES_PATH, grafana.ALERTS_PATH, grafana.SEARCH_PATH, grafana.ANNOTATIONS_PATH):
+                return 200, [], None
+            raise AssertionError(path)
+
+        with patch.object(grafana, "HISTORY_LIMIT", 2):
+            outcome, calls = run(grafana.poll, {"GRAFANA_READ_TOKEN": "grafana"}, {
+                "GRAFANA_URL": "https://grafana.example.test",
+            }, handler)
+        self.assertFalse(outcome.failed, outcome.error_class)
+        history = [kwargs["params"]["to"] for _, url, kwargs in calls if grafana.HISTORY_PATH in url]
+        self.assertEqual(len(history), 22)
+        self.assertGreater(history[0], history[-1])
+        stored = [record for record in outcome.records if record.dataset == "grafana_history" and record.state == "settled"]
+        self.assertEqual(len(stored), 22)
+        self.assertIn("rule-1:21", [record.source_record for record in stored])
+        folder = next(record for record in outcome.records if record.dataset == "grafana_folders")
+        self.assertEqual(folder.payload["title"], "Home")
+        self.assertEqual(folder.payload["airport"], "Home")
+        self._assert_folder_and_history_are_readable(folder, stored[-1])
+
+    def test_folder_pages_continue_past_the_old_cap(self):
+        def handler(method, url, kwargs):
+            path = self._path(url)
+            if path == grafana.FOLDERS_PATH:
+                page = kwargs["params"]["page"]
+                if page == 1:
+                    return 200, [{"uid": "folder-home", "title": "Home", "id": 1}], None
+                if page <= 22:
+                    return 200, [{"uid": f"folder-{page}", "title": f"Folder {page}", "id": page}], None
+                return 200, [], None
+            if path == grafana.RULER_PATH:
+                return 200, {}, None
+            if path == grafana.STATES_PATH:
+                return 200, {"data": {"groups": []}}, None
+            if path in (grafana.SILENCES_PATH, grafana.ALERTS_PATH, grafana.SEARCH_PATH, grafana.ANNOTATIONS_PATH):
+                return 200, [], None
+            raise AssertionError(path)
+
+        with patch.object(grafana, "FOLDER_PAGE", 1):
+            outcome, calls = run(grafana.poll, {"GRAFANA_READ_TOKEN": "grafana"}, {
+                "GRAFANA_URL": "https://grafana.example.test",
+            }, handler)
+        self.assertFalse(outcome.failed, outcome.error_class)
+        folder_pages = [kwargs["params"]["page"] for _, url, kwargs in calls if self._path(url) == grafana.FOLDERS_PATH]
+        self.assertEqual(folder_pages, list(range(1, 24)))
+        stored = {record.source_record for record in outcome.records if record.dataset == "grafana_folders"}
+        self.assertEqual(stored, {"folder-home", *(f"folder-{page}" for page in range(2, 23))})
+
+    def _assert_wide_rows_are_readable(self, outcome):
+        stored = {}
+        for record in outcome.records:
+            if record.state != "settled":
+                continue
+            stored.setdefault(record.dataset, []).append((record.source_record, NOW, NOW, record.payload))
+        states = self._read("alert_state", stored)
+        away = next(row for row in states.rows if row["uid"] == "rule-away")
+        self.assertEqual(away["airport"], "Away Airport")
+        folders = self._read("folder", stored)
+        cloud = next(row for row in folders.rows if row["uid"] == "G9n53gO4z")
+        self.assertEqual((cloud["title"], cloud["airport"]), ("GrafanaCloud", "GrafanaCloud"))
+        silence = self._read("silence", stored).rows[0]
+        self.assertEqual(silence["id"], "sil-1")
+        self.assertEqual(silence["airport"], "Americus Airport")
+        self.assertEqual(silence["comment"], "night")
+        dashboard = self._read("dashboard", stored).rows[0]
+        self.assertEqual(dashboard["url"], "/d/dash-1")
+        self.assertEqual(dashboard["airport"], "Americus Airport")
+        note = self._read("annotation", stored).rows[0]
+        self.assertEqual(note["text"], "note")
+        self.assertEqual(note["airport"], "Americus Airport")
+        firing = self._read("alert_instance", stored).rows[0]
+        self.assertEqual(firing["fingerprint"], "fp-1")
+        self.assertEqual(firing["airport"], "Americus Airport")
+        self.assertEqual(states.source["ref"], "grafana.grafana_states")
+
+    def _assert_folder_and_history_are_readable(self, folder, history):
+        stored = {
+            "grafana_folders": [(folder.source_record, NOW, NOW, folder.payload)],
+            "grafana_history": [(history.source_record, NOW, NOW, history.payload)],
+        }
+        folders = self._read("folder", stored)
+        transitions = self._read("alert_history", stored)
+        self.assertEqual(folders.rows, [{
+            "source_record": "folder-home", "uid": "folder-home", "title": "Home",
+            "parent_uid": None, "grafana_id": 7, "airport": "Home",
+        }])
+        self.assertEqual(transitions.rows[0]["uid"], "rule-1")
+        self.assertEqual(transitions.rows[0]["current_state"], "Pending")
+        self.assertEqual(transitions.rows[0]["airport"], "Home")
+        self.assertEqual(transitions.source["ref"], "grafana.grafana_history")
+
+    def _read(self, entity, stored):
+        from apps.moab.read_models import staged as read_staged
+        from apps.moab.scope import Scope
+
+        scope = Scope("owner", frozenset({"devops"}), integration_keys=frozenset({"grafana"}))
+
+        def facts(integration, dataset, domain, grants):
+            return stored.get(dataset, [])
+
+        with (
+            patch.object(read_staged, "connections", {"moab_ro": object()}),
+            patch.object(read_staged.shared, "moab_staged_facts", side_effect=facts),
+            patch.object(read_staged.shared, "moab_publication", return_value={"cadence_seconds": 300}),
+        ):
+            return read_staged._read("grafana", entity, scope)
+
+    @staticmethod
+    def _path(url):
+        return url[url.index("/api"):].split("?", 1)[0]
 
 
 def _service_account(directory):

@@ -662,7 +662,7 @@ class IntakeHttpTests(TestCase):
             self.assertIn(b'value="6" max="6"', rendered)
             self.assertIn(b'<time datetime="2026-12-26T23:56:00Z" data-local>Dec 26, 2026, 11:56 PM UTC</time>', rendered)
             self.assertEqual(rendered.count(b'class="intake-progress-segment is-filled"'), 6)
-            if index == 1:
+            if index == 1 or path.endswith("?step=consultation"):
                 self.assertContains(response, f'href="{join_url}"')
             else:
                 self.assertNotContains(response, join_url)
@@ -1681,6 +1681,31 @@ class IntakeHttpTests(TestCase):
         self.assertEqual(question.desired_response, "A short list of names.")
         self.assertEqual(questions_segment(cleared.content), ("intake-progress-segment is-upcoming is-current", "1"))
 
+    def test_consultation_step_shows_join_link_when_booking_has_url(self):
+        record, _ = self.start()
+        path = f"/client-intake/r/{record.token}/?step=consultation"
+        join_url = "https://calendly.com/events/example/microsoft_teams"
+        record.consultation_start_at = datetime(2026, 12, 26, 23, 56, tzinfo=timezone.utc)
+
+        for stored_url in (join_url, ""):
+            with self.subTest(has_join_url=bool(stored_url)):
+                record.consultation_join_url = stored_url
+                record.save(update_fields=["consultation_start_at", "consultation_join_url"])
+
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                form = html.fromstring(response.content).get_element_by_id("intake-form")
+                self.assertEqual(
+                    form.xpath('.//a[normalize-space()="Join meeting"]/@href'),
+                    [join_url] if stored_url else [],
+                )
+                self.assertEqual(
+                    form.xpath('.//time/@datetime'),
+                    ["2026-12-26T23:56:00Z"] if stored_url else [],
+                )
+                if stored_url:
+                    self.assertNotContains(response, "BOOK CONSULTATION")
+
     def test_wizard_navigation_and_consultation_use_saved_answers(self):
         record, _key = self.start()
         path = f"/client-intake/r/{record.token}/"
@@ -1711,6 +1736,8 @@ class IntakeHttpTests(TestCase):
         self.assertTrue(record.departments.filter(code="finance").exists())
         ready = self.client.get(path + "?step=consultation")
         self.assertContains(ready, offer)
+        self.assertContains(ready, "BOOK CONSULTATION")
+        self.assertNotContains(ready, "Join meeting")
         [booking_link] = html.fromstring(ready.content).xpath('//a[contains(@class, "intake-consultation")]/@href')
         self.assertEqual(parse_qs(urlsplit(booking_link).query), {
             "email": [record.contact_email], "name": [record.contact_name],

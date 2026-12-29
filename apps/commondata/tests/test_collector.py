@@ -23,7 +23,7 @@ from apps.commondata.capture_health_loop import refresh_if_due
 from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, LOCK_KEY, ElapsedClock, dispatch_due
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import Response
-from apps.commondata.collector.pollers import godaddy, proxmox, quickbooks, render, square
+from apps.commondata.collector.pollers import REGISTRY, godaddy, proxmox, quickbooks, render, square
 from apps.commondata.collector.website_sites import seed_rows
 from apps.commondata.collector import schedule
 from apps.commondata.collector.health import reconcile_integration_health
@@ -155,6 +155,7 @@ class SeedTests(TestCase):
             self.assertEqual(len(first), 13)
             self.assertTrue(all(not enabled and cadence == 300 for _, enabled, cadence, *_ in first))
             by_key = {row[0]: row for row in first}
+            self.assertEqual(set(by_key), set(REGISTRY))
             self.assertEqual((by_key["proxmox"][3], json.loads(by_key["proxmox"][4])), (
                 ["PROXMOX_TOKEN_ID", "PROXMOX_TOKEN_SECRET"], {"PROXMOX_HOST": "proxmox.example.test"},
             ))

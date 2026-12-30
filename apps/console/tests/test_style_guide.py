@@ -44,7 +44,7 @@ class StyleGuideTests(TestCase):
         response = self.client.get(url)
         for tone in ("info", "positive", "warning", "negative", "neutral", "prominent"):
             self.assertContains(response, f"callout--{tone}")
-        self.assertContains(response, "Analytics uses a separate component library")
+        self.assertContains(response, "The Analytics composer row follows this guide.")
         self.assertContains(response, "API | Connected")
         self.assertContains(response, "API | Broken")
         self.assertContains(response, "Example API interruption")

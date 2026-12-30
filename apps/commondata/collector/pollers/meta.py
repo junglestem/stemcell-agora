@@ -31,6 +31,7 @@ MEDIA_METRICS = {
 METRIC_DATASETS = ("page_insight", "instagram_account_insight", "instagram_media_insight")
 DATASETS = frozenset((*METRIC_DATASETS, "ads_insight", "ads_conversion", "insight_failure"))
 FAILURE_MARKERS = dict.fromkeys(DATASETS - {"insight_failure"}, "insight_failure")
+METRIC_REFUSALS = {"meta_invalid_metric", "meta_story_viewer_threshold", "meta_metric_refused"}
 THROTTLES = {4, 17, 32, 613, 80000, 80001, 80002, 80003, 80004, 80005}
 
 
@@ -66,11 +67,12 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http):
                 return Outcome(records, cursor={"pending": pending, "end": end, "error": error},
                                partial=True, resume_after=exc.retry_after, rate_limit=exc.rate_limit,
                                secrets=secrets)
-            error = exc.error_class
+            if exc.error_class not in METRIC_REFUSALS:
+                error = exc.error_class
             account = task.get("account")
             params = task["params"]
             identity = ":".join(str(params.get(name, "")) for name in ("level", "metric", "since"))
-            records.append(Record("insight_failure", f"{task['path']}:{identity}", state="failed", error_class=error,
+            records.append(Record("insight_failure", f"{task['path']}:{identity}", state="failed", error_class=exc.error_class,
                                   scope={"account": account} if account else {}))
             pending.pop(0)
         else:
@@ -93,8 +95,15 @@ def _read(http, token, path, params):
         code = error.get("code") if isinstance(error, dict) else None
         if code in THROTTLES:
             raise PollError("meta_throttled", retry_after=300)
-        if code in (100, 3001) and "metric" in params:
-            raise PollError("meta_invalid_metric")
+        if "metric" in params:
+            if code in (100, 3001):
+                raise PollError("meta_invalid_metric")
+            if code == 10 and "Not enough viewers for the media to show insights" in str(error.get("message", "")):
+                raise PollError("meta_story_viewer_threshold")
+            # Session and token errors affect all assets. Other Graph client refusals
+            # on an insights request are recorded against the requested asset.
+            if response.status_code in (400, 403) and isinstance(code, int) and code not in (102, 190):
+                raise PollError("meta_metric_refused")
         raise status_error(response)
     body = response.json()
     if not isinstance(body, dict):
@@ -164,9 +173,16 @@ def _page_jobs(row, end):
     linked = row.get("instagram_business_account")
     if linked:
         account = _id(linked.get("id") if isinstance(linked, dict) else None)
+        today = date.fromisoformat(end)
+        # Meta limits follower_count to the previous 30 completed days (inclusive).
+        yield _job("instagram_account_insight", account, account, {
+            "metric": "follower_count", "period": "day", "metric_type": "time_series",
+            "since": _timestamp(today - timedelta(days=30)),
+            "until": _timestamp(today) - 1,
+        })
         for window in _windows(end, days=90, span=30):
             yield _job("instagram_account_insight", account, account, {
-                "metric": "reach,follower_count", "period": "day", "metric_type": "time_series", **window,
+                "metric": "reach", "period": "day", "metric_type": "time_series", **window,
             })
             yield _job("instagram_account_insight", account, account, {
                 "metric": ",".join(IG_TOTALS), "period": "day", "metric_type": "total_value", **window,

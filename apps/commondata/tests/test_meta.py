@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from io import StringIO
 from unittest.mock import patch
 
@@ -85,6 +85,11 @@ class MetaCollectorTests(TestCase):
                     "conversions": [{"action_type": "purchase", "value": "3"}],
                 }])
             if path == "333/insights":
+                if "follower_count" in params["metric"].split(","):
+                    if (params["since"] < int((now - timedelta(days=30)).timestamp())
+                            or params["until"] >= int(now.timestamp())):
+                        return Response(400, json.dumps({"error": {"code": 100}}))
+                    return respond([])
                 if params["until"] != int(now.timestamp()) or params["metric_type"] != "total_value":
                     return respond([])
                 return respond([{"name": "views", "period": "day", "total_value": {"value": 33}}])
@@ -93,7 +98,12 @@ class MetaCollectorTests(TestCase):
                     return respond([{"id": "666", "media_product_type": "REELS"}], next_cursor="media-two")
                 return respond([{"id": "667", "media_product_type": "FEED"}])
             if path == "333/stories":
-                return respond([{"id": "668", "media_product_type": "STORY"}])
+                return respond([{"id": "668", "media_product_type": "STORY"},
+                                {"id": "669", "media_product_type": "STORY"}])
+            if path == "669/insights":
+                return Response(400, json.dumps({"error": {
+                    "code": 10, "message": "(#10) Not enough viewers for the media to show insights",
+                }}))
             self.assertIn(path, {"666/insights", "667/insights", "668/insights"})
             return respond([{"name": "reach", "period": "lifetime", "values": [{"value": 44}]}])
 
@@ -122,6 +132,15 @@ class MetaCollectorTests(TestCase):
                             http=Http(transport=transport))
         self.assertFalse(outcome.failed)
         records = first.records + outcome.records
+        follower_requests = [params for path, params in requests if path == "333/insights"
+                             and "follower_count" in params["metric"].split(",")]
+        self.assertEqual(follower_requests, [{
+            "metric": "follower_count", "period": "day", "metric_type": "time_series",
+            "since": int((now - timedelta(days=30)).timestamp()), "until": int(now.timestamp()) - 1,
+        }])
+        failures = [r for r in records if r.dataset == "insight_failure"]
+        self.assertEqual([(r.error_class, r.scope) for r in failures],
+                         [("meta_story_viewer_threshold", {"account": "333"})])
         self.assertEqual({r.scope["account"] for r in records if r.dataset == "page_insight"}, {"111", "222"})
         self.assertEqual({r.payload["level"] for r in records if r.dataset == "ads_insight"},
                          {"campaign", "adset", "ad"})
@@ -139,4 +158,32 @@ class MetaCollectorTests(TestCase):
             self.assertEqual(dict(cursor.fetchall()), {
                 "page_insight": ["111", "222"], "ads_insight": ["444"], "ads_conversion": ["444"],
                 "instagram_account_insight": ["333"], "instagram_media_insight": ["333"],
+                "insight_failure": [None],
             })
+
+    def test_out_of_support_follower_count_in_resumed_sweep_is_recorded(self):
+        now = datetime(2026, 12, 29, tzinfo=UTC)
+        # A sweep started before the fix can still have an old window in its cursor.
+        task = {
+            "edge": "instagram_account_insight", "path": "333/insights",
+            "asset": "333", "account": "333", "params": {
+                "metric": "reach,follower_count", "period": "day", "metric_type": "time_series",
+                "since": int((now - timedelta(days=60)).timestamp()),
+                "until": int((now - timedelta(days=30)).timestamp()),
+            },
+        }
+        metrics = []
+
+        def transport(method, url, *, params, **kwargs):
+            metrics.append(params["metric"])
+            if "follower_count" in params["metric"].split(","):
+                return Response(400, json.dumps({"error": {"code": 100}}))
+            return Response(200, json.dumps({"data": []}))
+
+        outcome = meta.poll({meta.TOKEN: "sample-system-credential"}, {}, now=now, timeout=30,
+                            state_cursor={"pending": [task]}, http=Http(transport=transport))
+        self.assertFalse(outcome.failed)
+        self.assertIsNone(outcome.error_class)
+        self.assertEqual(metrics, ["reach,follower_count", "reach", "follower_count"])
+        self.assertEqual([(r.dataset, r.error_class, r.scope) for r in outcome.records],
+                         [("insight_failure", "meta_invalid_metric", {"account": "333"})])

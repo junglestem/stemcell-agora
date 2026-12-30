@@ -1,3 +1,6 @@
-<h2>Example integration</h2>
+<h2 class="integration-sidecar-title">
+  {% include "console/_integration_mark.html" with mark=guide_integration_mark only %}
+  {{ guide_integration_mark.name }}
+</h2>
 <p>Use the back arrow to return to the list.</p>
 {% include "core/labeled_value_badge.html" with badge=api_badges.0 only %}

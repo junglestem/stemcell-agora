@@ -1436,9 +1436,12 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 .capture-card h2 { margin: 0; font-size: var(--type-18); line-height: var(--leading-18); }
 .capture-card > .list-heading { margin: 0; flex-wrap: nowrap; }
 .capture-card > .list-heading h2 { min-width: 0; }
-.capture-card > .list-heading :is(h2 a, .capture-health-name) { display: flex; align-items: center; gap: 8px; }
-.capture-card > .list-heading img { flex: none; object-fit: contain; }
-:root:not([data-theme="dark"]) .capture-card > .list-heading img.on-dark { filter: var(--on-dark-ink); }
+.capture-card > .list-heading :is(h2 a, .capture-health-name),
+.integration-sidecar-title { display: flex; align-items: center; gap: 8px; }
+.capture-card > .list-heading img,
+.integration-sidecar-title img { flex: none; object-fit: contain; }
+:root:not([data-theme="dark"]) .capture-card > .list-heading img.on-dark,
+:root:not([data-theme="dark"]) .integration-sidecar-title img.on-dark { filter: var(--on-dark-ink); }
 .capture-card-actions {
   display: flex;
   flex: none;

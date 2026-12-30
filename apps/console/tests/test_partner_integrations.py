@@ -18,6 +18,7 @@ from django.core.management import call_command
 from django.db import connection
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from lxml import html
 
 from apps.access import services as access
 from apps.commondata import services as shared
@@ -330,7 +331,11 @@ class PartnerIntegrationTests(TestCase):
                      integration_settings='{"QBO_ENVIRONMENT": "production"}')
         production = self.client.get(self.detail("quickbooks"))
         demo = self.client.get(self.detail("quickbooks_demo"))
-        self.assertContains(production, "<h1>QuickBooks</h1>", html=True)
+        heading, = html.fromstring(production.content).xpath('//*[@id="partner-integration-detail"]//h1')
+        self.assertEqual(heading.text_content().strip(), "QuickBooks")
+        mark, = heading.xpath("img")
+        self.assertEqual(mark.get("src"), "/static/shell/img/integrations/quickbooks.svg")
+        self.assertEqual(mark.get("alt"), "")
         self.assertNotContains(production, "QuickBooks Demo")
         self.assertContains(demo, "QuickBooks Demo")
         self.assertContains(self.client.get(self.url), "QuickBooks Demo")

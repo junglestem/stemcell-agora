@@ -1,0 +1,40 @@
+# Data retention and read routing
+
+**Summary**: ABOS stages source data in a rolling 12-month window, enforced at capture and by purge, and answers queries from that staged data by default — a query that explicitly asks beyond the window is routed to the source system itself.
+
+**Sources**: The normative standard is [Data retention and read routing — the rolling 12-month window](https://github.com/junglestem/jstem-devops/blob/main/docs/standards/data-retention-and-read-routing.md) in jstem-devops (STD-DATA-08, STD-DATA-09, STD-DATA-10), owner-ruled 2026-12-30. Decision records: [jstem-devops #198](https://github.com/junglestem/jstem-devops/issues/198) (retention) and [jstem-devops #185](https://github.com/junglestem/jstem-devops/issues/185) (routing). This page states the doctrine for ABOS readers; where this page and the standard differ, the standard governs.
+
+**Last updated**: 2026-12-30
+
+---
+
+## Retention
+
+ABOS is not an archive and not a replacement for the line-of-business applications. It is a day-to-day operations tool, and the staged store (the shed) holds a rolling 12 months of data. The source systems hold the deep record.
+
+The window applies at both ends:
+
+- **At capture (the front door)**, a record is staged only if its catalog-declared date — the transaction date, last-updated date, or series entry date the dataset's catalog declares — is inside the window.
+- **On the shelf (the back end)**, a staged record is purged when either clock crosses 12 months, whichever comes first: the copy has been held for 12 months (capture age), or the record's declared date is 12 months old (record age). A record that arrives 11 months old therefore leaves about a month later, not a year later.
+
+The window governs staged source data and its observation history. Authored ABOS assets — workflow programs, boards, runbooks — are the tool itself, not captured data. A tighter per-integration window declared for a specific integration stands alongside this one; 12 months is the ceiling.
+
+Year-over-year questions are not answered from the shed — the data is not there. They are answered through the bypass below. Dormant records do not earn their keep: a record the source has not touched inside the window does not stay staged.
+
+## The window
+
+The barrier is **B = today (UTC) minus 12 calendar months** — calendar months, not 365 days, with month-end subtraction clamped to the last valid day of the target month.
+
+The window is half-open, **[B, ∞)**: a record is in the window when its declared date is on or after B. B itself is the oldest staged day. The collector's capture gate, the purge, and the query router all compute B from one shared function in the code, so the three can never disagree about the edge.
+
+## Read routing
+
+Queries in Analytics are answered from the shed by default, across the rolling 12-month history.
+
+A query with an explicit end date that asks for any date **before B** is routed to a direct poll of the source API instead, and answered from the source. One query takes one route, never a split. Data on or after B always comes from the shed; data before B is never in the shed and is reachable only through this bypass — every date has exactly one route, with no hole and no overlap.
+
+Bypass answers are never staged: the poll leaves nothing in the shed, and the front door is unchanged. A bypass answer states its source and its as-of plainly. Freshness is shown everywhere as the data's age or as-of time, never as a "stale" verdict. Where a source API cannot serve a date-bounded query, that is reported plainly. A bypass poll takes longer than a shed answer; a longer timeout for this route is under consideration, governed by the same barrier.
+
+There is no switch for the bypass. Asking for a date outside the window is what routes the query — the ask is the switch.
+
+Workflows are unaffected: they read facts from the shed only, as before. The bypass is for queries in Analytics; live API calls from workflows remain for actions in external systems only.

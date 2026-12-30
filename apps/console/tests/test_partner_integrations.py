@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 
 from cryptography.fernet import Fernet
 from django.conf import settings
+from django.contrib.staticfiles import finders
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.management import call_command
 from django.db import connection
@@ -83,6 +84,15 @@ class PartnerIntegrationTests(TestCase):
                     self.assertContains(response, f"</span> {label}</h3>")
                     self.assertContains(response, f'name="{name}"')
                     self.assertNotContains(response, f"</span> {name}</h3>")
+
+    def test_meta_card_uses_the_shipped_brand_mark(self):
+        call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
+        response = self.client.get(self.url)
+        meta = next(row for row in response.context["disabled_rows"] if row["key"] == "meta")
+        icon = "shell/img/integrations/meta.svg"
+        self.assertEqual(meta["mark"]["icon"], icon)
+        self.assertIsNotNone(finders.find(icon))
+        self.assertContains(response, f'<img src="/static/{icon}" alt="" width="24" height="24">', html=True)
 
     def test_owner_only_listing_and_mutations(self):
         response = self.client.get(self.url)

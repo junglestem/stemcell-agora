@@ -482,7 +482,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             }])
             page.goto(self.live_server_url + reverse("console:partner_integrations"))
             cards = page.locator("article.capture-card")
-            expect(cards).to_have_count(15)
+            expect(cards).to_have_count(16)
             expect(page.locator("#godaddy .list-heading img")).to_have_attribute(
                 "src", "/static/shell/img/integrations/domains.svg",
             )

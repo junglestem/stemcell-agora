@@ -68,6 +68,7 @@ class PartnerIntegrationTests(TestCase):
             "quickbooks": ("Client ID", "Client secret"),
             "quickbooks_demo": ("Client ID", "Client secret"),
             "analytics": ("Service-account JSON",),
+            "meta": ("System user token",),
         }
         call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
         page = self.client.get(self.url)
@@ -98,7 +99,7 @@ class PartnerIntegrationTests(TestCase):
         self.assertNotRegex(html, r"(?i)partner integrations")
         guide = self.client.get(reverse("core:app_help_view")).content.decode()
         self.assertNotRegex(guide, r"(?i)partner integrations")
-        self.assertContains(response, 'role="switch"', count=15)
+        self.assertContains(response, 'role="switch"', count=16)
         self.client.force_login(self.operator)
         self.assertNotContains(self.client.get("/"), self.url)
         self.assertEqual(self.client.get(self.url).status_code, 404)

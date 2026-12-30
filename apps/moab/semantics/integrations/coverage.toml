@@ -21,3 +21,8 @@ reason = "The sandbox connection stages the same datasets as Plaid. The Plaid pa
 integration = "quickbooks_demo"
 status = "later"
 reason = "The sandbox connection stages the same datasets as QuickBooks. The QuickBooks pack documents their schema."
+
+[[gap]]
+integration = "meta"
+status = "later"
+reason = "The Meta collector ships with typed Analytics entities for Page, Ads, and Instagram Insights. A pinned semantic pack for the three Meta API references is deferred."

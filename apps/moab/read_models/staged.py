@@ -36,6 +36,13 @@ def _quickbooks_projections():
 
 
 PROJECTIONS = {
+    "meta": {
+        "page_insight": ("page_insight", "account_id asset_id metric period start_date end_time value:n"),
+        "instagram_account_insight": ("instagram_account_insight", "account_id asset_id metric period start_date end_time value:n"),
+        "instagram_media_insight": ("instagram_media_insight", "account_id asset_id metric period start_date end_time value:n"),
+        "ads_insight": ("ads_insight", "account_id account_currency level campaign_id campaign_name adset_id adset_name ad_id ad_name date_start date_stop spend:n impressions:i reach:i clicks:i ctr:n"),
+        "ads_conversion": ("ads_conversion", "account_id level campaign_id adset_id ad_id date_start date_stop measure action_type value:n"),
+    },
     "analytics": {
         "event": ("event", "property_id name:dimensions.eventName count:i:metrics.eventCount users:i:metrics.totalUsers"),
         "daily_traffic": ("daily_traffic", "property_id date:dimensions.date sessions:i:metrics.sessions users:i:metrics.totalUsers"),
@@ -207,7 +214,7 @@ def _surfaces():
 
 
 SURFACES = _surfaces()
-DOMAINS = {"analytics": "sales_marketing", "plaid": "finance", "plaid_demo": "finance", "quickbooks": "finance", "quickbooks_demo": "finance", "square": "finance"}
+DOMAINS = {"analytics": "sales_marketing", "meta": "sales_marketing", "plaid": "finance", "plaid_demo": "finance", "quickbooks": "finance", "quickbooks_demo": "finance", "square": "finance"}
 SCHEMA_NOTES = {
     "github": (
         "For how many PRs are currently open, query open_count and display its staged number. "

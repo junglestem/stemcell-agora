@@ -6,6 +6,7 @@ from .collector.pollers.common import setting
 
 # Collector settings use provider-specific names for the same connection property.
 ENVIRONMENT_SETTINGS = {
+    "meta": ("META_ENVIRONMENT", None),
     "plaid": ("PLAID_ENVIRONMENT", None),
     "plaid_demo": ("PLAID_ENVIRONMENT", None),
     "quickbooks": ("QBO_ENVIRONMENT", "sandbox"),

@@ -154,7 +154,7 @@ class SeedTests(TestCase):
                 FROM collector_integration ORDER BY integration_key
             """)
             first = cursor.fetchall()
-            self.assertEqual(len(first), 15)
+            self.assertEqual(len(first), 16)
             self.assertTrue(all(not enabled and cadence == 300 for _, enabled, cadence, *_ in first))
             by_key = {row[0]: row for row in first}
             self.assertEqual(set(by_key), set(REGISTRY))
@@ -197,9 +197,9 @@ class SeedTests(TestCase):
             self.assertEqual(
                 {row[0] for row in first if row[5] == "finance"}, {"plaid", "plaid_demo", "quickbooks", "quickbooks_demo", "square"},
             )
-            self.assertEqual({row[0] for row in first if row[5] == "sales_marketing"}, {"analytics"})
+            self.assertEqual({row[0] for row in first if row[5] == "sales_marketing"}, {"analytics", "meta"})
             self.assertTrue(all(row[5] == "operations" for row in first
-                                if row[0] not in {"plaid", "plaid_demo", "quickbooks", "quickbooks_demo", "square", "analytics"}))
+                                if row[0] not in {"plaid", "plaid_demo", "quickbooks", "quickbooks_demo", "square", "analytics", "meta"}))
             self.assertNotIn("ga4", by_key)
             self.assertEqual(by_key["analytics"][3], ["GOOGLE_APPLICATION_CREDENTIALS"])
             self.assertEqual(json.loads(by_key["analytics"][4]), {"GA_PROPERTY_IDS": None})
@@ -222,7 +222,7 @@ class SeedTests(TestCase):
             """)
             self.assertEqual(cursor.fetchall(), first)
         self.assertEqual(output.getvalue().splitlines(), [
-            "Created 15 disabled collector integrations", "Created 0 disabled collector integrations",
+            "Created 16 disabled collector integrations", "Created 0 disabled collector integrations",
         ])
 
     def test_fresh_seed_omits_the_influx_bucket_when_the_environment_sets_it(self):

@@ -34,6 +34,8 @@
   font-size: var(--type-14);
   line-height: var(--leading-14);
   /* Restate the elevation steps here so var(--shadow-ink) is the signed-in ink, not the root ink. */
+  --text-field-height: 46px;
+  --form-column-width: 526px;
   --elev-0: none;
   --elev-1: 0 1px 2px var(--shadow-ink);
   --elev-2: 0 1px 2px var(--button-shadow-ink, var(--shadow-ink)), 0 8px 24px var(--shadow-ink);
@@ -81,6 +83,105 @@
   --info-surface: oklch(30% .045 80);
   --info-text: oklch(83% .10 80);
 }
+/* Shared E11 composer row, also used by the Style Guide plate. */
+.app-signed-in .ask-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+.app-signed-in .ask-row .ctx-tile {
+  flex: none;
+  width: 10rem;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding-inline: var(--space-16);
+  border-radius: var(--radius-tile);
+  background: var(--ctx-fill, var(--bubble));
+  color: var(--ctx-ink, var(--text));
+}
+.app-signed-in .ask-row .ctx-tile[data-cat="suite"] {
+  --ctx-fill: var(--success-surface);
+  --ctx-ink: var(--ok);
+}
+.app-signed-in .ask-row .ctx-tile:has(.ctx-x) {
+  padding-inline-end: 2rem;
+}
+.app-signed-in .ask-row .ask {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+  min-height: var(--text-field-height);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius-field);
+  background: var(--panel);
+}
+.app-signed-in .ask-row .ask:focus-within {
+  outline: 1px solid var(--focus-ring);
+  border-color: var(--focus-ring);
+}
+.app-signed-in .ask-row .ask input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-16);
+  line-height: var(--leading-16);
+  padding: var(--space-8) 0;
+}
+.app-signed-in .ask-row :is(.scope-button, .rotation-toggle, .add, .send) {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-round);
+  background: transparent;
+  color: var(--text);
+}
+.app-signed-in .ask-row :is(.scope-button, .rotation-toggle, .add):hover {
+  background: var(--bubble);
+}
+.app-signed-in .ask-row :is(.scope-button, .rotation-toggle, .add, .send):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -3px;
+}
+.app-signed-in .ask-row .send {
+  border-radius: var(--radius-button);
+  background: var(--accent-fill);
+  color: var(--on-accent);
+}
+.app-signed-in .ask-row .send:hover { background: var(--accent-fill-hover); }
+.app-signed-in .ask-row .send:focus-visible { outline-color: var(--on-accent); }
+@media (pointer: coarse) {
+  .app-signed-in .ask-row .ctx-tile { min-height: 44px; }
+  .app-signed-in .ask-row :is(.scope-button, .rotation-toggle, .add, .send) {
+    width: 44px;
+    height: 44px;
+  }
+}
+.app-signed-in .ask-row > button:where(:not([class])) { flex: none; }
+.app-signed-in #composer .ask-row { flex-wrap: wrap; }
+.app-signed-in #composer .ask-row .ask { flex-basis: 10rem; }
+.app-signed-in .ask-row button svg { width: 20px; height: 20px; }
+.app-signed-in .ask-row :is(.add, .send) svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .app-signed-in .page a:hover { color: var(--accent-hover, var(--accent)); }
 .app-signed-in :focus-visible { outline-color: var(--focus-ring); }
 .app-signed-in h1 { font-size: var(--type-48); line-height: var(--leading-48); font-weight: 650; letter-spacing: 0; }
@@ -110,7 +211,8 @@
 }
 .app-signed-in :is(.page, .shell-detail, .shell-search) :is(
   input:not([type]), input[type="text"], input[type="search"], input[type="email"],
-  input[type="password"], input[type="number"], input[type="time"], select, textarea
+  input[type="password"], input[type="number"], input[type="time"],
+  input[type="url"], input[type="tel"], select, textarea
 ):not(:where(
   .moab-b-select, .moab-control select, .moab-control input[type="text"],
   .src-edit, .interp-fix input, .ask input, .feedback-form textarea
@@ -120,13 +222,32 @@
   background: var(--panel);
   color: var(--text);
   font: inherit;
-  min-height: 48px;
+  font-size: var(--core-field-font-size, inherit);
+  line-height: var(--core-field-leading, inherit);
+  min-height: var(--core-field-height, 48px);
   max-width: 100%;
-  padding: var(--pad-field-y) var(--pad-field-x);
+  padding: var(--core-field-padding-y, var(--pad-field-y)) var(--pad-field-x);
+}
+.app-signed-in .stack:has(> label > input:where(
+  :not([type]), [type="text"], [type="email"], [type="url"], [type="password"], [type="tel"]
+)) {
+  max-width: var(--form-column-width);
+}
+:where(.app-signed-in :is(.page, .shell-detail, .shell-search)) input:where(
+  :not([type]), [type="text"], [type="search"], [type="email"], [type="url"],
+  [type="password"], [type="number"], [type="time"], [type="tel"]
+):not(:where(.moab-control *, .src-edit, .interp-fix *, .ask *)) {
+  --core-field-height: var(--text-field-height);
+  --core-field-padding-y: 0px;
+  width: 100%;
+  min-width: 0;
+  --core-field-font-size: var(--type-16);
+  --core-field-leading: 23px;
 }
 .app-signed-in :is(.page, .shell-detail, .shell-search) :is(
   input:not([type]), input[type="text"], input[type="search"], input[type="email"],
-  input[type="password"], input[type="number"], input[type="time"], select, textarea
+  input[type="password"], input[type="number"], input[type="time"],
+  input[type="url"], input[type="tel"], select, textarea
 ):not(:where(
   .moab-b-select, .moab-control select, .moab-control input[type="text"],
   .src-edit, .interp-fix input, .ask input, .feedback-form textarea
@@ -138,7 +259,8 @@
 /* Stock pair (jungleSTEM, and Logo on that pack): Plaid focus is a 2px ink stroke, no accent glow. */
 :root[data-palette="junglestem"] .app-signed-in :is(.page, .shell-detail, .shell-search) :is(
   input:not([type]), input[type="text"], input[type="search"], input[type="email"],
-  input[type="password"], input[type="number"], input[type="time"], select, textarea
+  input[type="password"], input[type="number"], input[type="time"],
+  input[type="url"], input[type="tel"], select, textarea
 ):not(:where(
   .moab-b-select, .moab-control select, .moab-control input[type="text"],
   .src-edit, .interp-fix input, .ask input, .feedback-form textarea

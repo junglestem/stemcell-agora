@@ -591,3 +591,18 @@ def _tune_gaps(key, names, stored, document, fields):
 def system_beat_seconds():
     """Read the same deployment setting as the collector keeper."""
     return system_beat()
+
+
+def enabled_deployment_integration_keys():
+    """Read the deployment's integration configuration without actor grants."""
+    tenant = tenancy.deployment_tenant()
+    if tenant is None or not tenant.is_active:
+        return frozenset()
+    with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+        cursor.execute("""
+            SELECT i.integration_key
+            FROM public.collector_integration i
+            JOIN public.tenancy_orgnode n ON n.id = i.org_node_id
+            WHERE n.tenant_id = %s AND i.enabled
+        """, (tenant.pk,))
+        return frozenset(key for key, in cursor.fetchall())

@@ -909,3 +909,9 @@ def integration_department_claims(actor, tenant):
             for verb in role.permissions:
                 domain.setdefault(verb, []).append(node)
     return claims
+
+
+def has_tenant_owner_tier(user):
+    """Return the suite's tenant-owner tier for the current deployment."""
+    tier, _ = access_resolver().access_for(user.pk)
+    return tier == "tenant_owner"

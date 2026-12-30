@@ -166,7 +166,7 @@ class AnalyticsSectionCacheBrowserTests(StaticLiveServerTestCase, RealCommitTest
             for group, label, destination in (
                 ("Health & Events", "Integration health", reverse("console:integration_health")),
                 ("Configure", "Integrations", reverse("console:partner_integrations")),
-                ("Get Help", "User guide", reverse("core:app_help_view")),
+                ("Get Help", "User Guide", reverse("core:app_help_view")),
             ):
                 with self.subTest(destination=label):
                     paints = page.evaluate("window.__sectionPaints")

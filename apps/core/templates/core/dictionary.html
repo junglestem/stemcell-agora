@@ -1,0 +1,54 @@
+{% extends "core/base.html" %}
+{% block title %}Data dictionary · Agora{% endblock %}
+{% block pageclass %}dictionary-index{% endblock %}
+{% block breadcrumb %}
+<nav class="shell-crumbs crumbs" aria-label="Breadcrumb">/ <a class="help-target" href="{% url 'core:app_help_view' %}">{% if full %}System Guide{% else %}User Guide{% endif %}</a> / Data dictionary</nav>
+{% endblock %}
+{% block content %}
+<h1>Data dictionary</h1>
+<p class="muted">The kinds of information this deployment uses.</p>
+{% if unavailable %}{% include "core/callout.html" with tone="warning" body="Integration information is temporarily unavailable. Reload the page to try again." only %}{% endif %}
+{% for section in sections %}
+<section>
+  <h2>{{ section.label }}</h2>
+  {% if section.description %}<p>{{ section.description }}</p>{% endif %}
+  {% if section.gloss %}<p>{{ section.gloss }}</p>{% endif %}
+  {% for note in section.notes %}<p>{{ note }}</p>{% endfor %}
+  {% for entry in section.entries %}
+  <section>
+    <h3>{% if full and not entry.identifier %}<code>{{ entry.label }}</code>{% else %}{{ entry.label }}{% endif %}</h3>
+    {% if entry.table %}<p><code>{{ entry.identifier }}</code> · <code>{{ entry.table }}</code></p>{% endif %}
+    {% if entry.description %}<p>{{ entry.description }}</p>{% endif %}
+    {% if entry.gloss %}<p>{{ entry.gloss }}</p>{% endif %}
+    {% if entry.qualifier %}<p>Currency field <code>{{ entry.qualifier }}</code></p>{% endif %}
+    <div class="list-card"><div class="list-table">
+      <table aria-label="{{ entry.label }} fields">
+        <thead><tr><th scope="col">Field</th>{% if full %}<th scope="col">Type</th><th scope="col">Refers to</th>{% if entry.table %}<th scope="col">Nullable</th>{% endif %}{% endif %}<th scope="col">Description</th></tr></thead>
+        <tbody>
+        {% for field in entry.fields %}
+          <tr>
+            <th scope="row">{% if full %}<code>{{ field.label }}</code>{% else %}{{ field.label }}{% endif %}</th>
+            {% if full %}
+              <td><code>{{ field.technical.kind }}</code>{% if field.technical.values %}<ul>{% for value in field.technical.values %}<li><code>{{ value }}</code></li>{% endfor %}</ul>{% endif %}</td>
+              <td>{% if field.technical.related %}<code>{{ field.technical.related }}</code>{% else %}—{% endif %}</td>
+              {% if entry.table %}<td>{{ field.technical.null|yesno:"Yes,No" }}</td>{% endif %}
+            {% endif %}
+            <td>{% if field.technical.description %}<div>{{ field.technical.description }}</div>{% endif %}{{ field.gloss }}</td>
+          </tr>
+        {% empty %}
+          <tr><td class="empty-state-cell" colspan="{% if full %}{% if entry.table %}5{% else %}4{% endif %}{% else %}2{% endif %}">{% include "core/empty_state.html" with icon="table" heading="No fields listed" body="Field descriptions appear here when available." only %}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div></div>
+  </section>
+  {% empty %}
+    {% include "core/empty_state.html" with icon="table" heading="No entries listed" body="Information appears here when available." only %}
+  {% endfor %}
+  {% if section.relationships %}
+  <h3>Relationships</h3>
+  <ul>{% for relation in section.relationships %}<li>{% if full %}<code>{{ relation.source }}</code> → <code>{{ relation.target }}</code> {{ relation.description }} {% endif %}{{ relation.gloss }}</li>{% endfor %}</ul>
+  {% endif %}
+</section>
+{% endfor %}
+{% endblock %}

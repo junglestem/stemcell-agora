@@ -17,21 +17,25 @@ class StyleGuideTests(TestCase):
             (world.acme_root, "agora.tenant_admin"),
         )
 
-    def test_sidebar_places_the_style_guide_in_get_help_for_owners_only(self):
+    def test_style_guide_is_linked_from_system_guide_for_owners_only(self):
+        # Get Help keeps User Guide / Business Runbooks / Privacy Policy only;
+        # Style guide is a System Guide reference for tenant owners (#720).
         url = reverse("style_guide")
-        for user, expected in ((self.owner, 1), (self.admin, 0)):
+        guide = reverse("core:app_help_view")
+        for user, on_guide in ((self.owner, True), (self.admin, False)):
             with self.subTest(user=user.email):
                 self.client.force_login(user)
-                response = self.client.get(reverse("console:home"))
-                self.assertEqual(response.status_code, 200)
-                page = html.fromstring(response.content)
-                nav = page.xpath('//nav[@aria-label="Primary"]')[0]
-                for section, count in (("Configure", 0), ("Get Help", expected)):
+                home = self.client.get(reverse("console:home"))
+                self.assertEqual(home.status_code, 200)
+                nav = html.fromstring(home.content).xpath('//nav[@aria-label="Primary"]')[0]
+                for section in ("Configure", "Get Help"):
                     group = nav.xpath('.//details[summary[@title=$title]]', title=section)
                     self.assertEqual(len(group), 1)
-                    self.assertEqual(len(group[0].xpath('.//a[@href=$url]', url=url)), count)
-                if not expected:
-                    self.assertNotContains(response, url)
+                    self.assertEqual(len(group[0].xpath('.//a[@href=$url]', url=url)), 0)
+                self.assertNotContains(home, url)
+                help_page = self.client.get(guide)
+                self.assertEqual(help_page.status_code, 200)
+                self.assertEqual(url in help_page.content.decode(), on_guide)
 
     def test_guide_requires_the_tenant_owner(self):
         url = reverse("style_guide")

@@ -117,6 +117,16 @@
   </div>
 </section>
 
+<section id="help-references">
+  <h2>Help references</h2>
+  <p>Put the guide in the Help menu. Show available references as underlined links with a 24 px minimum target and a 44 px minimum on touch. Show planned references as muted, disabled labels.</p>
+  <p>Group the dictionary by model or dataset. Keep the column headings in the list card when no fields are listed. Set field identifiers and type syntax in monospace in the technical tier.</p>
+  <ul class="help-reference-links">
+    <li><a href="{% url 'core:schema_dictionary' %}">Data dictionary</a></li>
+    <li><span class="muted" role="link" aria-disabled="true">Schema maps</span></li>
+  </ul>
+</section>
+
 <section id="glyphs" aria-labelledby="glyphs-heading">
   <h2 id="glyphs-heading">Delete and Remove</h2>
   <p>Pair Create with Delete and Add with Remove. Use a neutral trashcan for Delete and an x for Remove. Keep both controls free of red.</p>

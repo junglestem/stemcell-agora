@@ -11,6 +11,13 @@ from django.db.models import Q
 
 
 class Tenant(models.Model):
+    plain_label = "Organization"
+    plain_description = "The organization that uses this deployment."
+    field_documentation = {
+        "name": {"plain_description": "The organization’s display name."},
+        "theme": {"plain_description": "The default appearance for the organization."},
+    }
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     slug = models.SlugField(max_length=40, unique=True)
     name = models.CharField(max_length=200)

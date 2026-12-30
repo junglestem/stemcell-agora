@@ -43,6 +43,9 @@
   --focus-ring: var(--text);
   --info-surface: var(--sel-bg);
   --info-text: var(--accent);
+  --glyph-tile-surface: #e5effe;
+  --glyph-tile-tint: #fae6fb;
+  --button-gradient-tint: #bac9da;
   --blue-ink: #0a54c4;
   --ok: #05565c;
   --success-surface: #d8fef3;
@@ -153,6 +156,9 @@
   --accent: oklch(77% .125 257);
   --blue-ink: #8bbaff;
   --sel-bg: oklch(29% .055 260);
+  --glyph-tile-surface: oklch(29% .055 260);
+  --glyph-tile-tint: #533660;
+  --button-gradient-tint: #384356;
   --accent-fill: oklch(13% .012 263);
   --accent-fill-hover: oklch(28% .025 263);
   --ok: oklch(83% .10 150);
@@ -172,15 +178,15 @@ a { color:var(--accent); }
 .sr-only { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
 
 button { color:var(--text); border:1px solid var(--line); border-radius:var(--radius-row); padding:.35rem .75rem; cursor:pointer; font:inherit; }
-/* Filled buttons follow the callout’s same-hue deepening (E29). */
+/* A small blue-grey tint keeps filled buttons close to their base color. */
 :where(button, .button, .list-add, .logo-file-control, .shell-ghost, a.primary) {
   --button-fill: initial;
   background-color: var(--button-fill, transparent);
 }
-@supports (color: oklch(from white l c h)) {
+@supports (color: color-mix(in oklab, white, black)) {
   :where(button, .button, .list-add, .logo-file-control, .shell-ghost, a.primary) {
-    background: linear-gradient(105deg in oklch, var(--button-fill),
-      oklch(from var(--button-fill) max(0, calc(l - .035)) c h));
+    background-image: linear-gradient(to bottom, var(--button-fill),
+      color-mix(in oklab, var(--button-fill) 77%, var(--button-gradient-tint)));
   }
 }
 button:hover { border-color:var(--accent); }

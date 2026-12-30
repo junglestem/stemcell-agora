@@ -165,7 +165,7 @@
 .app-signed-in :is(.page, .shell-detail, .shell-search) .logo-file-control {
   --button-fill: var(--panel);
   border-color: var(--field-line);
-  box-shadow: var(--button-shadow);
+  box-shadow: none;
 }
 .app-signed-in :is(.page, .shell-detail, .shell-search) button:where(:not([class])):hover:not(:disabled),
 .app-signed-in :is(.page, .shell-detail, .shell-search) .logo-file-control:hover {
@@ -901,14 +901,15 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   display: inline-grid;
   flex: none;
   place-items: center;
-  padding: var(--space-6);
-  border-radius: var(--r-6);
-  color: var(--info-text);
-  background-color: var(--info-surface);
-  background-image: linear-gradient(105deg in oklch, var(--info-surface),
-    oklch(from var(--info-surface) calc(l - .055) c h));
+  width: 38px;
+  height: 38px;
+  border-radius: var(--r-8);
+  color: var(--accent);
+  background-color: var(--glyph-tile-surface);
+  background-image: linear-gradient(135deg, var(--glyph-tile-surface),
+    color-mix(in oklab, var(--glyph-tile-surface) 60%, var(--glyph-tile-tint)));
 }
-.card-glyph-tile svg { width: 16px; height: 16px; }
+.card-glyph-tile svg { width: 18px; height: 18px; }
 .list-table { overflow-x: auto; border-radius: inherit; }
 .list-table th { background: var(--elevation-0, var(--bubble)); }
 .list-table :is(th, td) { padding: var(--pad-cell-y) var(--pad-cell-x); vertical-align: middle; }

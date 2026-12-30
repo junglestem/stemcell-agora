@@ -75,7 +75,7 @@ DEADLINE_UPDATES = {
     "agora_app": ("due_at", "backoff_until"),
 }
 
-CAPTURE_UPDATES = {"capture_evidence"}
+CAPTURE_UPDATES = {"capture_evidence", "capture_credential_digest"}
 
 
 def relation_grants(table):

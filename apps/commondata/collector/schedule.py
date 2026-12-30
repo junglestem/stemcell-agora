@@ -23,6 +23,7 @@ from queue import Empty, SimpleQueue
 from time import monotonic
 
 from django.db import OperationalError, connections, transaction
+from django.utils.crypto import salted_hmac
 from psycopg.types.json import Jsonb
 
 from apps.commondata.collector import vault
@@ -57,7 +58,7 @@ LOAD = """
            i.cadence_mode, i.aligned_beat_seconds,
            coalesce(s.partial_retries, 0), i.xmin::text,
            s.last_fire_mark, s.integration_key IS NOT NULL,
-           i.request_budget, i.failure_backoff
+           i.request_budget, i.failure_backoff, i.capture_generation, i.capture_credential_digest
     FROM public.collector_integration i
     LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
 """
@@ -540,6 +541,8 @@ def _integration(raw):
         "has_state": raw[19],
         "request_budget": int(raw[20] or 60),
         "failure_backoff": bool(raw[21]),
+        "capture_generation": raw[22],
+        "capture_credential_digest": raw[23],
         "secrets": [],
     }
 
@@ -976,6 +979,21 @@ def _claim_entry(ctx, mark):
             yes, _, current_mark = _consult(current, keeper_time)
             within_window = abs((keeper_time - _as_utc(mark)).total_seconds()) <= TOLERANCE
             if yes and current_mark == mark and within_window:
+                # The vault trigger covers stored replacements immediately. Compare the
+                # resolved credentials here to also catch values rotated in the environment.
+                digest = salted_hmac(
+                    "agora.collector.capture", json.dumps(ctx["credentials"], sort_keys=True),
+                    algorithm="sha256",
+                ).hexdigest()
+                if digest != current["capture_credential_digest"]:
+                    cursor.execute("""
+                        UPDATE public.collector_integration SET capture_credential_digest = %s
+                        WHERE integration_key = %s RETURNING capture_generation
+                    """, (digest, key))
+                    generation = cursor.fetchone()[0]
+                    if generation != row["capture_generation"]:
+                        row["capture_generation"] = generation
+                        row["cursor"] = None
                 cursor.execute("UPDATE public.collector_run SET started_at = %s WHERE id = %s", (moment, run_id))
                 ctx["run_id"] = run_id
                 ctx["started"] = moment
@@ -1104,6 +1122,8 @@ def _bound_poll(ctx, poll_connection):
     settings = row["settings"]
 
     def invoke():
+        if "state_cursor" in kwargs:
+            kwargs["state_cursor"] = row["cursor"]
         return poll(credentials, settings, **kwargs)
 
     return invoke
@@ -1149,6 +1169,16 @@ def _close_poll(ctx, outcome, exc, finished):
     try:
         with transaction.atomic(using=connection.alias):
             with connection.cursor() as cursor:
+                cursor.execute("""
+                    SELECT capture_generation FROM public.collector_integration
+                    WHERE integration_key = %s FOR UPDATE
+                """, (key,))
+                if cursor.fetchone() != (row["capture_generation"],):
+                    cursor.execute("""
+                        UPDATE public.collector_run SET finished_at = %s, outcome = 'skipped'
+                        WHERE id = %s
+                    """, (finished, run_id))
+                    return
                 complete_datasets = getattr(outcome, "complete_datasets", ())
                 prune_before = getattr(outcome, "prune_before", None)
                 prune_datasets = getattr(outcome, "prune_datasets", ())

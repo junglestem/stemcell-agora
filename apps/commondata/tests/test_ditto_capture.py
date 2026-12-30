@@ -218,6 +218,89 @@ class QuickBooksDittoTests(TestCase):
             cursor.execute(sql, params)
             return cursor.fetchall() if cursor.description else None
 
+    def test_realm_flip_restarts_company_capture(self):
+        self.sweep()
+        self.sql("""
+            UPDATE collector_state SET cursor = '{"index": 80, "start": 1, "sweep": {}}'
+            WHERE integration_key = 'quickbooks'
+        """)
+        self.sql("""
+            UPDATE collector_integration
+            SET settings = '{"QBO_REALM_ID": "5678", "QBO_ENVIRONMENT": "production"}',
+                target_scope = '{"account": ["5678"]}'
+            WHERE integration_key = 'quickbooks'
+        """)
+        self.assertEqual(self.sql("""
+            SELECT s.cursor, i.capture_evidence::text
+            FROM collector_integration i JOIN collector_state s USING (integration_key)
+            WHERE i.integration_key = 'quickbooks'
+        """), [(None, "{}")])
+        datasets = ["bill", "companyinfo", "customer", "invoice"]
+        self.assertEqual(self.sql("""
+            SELECT dataset FROM facts_endpoint
+            WHERE integration_key = 'quickbooks' AND dataset = ANY(%s)
+              AND latest_settled_fact_id IS NOT NULL
+        """, (datasets,)), [])
+
+        self.customers = [{"Id": "C", "DisplayName": "Production customer"}]
+        original_handler = self.handler
+
+        def production_handler(method, url, kwargs):
+            self.assertEqual(method, "GET")
+            self.assertIn("/company/5678/", url)
+            return original_handler(method, url.replace("/companyinfo/5678", "/companyinfo/1234"), kwargs)
+
+        with patch.object(self, "handler", production_handler):
+            self.sweep()
+        self.assertEqual(self.sql("""
+            SELECT DISTINCT e.dataset FROM facts_record_current c
+            JOIN facts_endpoint e ON e.id = c.endpoint_id
+            WHERE e.integration_key = 'quickbooks' AND e.dataset = ANY(%s)
+            ORDER BY e.dataset
+        """, (datasets,)), [(dataset,) for dataset in datasets])
+        self.assertEqual(self.sql("""
+            SELECT f.payload->>'DisplayName' FROM facts_record_current c
+            JOIN facts_fact f ON f.id = c.fact_id
+            JOIN facts_endpoint e ON e.id = c.endpoint_id
+            WHERE e.integration_key = 'quickbooks' AND e.dataset = 'customer'
+        """), [("Production customer",)])
+
+    def test_credential_replacement_clears_capture_evidence(self):
+        self.sql("""
+            INSERT INTO collector_credential (integration_key, name, ciphertext)
+            VALUES ('quickbooks', 'QBO_CLIENT_SECRET', %s)
+        """, (b"first",))
+        with patch("apps.commondata.collector.vault.decrypt", return_value="fixture-secret"):
+            self.sweep()
+        self.assertEqual(self.sql("""
+            SELECT capture_evidence ? 'binding' FROM collector_integration
+            WHERE integration_key = 'quickbooks'
+        """), [(True,)])
+        self.sql("""
+            UPDATE collector_credential SET ciphertext = %s
+            WHERE integration_key = 'quickbooks' AND name = 'QBO_CLIENT_SECRET'
+        """, (b"replacement",))
+        self.assertEqual(self.sql("""
+            SELECT s.cursor, i.capture_evidence::text
+            FROM collector_integration i JOIN collector_state s USING (integration_key)
+            WHERE i.integration_key = 'quickbooks'
+        """), [(None, "{}")])
+
+    def test_environment_credential_rotation_discards_saved_cursor(self):
+        self.sweep()
+        self.sql("""
+            UPDATE collector_state SET cursor = '{"index": 63, "start": 1, "sweep": {}}'
+            WHERE integration_key = 'quickbooks'
+        """)
+        self.customers = [{"Id": "C", "DisplayName": "Replacement credential"}]
+        self.sweep(client_secret="rotated-fixture-secret")
+        self.assertEqual(self.sql("""
+            SELECT f.payload->>'DisplayName' FROM facts_record_current c
+            JOIN facts_fact f ON f.id = c.fact_id
+            JOIN facts_endpoint e ON e.id = c.endpoint_id
+            WHERE e.integration_key = 'quickbooks' AND e.dataset = 'customer'
+        """), [("Replacement credential",)])
+
     def handler(self, method, url, kwargs):
         query = (kwargs.get("params") or {}).get("query")
         if query:
@@ -244,13 +327,13 @@ class QuickBooksDittoTests(TestCase):
             return 200, {"Preferences": {"Id": "pref-1"}}, None
         raise AssertionError(url)
 
-    def sweep(self):
+    def sweep(self, *, client_secret="fixture-secret"):
         with patch.object(quickbooks, "access_pair", return_value={
             "access_token": "fixture-access", "refresh_token": "fixture-refresh",
         }):
             self.assertTrue(cycle(
                 connection, now=self.now, registry={"quickbooks": quickbooks},
-                environ={"QBO_CLIENT_ID": "fixture-client", "QBO_CLIENT_SECRET": "fixture-secret"},
+                environ={"QBO_CLIENT_ID": "fixture-client", "QBO_CLIENT_SECRET": client_secret},
                 transport=Transport(self.handler), sleep=lambda _seconds: None, completed=lambda: self.now,
             ))
         self.now += timedelta(minutes=6)

@@ -454,6 +454,7 @@ def style_guide(request):
         guide_loaded={"name": "guide-loaded", "label": "Production secret", "stored": True, "vault_actions": True},
         guide_oauth={"name": "guide-oauth", "label": "Refresh token", "stored": True},
         guide_url=url,
+        guide_integration_mark=integration_mark("quickbooks"),
         example_logo={"mode": "light", "url": static("core/img/junglestem-logo-light.png")},
         page_sizes=("10", "25", "50"),
         guide_query=request.GET.get("q", ""),
@@ -1477,6 +1478,7 @@ def _partner_detail(request, key, *, selected):
     row = next((row for row in rows if row["key"] == key), None)
     if row is None:
         raise Http404("Not found.")
+    row["mark"] = integration_mark(key)
     return row, departments
 
 

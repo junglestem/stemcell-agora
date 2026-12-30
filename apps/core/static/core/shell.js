@@ -163,7 +163,8 @@
       const heading = section.querySelector("h1");
       if (heading) {
         const title = document.createElement("h2");
-        title.textContent = heading.textContent;
+        title.className = heading.className;
+        title.replaceChildren(...heading.childNodes);
         heading.replaceWith(title);
       }
       content.replaceChildren(section);

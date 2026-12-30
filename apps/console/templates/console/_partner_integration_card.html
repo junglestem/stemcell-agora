@@ -1,4 +1,3 @@
-{% load static %}
   <article class="list-card capture-card partner-integration-card" id="{{ row.key }}"{% if swap_card %} hx-swap-oob="outerHTML" data-detail-saved-row="{{ next_card_key }}"{% endif %}{% if row.enabled %} data-run-card @dragover="over" @drop="drop"{% endif %}>
     {% if row.enabled %}
     <input type="hidden" name="run_order" value="{{ row.key }}" form="collector-run-order-form">
@@ -9,7 +8,7 @@
         {% include "console/_collector_run_handle.html" with name=row.name only %}
         {% endif %}
         <a href="{% url 'console:partner_integration_detail' row.key %}" id="edit-{{ row.key }}" data-shell-detail>
-          <img src="{% static row.mark.icon %}" alt="" width="24" height="24"{% if row.mark.on_dark %} class="on-dark"{% endif %}>
+          {% include "console/_integration_mark.html" with mark=row.mark only %}
           {{ row.name }}
         </a>
       </h2>

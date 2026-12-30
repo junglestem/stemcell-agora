@@ -103,7 +103,7 @@
 
 <section id="dialogs" aria-labelledby="dialogs-heading">
   <h2 id="dialogs-heading">Sidecars and dialogs</h2>
-  <p>Use the sidecar back arrow to return to the list. Name the object in a Delete confirmation, explain what happens, and label the confirm action with the verb.</p>
+  <p>Place the 24 px app mark before the integration title, vertically centered with an 8 px gap. Use the sidecar back arrow to return to the list. Name the object in a Delete confirmation, explain what happens, and label the confirm action with the verb.</p>
   <div class="row">
     <button type="button" class="shell-ghost" command="show-modal" commandfor="shell-detail">Open example sidecar</button>
     <div hx-on::before-request="event.preventDefault()">
@@ -111,7 +111,7 @@
     </div>
   </div>
   <p>Use Search in the sidebar to open the shell search modal.</p>
-  {% include "console/_partner_sidecar.html" with title="Example integration" back_label="Back to style guide" body_template="console/_guide_sidecar_body.html" %}
+  {% include "console/_partner_sidecar.html" with title=guide_integration_mark.name back_label="Back to style guide" body_template="console/_guide_sidecar_body.html" %}
 </section>
 
 <section id="tabs" aria-labelledby="tabs-heading">

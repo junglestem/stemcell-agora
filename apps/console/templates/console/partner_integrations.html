@@ -1,7 +1,8 @@
 {% extends "console/base.html" %}
 {% load static %}
 {% block title %}Integrations · {{ tenant.name }}{% endblock %}
-{% block head %}<script src="{% static 'console/partner-integrations.js' %}" defer></script>
+{% block head %}
+<link rel="stylesheet" href="{% static 'console/credential-card.css' %}"><script src="{% static 'console/partner-integrations.js' %}" defer></script>
 <script src="{% static 'console/collector-settings.js' %}" defer></script>
 <script src="{% static 'console/collector-run-order.js' %}" defer></script>
 <script src="{% static 'core/vendor/alpinejs.min.js' %}" defer></script>

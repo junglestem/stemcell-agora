@@ -2,6 +2,7 @@
 {% load static %}
 {% block title %}Integrations · {{ tenant.name }}{% endblock %}
 {% block head %}
+<link rel="stylesheet" href="{% static 'console/credential-card.css' %}">
 <script src="{% static 'console/partner-integrations.js' %}" defer></script>
 <script src="{% static 'console/collector-settings.js' %}" defer></script>
 {% endblock %}
@@ -58,17 +59,11 @@
   </form>
   {% include "console/_request_budget_form.html" %}
   {% include "console/_failure_backoff_form.html" with error="" %}
-  {% for name, label in row.qbo_tokens %}
-    <section class="list-card">
-      {% include "core/card_glyph_heading.html" with icon="lock" label=label only %}
-      <label>Value <input class="code-value" form="configure-{{ row.key }}" type="password" name="{{ name }}" autocomplete="new-password" required></label>
-    </section>
-  {% endfor %}
   {% for credential in row.credentials %}
     {% include "console/_partner_credential.html" %}
   {% endfor %}
   {% if row.credentials %}
-    {% include "core/callout.html" with headline="Secure your keys" body="Keep credentials private. Reveal or copy a value only when you need it." only %}
+    {% include "core/callout.html" with headline="Secure your keys" body="Keep credentials private." only %}
   {% endif %}
   </div>
   {% if row.key == "websites" %}

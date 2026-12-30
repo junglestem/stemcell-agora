@@ -1209,6 +1209,7 @@ def _health_rows():
     badges = dataset_badges()
     missing = {"slug": "datasets", "label": "Datasets", "value": "—", "tone": "neutral"}
     for row in rows:
+        row["mark"] = integration_mark(row["key"])
         row["badges"].append(badges.get(row["key"], missing))
     return rows
 

@@ -776,6 +776,11 @@ class PartnerIntegrationTests(TestCase):
                 body = response.content.decode()
                 self.assertEqual(re.findall(r'<article class="list-card capture-card" id="([^"]+)">', body),
                                  ["capture-totals", *expected] if url == health_url else expected)
+                for key in expected:
+                    treatment = ' class="on-dark"' if key == "github" else ""
+                    self.assertContains(
+                        response, f'/integrations/{key}.svg" alt="" width="24" height="24"{treatment}>', count=1,
+                    )
                 self.assertNotContains(response, "collector-integration-divider")
                 for key in ("analytics",):
                     self.assertNotContains(response, f'id="capture-badges-{key}"')

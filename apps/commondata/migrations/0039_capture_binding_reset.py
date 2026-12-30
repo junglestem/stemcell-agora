@@ -35,6 +35,7 @@ class Migration(migrations.Migration):
                 RETURN NEW;
             END;
             $$;
+            REVOKE EXECUTE ON FUNCTION public.invalidate_collector_capture() FROM PUBLIC;
 
             -- Repair the already-flipped production binding. Rates are shared reference
             -- data, so keep their current rows while restarting the company sweep.
@@ -67,6 +68,7 @@ class Migration(migrations.Migration):
                 RETURN NULL;
             END;
             $$;
+            REVOKE EXECUTE ON FUNCTION public.invalidate_collector_credential_capture() FROM PUBLIC;
 
             CREATE TRIGGER invalidate_collector_credential_capture
             AFTER INSERT OR UPDATE OF ciphertext OR DELETE ON public.collector_credential

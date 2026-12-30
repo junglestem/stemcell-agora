@@ -547,8 +547,9 @@ class PartnerIntegrationTests(TestCase):
             ("github", {"action": "set_request_budget", "request_budget": "12"}, True),
             ("github", {"action": "set_failure_backoff", "failure_backoff": "false"}, True),
             ("github", {"action": "auto_tune"}, True),
-            ("github", {"action": "set_model", "model": "meta/muse-wonder"}, False),
-            ("github", {"action": "rotate", "credential_name": "GITHUB_TOKEN", "GITHUB_TOKEN": "replacement"}, False),
+            ("github", {"action": "set_model", "model": "meta/muse-wonder"}, True),
+            ("github", {"action": "set_department", "department": "finance"}, True),
+            ("github", {"action": "rotate", "credential_name": "GITHUB_TOKEN", "GITHUB_TOKEN": "replacement"}, True),
             ("github", {"action": "disable"}, False),
             ("websites", {"action": "add_site", "name": "Example Shop",
                           "host": "example-shop.test", "url": "https://example-shop.test/"}, False),
@@ -959,13 +960,13 @@ class PartnerIntegrationTests(TestCase):
         self.assertContains(settled, 'value="anthropic/claude-sonnet-4.6" selected')
         self.assertContains(settled, "Claude Sonnet 4.6: 4 passes")
         self.assertContains(settled, "Sonnet answered the pull requests.")
-        self.assertNotContains(settled, "hx-trigger")
+        self.assertNotContains(settled, 'hx-trigger="every')
         self.assertNotContains(settled, "hx-get")
         page = self.client.get(self.detail("github"))
         page_html = page.content.decode()
         tune_at = page_html.index('id="model-tune"')
         tune_section = page_html[tune_at:page_html.index("</section>", tune_at)]
-        self.assertNotIn("hx-trigger", tune_section)
+        self.assertNotIn('hx-trigger="every', tune_section)
         self.assertIn('hx-trigger="every 45s', page_html)
         self.assertContains(page, 'name="cadence_seconds"')
 
@@ -1671,12 +1672,15 @@ class SlideOverRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase)
             tuple((row["slug"], row["host"], row["url"]) for row in remaining),
         )
 
-    def test_saving_from_the_sidecar_refreshes_the_fragment(self):
+    def test_settings_apply_on_change_and_refresh_only_the_affected_fragments(self):
         from urllib.parse import urlsplit
 
         from playwright.sync_api import expect, sync_playwright
 
         world = World()
+        vault_env = patch.dict(os.environ, {KEY_ENV: Fernet.generate_key().decode()})
+        vault_env.start()
+        self.addCleanup(vault_env.stop)
         call_command("seed_collector_config", org_node_id=world.acme_root.pk, stdout=StringIO(), verbosity=0)
         with connection.cursor() as cursor:
             cursor.execute("""
@@ -1719,17 +1723,29 @@ class SlideOverRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase)
                     response.request.method == "POST"
                     and urlsplit(response.url).path == reverse("console:partner_integration_detail", args=["github"])
                 )) as saved:
-                    sidecar.get_by_role("button", name="Save").click()
+                    sidecar.locator('select[name="department"]').select_option("finance", force=True)
                 body = saved.value.text()
                 self.assertIn('id="github" hx-swap-oob="outerHTML"', body)
                 self.assertNotIn('id="partner-integration-cards"', body)
-                expect(sidecar).to_be_hidden()
+                expect(sidecar).to_be_visible()
+                expect(sidecar.locator("#department-result-github")).to_have_text("Department updated.")
                 expect(page.locator('#enabled-integrations #github')).to_have_count(1)
                 self.assertTrue(page.evaluate("window.heldCard === document.querySelector('#websites')"))
                 self.assertTrue(page.evaluate("window.heldGrid === document.querySelector('#partner-integration-cards')"))
                 self.assertEqual(page.evaluate("window.scrollY"), scroll)
 
-                page.locator("#edit-github").click()
+                credential = sidecar.locator("#credential-GITHUB_TOKEN")
+                entry = credential.locator('input[name="GITHUB_TOKEN"]')
+                entry.fill("fixture-initial")
+                entry.press("Tab")
+                expect(credential.get_by_role("button", name="Reveal")).to_be_visible()
+                credential.locator("summary").click()
+                entry.fill("fixture-replacement")
+                entry.press("Tab")
+                expect(credential.locator("details")).not_to_have_attribute("open", "")
+                credential.get_by_role("button", name="Reveal").click()
+                expect(credential.locator("input[readonly]")).to_have_value("fixture-replacement")
+
                 budget = sidecar.locator("#request-budget-github")
                 page.evaluate("window.beforeBudget = document.querySelector('#github')")
                 budget.fill("12")

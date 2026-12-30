@@ -13,7 +13,7 @@ from django.apps import apps
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
-from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
+from django.http import Http404, HttpResponse, HttpResponseBadRequest, HttpResponseRedirect, JsonResponse
 from django.shortcuts import redirect, render
 from django.templatetags.static import static
 from django.urls import reverse
@@ -1413,7 +1413,7 @@ def partner_integration_detail(request, key):
                 )
             stays_open = action in {
                 "set_cadence", "set_request_budget", "set_failure_backoff",
-                "rotate", "auto_tune", "set_model", "add_site", "remove_site", "restore_site",
+                "rotate", "set_department", "auto_tune", "set_model", "add_site", "remove_site", "restore_site",
             }
             if action in {"remove_site", "restore_site"} and request.POST.get("return_to") == "integration_list":
                 stays_open = False
@@ -1421,7 +1421,10 @@ def partner_integration_detail(request, key):
                 cards = _partner_saved_card(request, key)
                 if not stays_open:
                     return render(request, "console/_partner_save_result.html", {**cards, "close_sidecar": True})
-            elif not htmx or action not in {"set_cadence", "set_request_budget", "set_failure_backoff", "auto_tune"}:
+            elif not htmx or action not in {
+                "set_cadence", "set_request_budget", "set_failure_backoff",
+                "auto_tune", "set_model", "rotate", "set_department",
+            }:
                 if stays_open:
                     return redirect("console:partner_integration_detail", key=key)
                 return redirect("console:partner_integrations")
@@ -1438,13 +1441,28 @@ def partner_integration_detail(request, key):
         return render(request, "console/_partner_save_result.html", {
             **cards, "save_fragment": template, "row": row, "error": error,
         }, status=400 if error else 200)
-    tune_fragment = htmx and action == "auto_tune"
+    tune_fragment = htmx and action in {"auto_tune", "set_model"}
     row, departments = _partner_detail(request, key, selected=None if tune_fragment else key)
+    if htmx and action == "rotate":
+        credential = next(
+            (item for item in row["credentials"] if item["name"] == request.POST.get("credential_name")), None,
+        )
+        if credential is None:
+            return HttpResponseBadRequest(error)
+        return render(request, "console/_partner_save_result.html", {
+            **cards, "save_fragment": "console/_partner_credential.html",
+            "row": row, "credential": credential, "credential_error": error,
+        })
+    if htmx and action == "set_department":
+        return render(request, "console/_partner_save_result.html", {
+            **cards, "save_fragment": "console/_partner_department_result.html",
+            "row": row, "error": error, "department_saved": not error,
+        })
     if tune_fragment:
         return render(request, "console/_partner_save_result.html", {
             **cards, "save_fragment": "console/_model_tune.html",
             "row": row, "tune_error": error, "oob_badge": True,
-        }, status=400 if error else 200)
+        }, status=400 if error and action == "auto_tune" else 200)
     return render(request, "console/partner_integration_detail.html", {
         **cards, "row": row, "departments": departments, "error": error, "refresh_beat": system_beat_seconds(),
     }, status=400 if error else 200)

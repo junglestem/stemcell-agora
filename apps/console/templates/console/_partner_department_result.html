@@ -1,0 +1,1 @@
+<p id="department-result-{{ row.key }}" role="status"{% if error %} class="errorlist"{% endif %}{% if not error and not department_saved %} hidden{% endif %}>{% if error %}{{ error }}{% elif department_saved %}Department updated.{% endif %}</p>

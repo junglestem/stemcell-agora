@@ -1079,7 +1079,7 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
                 def measure():
                     page.goto(square)
-                    expect(page.locator("#partner-integration-detail .abos-dropdown-trigger")).to_be_visible()
+                    expect(page.locator('abos-dropdown:has(select[name="department"]) .abos-dropdown-trigger')).to_be_visible()
                     page.evaluate("() => document.fonts.ready.then(() => undefined)")
                     return {
                         mode: page.evaluate(
@@ -1087,7 +1087,10 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                               window.AgoraTheme.set(mode);
                               const input = document.querySelector('#partner-integration-detail input[type="password"]');
                               const dropdown = document.querySelector('select[name="department"]').closest("abos-dropdown").querySelector(".abos-dropdown-trigger");
-                              const save = document.querySelector('button[form="configure-square"]');
+                              const primary = document.createElement("button");
+                              primary.className = "primary";
+                              primary.textContent = "Apply";
+                              dropdown.closest("label").after(primary);
                               const card = document.querySelector("#partner-integration-detail .list-card");
                               const shape = (element) => {
                                 const style = getComputedStyle(element);
@@ -1097,19 +1100,22 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                                   "outlineOffset", "padding", "fontFamily", "fontSize", "fontWeight", "boxShadow",
                                 ].map(name => style[name])];
                               };
-                              const resting = [input, dropdown, save, card].map(shape);
+                              const resting = [input, dropdown, primary, card].map(shape);
                               const fieldInk = getComputedStyle(input).borderTopColor;
+                              const dropdownInk = getComputedStyle(dropdown).borderTopColor;
+                              const fill = getComputedStyle(primary).backgroundColor;
                               input.focus();
                               const inputFocus = shape(input);
                               const ink = getComputedStyle(input).borderTopColor;
                               dropdown.focus();
+                              const dropdownFocus = shape(dropdown);
+                              primary.remove();
                               return {
-                                shapes: [...resting, inputFocus, shape(dropdown)],
+                                shapes: [...resting, inputFocus, dropdownFocus],
                                 ink, fieldInk,
                                 labelFontSize: getComputedStyle(dropdown.closest("label")).fontSize,
                                 font: getComputedStyle(document.body).fontFamily,
-                                dropdownInk: getComputedStyle(dropdown).borderTopColor,
-                                fill: getComputedStyle(save).backgroundColor,
+                                dropdownInk, fill,
                               };
                             }""",
                             mode,
@@ -1133,16 +1139,16 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                         if mode == "light":
                             self.assertEqual(stock[mode]["fieldInk"], "rgb(201, 196, 184)")
                             self.assertEqual(stock[mode]["ink"], "rgb(24, 24, 25)")
-                            self.assertEqual(stock[mode]["dropdownInk"], "rgb(24, 24, 25)")
+                            self.assertEqual(stock[mode]["dropdownInk"], stock[mode]["fieldInk"])
                         else:
                             self.assertEqual(stock[mode]["fieldInk"], "rgb(102, 102, 101)")
                             self.assertEqual(stock[mode]["ink"], "rgb(248, 246, 240)")
-                        input_shape, dropdown, save, _, input_focus, dropdown_focus = stock[mode]["shapes"]
+                        input_shape, dropdown, primary, _, input_focus, dropdown_focus = stock[mode]["shapes"]
                         self.assertEqual(input_shape[1:4], [48, "6px", "1px"])
-                        self.assertEqual(dropdown[1:4], [48, "12px", "2px"])
-                        self.assertEqual(save[1:3], [40, "6px"])
+                        self.assertEqual(dropdown[1:4], [40, "6px", "1px"])
+                        self.assertEqual(primary[1:3], [40, "6px"])
                         self.assertEqual(input_focus[3:6], ["2px", "solid", "none"])
-                        self.assertEqual(dropdown_focus[1:4], [48, "12px", "2px"])
+                        self.assertEqual(dropdown_focus[1:4], [40, "6px", "1px"])
                         if not use_brand_logo:
                             self.assertNotEqual(logo_measured[mode]["fill"], stock[mode]["fill"])
             finally:

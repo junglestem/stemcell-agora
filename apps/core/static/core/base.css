@@ -294,9 +294,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --accent-fill: #2e5e1a;
   --accent-fill-hover: #244b14;
   --focus-ring: var(--accent);
-  --radius-button: var(--r-6);
-  --radius-field: var(--r-6);
-  --radius-card: var(--r-12);
   --radius-menu: var(--r-16);
   --radius-row: var(--r-8);
   --radius-track: var(--r-9);
@@ -354,9 +351,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --accent-hover: #a6d766;
   --sel-bg: #29391f;
   --accent-fill-hover: #366d1e;
-  --radius-button: var(--r-6);
-  --radius-field: var(--r-6);
-  --radius-card: var(--r-12);
   --radius-menu: var(--r-16);
   --radius-row: var(--r-8);
   --radius-track: var(--r-9);
@@ -554,9 +548,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --accent-fill-hover: #0842a0;
   --on-accent: #ffffff;
   --focus-ring: #0b57d0;
-  --radius-button: var(--r-12);
-  --radius-field: var(--r-8);
-  --radius-card: var(--r-16);
   --radius-menu: var(--r-16);
   --radius-row: var(--r-12);
   --radius-track: var(--r-16);
@@ -618,9 +609,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --accent-fill-hover: #0842a0;
   --on-accent: #ffffff;
   --focus-ring: #a8c7fa;
-  --radius-button: var(--r-12);
-  --radius-field: var(--r-8);
-  --radius-card: var(--r-16);
   --radius-menu: var(--r-16);
   --radius-row: var(--r-12);
   --radius-track: var(--r-16);
@@ -694,9 +682,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --s5: #6a6200;
   --s6: #8e3d55;
   --s7: #3e3a96;
-  --radius-button: var(--r-6);
-  --radius-field: var(--r-6);
-  --radius-card: var(--r-12);
   --radius-menu: var(--r-16);
   --radius-row: var(--r-8);
   --radius-track: var(--r-9);
@@ -766,9 +751,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --s5: #e6d98a;
   --s6: #f0b0bc;
   --s7: #c0baf0;
-  --radius-button: var(--r-6);
-  --radius-field: var(--r-6);
-  --radius-card: var(--r-12);
   --radius-menu: var(--r-16);
   --radius-row: var(--r-8);
   --radius-track: var(--r-9);

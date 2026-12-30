@@ -11,12 +11,16 @@
   {% include "console/_partner_tune_region.html" %}
   <form method="post" action="{% url 'console:partner_integration_detail' row.key %}"
         hx-post="{% url 'console:partner_integration_detail' row.key %}"
-        hx-target="#model-tune" hx-swap="outerHTML" hx-sync="#model-tune:replace">
+        hx-target="#model-tune" hx-swap="outerHTML" hx-sync="#model-tune:replace"
+        hx-disabled-elt="#model-tune button">
     {% csrf_token %}
     <input type="hidden" name="action" value="auto_tune">
     <button type="submit">Auto-tune</button>
   </form>
-  <form method="post" action="{% url 'console:partner_integration_detail' row.key %}" class="stack">
+  <form method="post" action="{% url 'console:partner_integration_detail' row.key %}" class="stack"
+        hx-post="{% url 'console:partner_integration_detail' row.key %}"
+        hx-trigger="change, submit" hx-validate="true" hx-target="#model-tune"
+        hx-swap="outerHTML" hx-sync="#model-tune:replace" hx-disabled-elt="#model-tune button">
     {% csrf_token %}
     <input type="hidden" name="action" value="set_model">
     <label>Model
@@ -27,7 +31,6 @@
         {% endfor %}
       </select>
     </label>
-    <button type="submit">Set model</button>
   </form>
   {% include "console/_partner_scores_region.html" %}
 </section>

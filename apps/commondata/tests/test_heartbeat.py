@@ -23,7 +23,7 @@ from apps.commondata.collector.pollers import github, godaddy, porkbun, proxmox
 from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Outcome, Record
 from apps.commondata.dbroles import (
-    CADENCE_UPDATES, DEADLINE_UPDATES, SCHEMA_ROLES, expected_grants, relation_grants, table_key,
+    CADENCE_UPDATES, CAPTURE_UPDATES, DEADLINE_UPDATES, SCHEMA_ROLES, expected_grants, relation_grants, table_key,
 )
 from apps.commondata.partner_integrations import change_partner, set_max_threads, set_run_order, set_system_beat
 from apps.commondata.tests.test_collector_pollers import run
@@ -2124,4 +2124,7 @@ def _grant_role(cursor, role):
             sql.Identifier(role),
         ))
     if role == "agora_collector":
+        cursor.execute(sql.SQL("GRANT UPDATE ({}) ON public.collector_integration TO agora_collector").format(
+            sql.SQL(", ").join(sql.Identifier(column) for column in sorted(CAPTURE_UPDATES)),
+        ))
         cursor.execute("GRANT SELECT (id, tenant_id) ON public.tenancy_orgnode TO agora_collector")

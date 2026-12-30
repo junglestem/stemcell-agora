@@ -384,7 +384,7 @@ main.page.intake-page {
   padding: 13px 26px;
   border: 2px solid currentColor;
   border-radius: 0;
-  background: #000;
+  --button-fill: #000;
   color: #fff;
   box-shadow: none;
   text-decoration: none;
@@ -394,6 +394,6 @@ main.page.intake-page {
 }
 
 .intake-page a.intake-consultation:is(:hover, :focus-visible) {
-  background: #fff;
+  --button-fill: #fff;
   color: #000;
 }

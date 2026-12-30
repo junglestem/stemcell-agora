@@ -646,8 +646,8 @@ body.help-open { overflow:hidden; }
 :is(#thread, #pinned-result) { width: auto; max-width: none; margin: 0 0 16px; padding: 0; }
 #thread:empty, #pinned-result[hidden], #pinned-result:not([hidden]) + #thread { display:none; }
 .board-screen { z-index: 20; }
-.ask .send { background: var(--accent-fill); color: var(--on-accent); padding: 8px; display: flex; }
-.ask .send:hover { background: var(--accent-fill-hover); }
+.ask .send { --button-fill: var(--accent-fill); color: var(--on-accent); padding: 8px; display: flex; }
+.ask .send:hover { --button-fill: var(--accent-fill-hover); }
 .ask .send svg, .upload-dialog button svg, .view-x svg, .pin-control svg {
   width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8;
 }

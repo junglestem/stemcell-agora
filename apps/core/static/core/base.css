@@ -171,10 +171,21 @@ a { color:var(--accent); }
 .muted { color:var(--muted); }
 .sr-only { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
 
-button { background:transparent; color:var(--text); border:1px solid var(--line); border-radius:var(--radius-row); padding:.35rem .75rem; cursor:pointer; font:inherit; }
+button { color:var(--text); border:1px solid var(--line); border-radius:var(--radius-row); padding:.35rem .75rem; cursor:pointer; font:inherit; }
+/* Filled buttons follow the callout’s same-hue deepening (E29). */
+:where(button, .button, .list-add, .logo-file-control, .shell-ghost, a.primary) {
+  --button-fill: initial;
+  background-color: var(--button-fill, transparent);
+}
+@supports (color: oklch(from white l c h)) {
+  :where(button, .button, .list-add, .logo-file-control, .shell-ghost, a.primary) {
+    background: linear-gradient(105deg in oklch, var(--button-fill),
+      oklch(from var(--button-fill) max(0, calc(l - .035)) c h));
+  }
+}
 button:hover { border-color:var(--accent); }
-button.primary { border-radius:var(--primary-button-radius); background:var(--accent-fill); color:var(--on-accent); border-color:var(--accent-fill); }
-button.primary:hover { background:var(--accent-fill-hover); border-color:var(--accent-fill-hover); }
+button.primary { border-radius:var(--primary-button-radius); --button-fill:var(--accent-fill); color:var(--on-accent); border-color:var(--accent-fill); }
+button.primary:hover { --button-fill:var(--accent-fill-hover); border-color:var(--accent-fill-hover); }
 
 .company-logo-preview { display: flex; align-items: center; gap: .6rem; }
 .company-logo-preview img { display: block; min-width: 0; max-width: 227px; max-height: 56px; width: auto; height: auto; object-fit: contain; }
@@ -190,7 +201,6 @@ button.primary:hover { background:var(--accent-fill-hover); border-color:var(--a
   padding: .35rem .75rem;
   border: 1px solid var(--line);
   border-radius: var(--radius-row);
-  background: transparent;
   color: var(--text);
   font: inherit;
   font-size: 15px;
@@ -262,8 +272,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
 .login input:focus-visible { outline:2px solid var(--focus-ring); outline-offset:3px; }
 [data-theme-lock="default"] .login input:focus-visible { outline-width:1px; outline-offset:0; }
 .login button, .login .button { padding:.6em; }
-.login .button { border-radius:var(--primary-button-radius); display:block; text-align:center; text-decoration:none; background:var(--accent-fill); color:var(--on-accent); border:1px solid var(--accent-fill); }
-.login .button:hover { background:var(--accent-fill-hover); border-color:var(--accent-fill-hover); }
+.login .button { border-radius:var(--primary-button-radius); display:block; text-align:center; text-decoration:none; --button-fill:var(--accent-fill); color:var(--on-accent); border:1px solid var(--accent-fill); }
+.login .button:hover { --button-fill:var(--accent-fill-hover); border-color:var(--accent-fill-hover); }
 .login-note { margin:0; color:var(--muted); font-size:.9em; }
 .login-error { margin:0; color:var(--danger); font-size:.875em; }
 .login-aside { margin:1.3333em 0 0; text-align:right; font-size:.75em; } /* "Forgot password?", bottom-right under the form: a 15px margin at the aside's own .75em size, as Moab's */

@@ -1047,22 +1047,8 @@ def qbo_query_entity(query):
 
 
 def qbo_rate_windows(now=NOW):
-    """Newest 364-day window first, down to the day after the epoch.
-
-    Pinned independently of ``quickbooks.exchange_windows``. The exclusive end
-    is the day after ``now``, so a rate dated today is inside the newest window.
-    The bound and the floor are Square's.
-    """
-    end = now.astimezone(timezone.utc).date() + timedelta(days=1)
-    floor = date(1970, 1, 2)
-    windows = []
-    while end > floor:
-        begin = max(floor, end - timedelta(days=364))
-        windows.append((begin, end))
-        if begin <= floor:
-            break
-        end = begin
-    return windows
+    day = now.astimezone(timezone.utc).date()
+    return [(day.replace(year=day.year - 1), day + timedelta(days=1))]
 
 
 def qbo_expected_rate_query(begin, end, start=1):
@@ -1160,10 +1146,10 @@ EXCHANGE_RATE_ROW = {
     "SourceCurrencyCode": "EUR",
     "TargetCurrencyCode": "INR",
     "Rate": 70.123456,
-    "AsOfDate": "2015-07-07",
+    "AsOfDate": "2026-07-07",
     "domain": "QBO",
     "sparse": False,
-    "MetaData": {"LastUpdatedTime": "2015-07-07T14:32:52-07:00"},
+    "MetaData": {"LastUpdatedTime": "2026-07-07T14:32:52-07:00"},
 }
 
 
@@ -1348,11 +1334,11 @@ class QuickBooksTests(SimpleTestCase):
         }
         self.assertEqual(currencies, {"1": True, "7": False})
         rate = next(record for record in outcome.records if record.dataset == "exchangerate")
-        self.assertEqual(rate.source_record, "EUR:INR:2015-07-07")
+        self.assertEqual(rate.source_record, "EUR:INR:2026-07-07")
         self.assertNotIn("Id", rate.payload)
         self.assertEqual(rate.payload["SourceCurrencyCode"], "EUR")
         self.assertEqual(rate.payload["TargetCurrencyCode"], "INR")
-        self.assertEqual(rate.payload["AsOfDate"], "2015-07-07")
+        self.assertEqual(rate.payload["AsOfDate"], "2026-07-07")
         self.assertEqual(rate.payload["Rate"], Decimal("70.123456"))
         self.assertEqual(
             next(record.source_record for record in outcome.records if record.dataset == "companyinfo"),
@@ -1914,7 +1900,7 @@ class QuickBooksTests(SimpleTestCase):
             self.assertEqual(record.payload["Id"], dataset.capitalize())
             self.assertEqual(record.state, "settled")
         rate = next(record for record in outcome.records if record.dataset == "exchangerate")
-        self.assertEqual(rate.source_record, "EUR:INR:2015-07-07")
+        self.assertEqual(rate.source_record, "EUR:INR:2026-07-07")
 
     def test_a_row_with_no_id_fails_that_entity_and_the_cycle_continues(self):
         # No Id on the row and none on the nested transaction.
@@ -1958,14 +1944,14 @@ class QuickBooksTests(SimpleTestCase):
             self.assertEqual(record.state, "settled")
             self.assertEqual(record.source_record, dataset.capitalize())
 
-    def test_exchange_rate_identity_follows_the_documented_row(self):
+    def test_exchange_rate_restarts_expired_bookmark_and_ignores_expired_response_rows(self):
         rate_at = next(index for index, (name, _) in enumerate(quickbooks.READS) if name == "ExchangeRate")
         second = {
             "SourceCurrencyCode": "USD",
             "TargetCurrencyCode": "CAD",
             "Rate": 1.279541,
-            "AsOfDate": "2021-12-16",
-            "MetaData": {"LastUpdatedTime": "2021-12-16T12:01:08-08:00"},
+            "AsOfDate": "2025-12-16",
+            "MetaData": {"LastUpdatedTime": "2025-12-16T12:01:08-08:00"},
         }
 
         windows = iter(qbo_rate_windows())
@@ -1992,7 +1978,7 @@ class QuickBooksTests(SimpleTestCase):
         rates = [record for record in outcome.records if record.dataset == "exchangerate"]
         self.assertEqual(
             [record.source_record for record in rates],
-            ["EUR:INR:2015-07-07", "USD:CAD:2021-12-16"],
+            ["EUR:INR:2026-07-07", "USD:CAD:2025-12-16"],
         )
         self.assertTrue(all("Id" not in record.payload for record in rates))
         self.assertFalse(outcome.failed)
@@ -2020,16 +2006,14 @@ class QuickBooksTests(SimpleTestCase):
         self.assertEqual(journal.state, "settled")
         self.assertEqual(journal.source_record, "JournalCode")
 
-    def test_exchange_windows_use_the_square_bound(self):
-        windows = quickbooks.exchange_windows(NOW)
-        self.assertEqual(windows, qbo_rate_windows())
-        self.assertEqual(quickbooks.RATE_WINDOW_DAYS, square.WINDOW_DAYS)
-        self.assertEqual(quickbooks.RATE_FLOOR, square.HISTORY_FLOOR.date())
-        self.assertEqual(windows[0][1], date(2026, 12, 17))
-        self.assertEqual(windows[0][0], date(2026, 12, 17) - timedelta(days=364))
-        self.assertEqual(windows[-1][0], date(1970, 1, 2))
-        self.assertTrue(all(begin < end for begin, end in windows))
-        self.assertLess(quickbooks.RATE_OFFSET_CAP, 100_000)
+    def test_exchange_windows_use_twelve_calendar_months(self):
+        self.assertEqual(
+            quickbooks.exchange_windows(NOW), [(date(2025, 12, 16), date(2026, 12, 17))],
+        )
+        self.assertEqual(
+            quickbooks.exchange_windows(NOW.replace(year=2024, month=2, day=29)),
+            [(date(2023, 2, 28), date(2024, 3, 1))],
+        )
 
     def test_exchange_rate_windows_stage_each_identity_once(self):
         """A full page splits the range. A repeated identity is the same row."""

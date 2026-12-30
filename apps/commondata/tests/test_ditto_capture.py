@@ -12,7 +12,7 @@ from apps.commondata.capture_health import list_capture_health
 from apps.commondata.collector.capture import payload_hash
 from apps.commondata.collector.pollers import quickbooks, unifi_home
 from apps.commondata.collector.schedule import cycle
-from apps.commondata.collector.stage import Outcome, Record
+from apps.commondata.collector.stage import Outcome, Record, stage_records
 from apps.commondata.tests.test_collector_pollers import DEVICE, EXCHANGE_RATE_ROW, SITE, Transport
 from config.testkit import World
 
@@ -282,6 +282,73 @@ class QuickBooksDittoTests(TestCase):
                 SELECT dataset, source_record, payload::text FROM v_shared_current_facts
             """)
         }
+
+    def test_capture_from_legacy_rate_cursor_stages_only_in_window_observations(self):
+        rate_at = next(index for index, (entity, _) in enumerate(quickbooks.READS)
+                       if entity == "ExchangeRate")
+        bookmark = {"index": rate_at, "start": 1, "sweep": {},
+                    "rates": [["2010-01-01", "2011-01-01", 1]]}
+        self.sql("""
+            INSERT INTO collector_state (integration_key, due_at, cursor)
+            VALUES ('quickbooks', %s, %s::jsonb)
+            ON CONFLICT (integration_key) DO UPDATE SET cursor = EXCLUDED.cursor
+        """, (self.now, json.dumps(bookmark)))
+        handler = self.handler
+        rate_queries = []
+
+        def with_expired_rows(method, url, kwargs):
+            status, payload, headers = handler(method, url, kwargs)
+            query = kwargs["params"].get("query", "")
+            if "FROM ExchangeRate " in query:
+                rate_queries.append(query)
+                payload["QueryResponse"]["ExchangeRate"].append(
+                    {**EXCHANGE_RATE_ROW, "AsOfDate": "2010-06-01"},
+                )
+            return status, payload, headers
+
+        with patch.object(self, "handler", with_expired_rows):
+            self.sweep()
+        self.assertEqual(rate_queries, [
+            quickbooks.rate_statement(self.now.date().replace(year=2025), self.now.date() + timedelta(days=1)),
+        ])
+        self.assertEqual(self.sql("""
+            SELECT f.source_record FROM facts_fact f JOIN facts_endpoint e ON e.id = f.endpoint_id
+            WHERE e.integration_key = 'quickbooks' AND e.dataset = 'exchangerate'
+        """), [("EUR:INR:2026-07-07",)])
+
+    def test_expired_rates_are_tombstoned_for_both_keys_during_partial_capture(self):
+        expired = "USD:CAD:2025-12-19"
+        boundary = "USD:CAD:2025-12-20"
+        for key in ("quickbooks", "quickbooks_demo"):
+            node, domain, public, scope = self.sql("""
+                SELECT org_node_id, rbac_domain, public, target_scope::text
+                FROM collector_integration WHERE integration_key = %s
+            """, (key,))[0]
+            integration = {
+                "key": key, "org_node_id": node, "rbac_domain": domain,
+                "public": public, "target_scope": json.loads(scope),
+            }
+            scope = {name: values[0] for name, values in integration["target_scope"].items()}
+            with connection.cursor() as cursor:
+                records = [
+                    Record("exchangerate", expired, scope=scope),
+                    Record("exchangerate", boundary, scope=scope),
+                    Record("invoice", expired, scope=scope),
+                ]
+                previous = self.now - timedelta(days=1)
+                self.assertEqual(stage_records(cursor, integration, records, previous), 3)
+                self.assertEqual(stage_records(cursor, integration, [], self.now, complete=False), 0)
+                self.assertEqual(stage_records(cursor, integration, [], self.now, complete=False), 0)
+            self.assertEqual(self.sql("""
+                SELECT e.dataset, c.source_record
+                FROM facts_record_current c JOIN facts_endpoint e ON e.id = c.endpoint_id
+                WHERE e.integration_key = %s ORDER BY e.dataset
+            """, (key,)), [("exchangerate", boundary), ("invoice", expired)])
+            self.assertEqual(self.sql("""
+                SELECT f.marker FROM facts_fact f JOIN facts_endpoint e ON e.id = f.endpoint_id
+                WHERE e.integration_key = %s AND e.dataset = 'exchangerate' AND f.source_record = %s
+                ORDER BY f.observed_at
+            """, (key, expired)), [("",), ("tombstone",)])
 
     def test_unchanged_rows_ditto_and_a_partial_sweep_cannot_retire(self):
         self.sweep()

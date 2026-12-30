@@ -32,7 +32,8 @@ so capture can ditto it. A changed row always stages.
 ExchangeRate has no stable sort, and a single STARTPOSITION walk outgrows
 Intuit's offset cap (LIST-10418, about 380k rows). Each window is one page at
 the start of that range. A full page splits the range instead of raising the
-offset. A repeated identity inside a window is the same row. A response longer
+offset. The walk covers the rolling 12 calendar months. A repeated identity
+inside a window is the same row. A response longer
 than the page is that type's catalog: every row is staged and the type is
 finished, because the next page would be the same rows. Every row is bound to
 the realm in the request URL.
@@ -40,9 +41,9 @@ the realm in the request URL.
 ``ALL_STATUS_ENTITIES`` are the stable lists: one upstream id, including inactive
 rows. Those rows opt into capture. A transaction, an exchange-rate observation,
 and every other occurrence stays append-only. A list is authoritative only after
-every page has been read. A request-budget stop keeps the ids already seen and
-does not retire anything; the poll that finishes the sweep does, and it still
-counts the ids from the earlier pages.
+every page has been read. A request-budget stop keeps the ids already seen.
+The poll that finishes the sweep can retire absent list entries using those ids.
+ExchangeRate expiry is determined independently by AsOfDate.
 """
 import json
 import re
@@ -53,6 +54,7 @@ from time import monotonic
 from apps.commondata.collector.errors import BudgetExhausted, NotConfigured, PollError
 from apps.commondata.collector.http import status_error
 from apps.commondata.collector.project import guard
+from apps.commondata.collector.qbo_retention import rate_cutoff
 from apps.commondata.collector.stage import Outcome, Record, empty_dataset
 
 from .common import setting
@@ -206,12 +208,6 @@ UNPAGED_ENTITIES = frozenset({"TaxClassification"})
 # 380k rows (LIST-10418). Windows replace that walk. A repeated identity is still
 # the same row. Every ordered type still fails the cycle on a repeated id.
 UNORDERED_ENTITIES = frozenset({"ExchangeRate"})
-# Same bound and floor as square.WINDOW_DAYS and square.HISTORY_FLOOR. Newest
-# window first, down to the day after the epoch. A full page splits the window.
-# STARTPOSITION stays at 1 unless a single day fills the page, and even then the
-# next offset stays under RATE_OFFSET_CAP, well below the cap Intuit refuses.
-RATE_WINDOW_DAYS = 364
-RATE_FLOOR = date(1970, 1, 2)
 RATE_OFFSET_CAP = 10_000
 _AUTH_FAULTS = {
     "authentication",
@@ -312,12 +308,11 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                     break
                 if rate_walk is not None:
                     page, raw_count = _query_rate_page(
-                        http, host, headers, realm, rate_walk.statement(), seen,
+                        http, host, headers, realm, rate_walk.statement(), seen, rate_walk.window,
                     )
                     made += 1
+                    rate_walk.found = rate_walk.found or bool(page)
                     done, capped = rate_walk.accept(raw_count)
-                    if raw_count:
-                        returned += raw_count
                 else:
                     page, page_start, done = _query_page(
                         http, host, headers, entity, realm, page_start, seen,
@@ -534,21 +529,8 @@ def continuation_covers_aged_datasets(cursor):
 
 
 def exchange_windows(now):
-    """Newest ``RATE_WINDOW_DAYS`` first, down to the day after the epoch.
-
-    The same walk as ``square._windows``: a bounded range, then the next older
-    one, until the floor. The exclusive end is the day after ``now``, so a rate
-    dated today is inside the newest window.
-    """
-    end = now.astimezone(timezone.utc).date() + timedelta(days=1)
-    windows = []
-    while end > RATE_FLOOR:
-        begin = max(RATE_FLOOR, end - timedelta(days=RATE_WINDOW_DAYS))
-        windows.append((begin, end))
-        if begin <= RATE_FLOOR:
-            break
-        end = begin
-    return windows
+    """Return the rolling 12 calendar months, including today's rates."""
+    return [(rate_cutoff(now), now.astimezone(timezone.utc).date() + timedelta(days=1))]
 
 
 def rate_statement(begin, end, start=1):
@@ -569,14 +551,19 @@ class _RateWalk:
     """
 
     def __init__(self, now, bookmark, found):
-        self.found = bool(found)
-        if bookmark:
-            self.queue = [
-                (date.fromisoformat(begin), date.fromisoformat(end), start)
-                for begin, end, start in bookmark
-            ]
+        [self.window] = exchange_windows(now)
+        cutoff, tomorrow = self.window
+        queue = [
+            (date.fromisoformat(begin), date.fromisoformat(end), start)
+            for begin, end, start in bookmark or ()
+        ]
+        # Restart an expired bookmark. Clipping the query would invalidate its offset.
+        if queue and all(cutoff <= begin < end <= tomorrow for begin, end, _ in queue):
+            self.queue = queue
+            self.found = bool(found)
         else:
-            self.queue = [(begin, end, 1) for begin, end in exchange_windows(now)]
+            self.queue = [(cutoff, tomorrow, 1)]
+            self.found = False
 
     def pending(self):
         return [[begin.isoformat(), end.isoformat(), start] for begin, end, start in self.queue]
@@ -593,8 +580,6 @@ class _RateWalk:
         grow. A full single day pages forward, and stops before the cap.
         """
         begin, end, start = self.queue.pop(0)
-        if raw_count:
-            self.found = True
         if raw_count != PAGE_SIZE:
             return not self.queue, False
         if (end - begin).days > 1 and start == 1:
@@ -716,7 +701,7 @@ def _query_page(http, host, headers, entity, realm, start, seen):
     return records, 1 if done else start + len(rows), done
 
 
-def _query_rate_page(http, host, headers, realm, statement, seen):
+def _query_rate_page(http, host, headers, realm, statement, seen, window):
     """One ExchangeRate window. The raw row count includes identities already staged.
 
     A full page splits even when every row was already seen. Dropping those
@@ -742,6 +727,15 @@ def _query_rate_page(http, host, headers, realm, statement, seen):
         if not isinstance(row, dict):
             raise _EntityRefused("invalid_response")
         record_id = _record_id("ExchangeRate", row)
+        as_of = row["AsOfDate"]
+        try:
+            day = date.fromisoformat(as_of)
+        except ValueError:
+            raise _EntityRefused("invalid_response") from None
+        if as_of != day.isoformat():
+            raise _EntityRefused("invalid_response")
+        if not window[0] <= day < window[1]:
+            continue
         if record_id in seen:
             _realm_scope(row, realm)
             continue

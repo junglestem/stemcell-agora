@@ -158,15 +158,7 @@ class Capture:
         return self.complete and not self.binding_changed
 
     def retire(self, endpoint, present):
-        self.cursor.execute("""
-            INSERT INTO public.facts_fact (endpoint_id, source_record, observed_at, state, marker)
-            SELECT c.endpoint_id, c.source_record, %s, 'settled', 'tombstone'
-            FROM public.facts_record_current c
-            JOIN public.facts_fact f ON f.id = c.fact_id
-            WHERE c.endpoint_id = %s AND NOT (c.source_record = ANY(%s))
-              AND COALESCE(c.last_seen, f.observed_at) < %s
-            ON CONFLICT DO NOTHING
-        """, (self.now, endpoint, sorted(present), self.now))
+        return retire_current(self.cursor, self.now, endpoint, present)
 
     def finish(self):
         if not self.binding_matches or (not self.complete and not self.dittos):
@@ -182,3 +174,22 @@ class Capture:
             SET dittos = COALESCE(collector_capture_stat.dittos, 0) + EXCLUDED.dittos,
                 volatile_fields = EXCLUDED.volatile_fields
         """, (self.key, self.dittos, fields))
+
+
+def retire_current(cursor, now, endpoint, present, *, rate_cutoff=None):
+    # ExchangeRate identities end with the canonical ISO AsOfDate.
+    cutoff = rate_cutoff.isoformat() if rate_cutoff is not None else None
+    cursor.execute("""
+        INSERT INTO public.facts_fact (endpoint_id, source_record, observed_at, state, marker)
+        SELECT c.endpoint_id, c.source_record, %s, 'settled', 'tombstone'
+        FROM public.facts_record_current c
+        JOIN public.facts_fact f ON f.id = c.fact_id
+        WHERE c.endpoint_id = %s AND NOT (c.source_record = ANY(%s))
+          AND COALESCE(c.last_seen, f.observed_at) < %s
+          AND (%s::text IS NULL OR (
+              split_part(c.source_record, ':', 3) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+              AND split_part(c.source_record, ':', 3) COLLATE "C" < %s
+          ))
+        ON CONFLICT DO NOTHING
+    """, (now, endpoint, sorted(present), now, cutoff, cutoff))
+    return cursor.rowcount

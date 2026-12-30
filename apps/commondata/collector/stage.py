@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 
 from apps.commondata.collector.capture import Capture, payload_hash
 from apps.commondata.collector.project import guard, guard_text
+from apps.commondata.collector.qbo_retention import QBO_KEYS, retire_exchange_rates
 from apps.commondata.collector.scope import scope_allows
 
 
@@ -189,6 +190,9 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
         retired = _retire_absent(
             cursor, integration, capture, prepared, complete_datasets, unique, present_sources,
         )
+    if integration["key"] in QBO_KEYS:
+        # Expiry is independent of enumeration completeness.
+        retired += retire_exchange_rates(cursor, now, (integration["key"],))
     if capture:
         capture.finish()
     for endpoint_id, record in touched.items():
@@ -295,8 +299,7 @@ def _retire_absent(cursor, integration, capture, prepared, complete_datasets, un
     for endpoint, dataset in cursor.fetchall():
         sources = set(present[endpoint])
         sources.update(str(source) for source in carried.get(dataset, ()))
-        capture.retire(endpoint, sources)
-        retired += cursor.rowcount
+        retired += capture.retire(endpoint, sources)
     return retired
 
 

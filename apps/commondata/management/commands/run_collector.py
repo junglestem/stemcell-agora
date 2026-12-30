@@ -3,9 +3,11 @@ import os
 from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand
-from django.db import connections
+from django.db import connections, transaction
+from django.utils import timezone
 
 from apps.commondata.collector.heartbeat import read_max_threads
+from apps.commondata.collector.qbo_retention import retire_exchange_rates
 from apps.commondata.dbroles import require
 
 ALIAS = "agora_collector"
@@ -24,10 +26,13 @@ class Command(BaseCommand):
                 cursor.execute("SELECT integration_key, enabled FROM public.collector_integration")
                 integrations = cursor.fetchall()
                 max_threads = read_max_threads(cursor)
+            require(os.environ.get("AGORA_PROCESS_ROLE") == "collector", "Set AGORA_PROCESS_ROLE=collector to start the collector")
+            require(getattr(settings, "HUEY", None), "The collector worker requires REDIS_URL")
+            # Existing currents can belong to an integration that is disabled.
+            with transaction.atomic(using=ALIAS), connection.cursor() as cursor:
+                retire_exchange_rates(cursor, timezone.now())
         finally:
             connection.close()
-        require(os.environ.get("AGORA_PROCESS_ROLE") == "collector", "Set AGORA_PROCESS_ROLE=collector to start the collector")
-        require(getattr(settings, "HUEY", None), "The collector worker requires REDIS_URL")
         enabled = sum(1 for _, on in integrations if on)
         if enabled:
             self.log(f"collector started with {enabled} enabled integrations")

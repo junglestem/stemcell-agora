@@ -63,8 +63,17 @@ class Migration(migrations.Migration):
                 IF TG_OP = 'UPDATE' AND OLD.ciphertext IS NOT DISTINCT FROM NEW.ciphertext THEN
                     RETURN NULL;
                 END IF;
-                UPDATE public.collector_integration SET capture_generation = capture_generation + 1
-                WHERE integration_key = COALESCE(NEW.integration_key, OLD.integration_key);
+                -- Adding credentials before the first collector poll establishes a
+                -- binding. Keep pre-staged facts available to the initial tune.
+                UPDATE public.collector_integration i
+                SET capture_generation = i.capture_generation + 1
+                WHERE i.integration_key = COALESCE(NEW.integration_key, OLD.integration_key)
+                  AND (TG_OP <> 'INSERT' OR i.capture_credential_digest IS NOT NULL
+                       OR EXISTS (
+                           SELECT FROM public.collector_state s
+                           WHERE s.integration_key = i.integration_key
+                             AND (s.cursor IS NOT NULL OR s.last_success_at IS NOT NULL)
+                       ));
                 RETURN NULL;
             END;
             $$;

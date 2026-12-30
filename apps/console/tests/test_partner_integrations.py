@@ -79,6 +79,14 @@ class PartnerIntegrationTests(TestCase):
                 response = self.client.get(self.detail(key))
                 credentials = response.context["row"]["credentials"]
                 self.assertEqual(tuple(credential["label"] for credential in credentials), labels)
+                # The shared SVG must stay bounded even before the stylesheet loads.
+                heading = '<h3 class="card-glyph-heading"><span class="card-glyph-tile" aria-hidden="true">'
+                token_cards = response.context["row"].get("qbo_tokens", ())
+                self.assertContains(response, heading, count=len(credentials) + len(token_cards))
+                self.assertContains(
+                    response, heading + '<svg width="18" height="18"',
+                    count=len(credentials) + len(token_cards),
+                )
                 for credential in credentials:
                     name, label = credential["name"], credential["label"]
                     self.assertContains(response, f"</span> {label}</h3>")

@@ -37,13 +37,16 @@
 
 <section id="actions" aria-labelledby="actions-heading">
   <h2 id="actions-heading">Buttons and actions</h2>
-  <p>Use primary for the main action, ghost for a secondary action or dismissal, and quiet text for a low-emphasis link.</p>
+  <p>Use primary for the main action, a bordered button with a soft blue-grey gradient for a secondary action, ghost for dismissal, and quiet text for a low-emphasis link.</p>
   <div class="row">
     <form method="get" action="#lists">
       {% include "core/primary_submit.html" with label="View lists and tables" only %}
     </form>
     <form method="get" action="#callouts">
       {% include "core/ghost_submit.html" with label="View callouts" only %}
+    </form>
+    <form method="get" action="#card-headings">
+      <button type="submit">View card headings</button>
     </form>
     {% include "core/quiet_link.html" with action_url="#statuses" action_label="View status pairs" only %}
   </div>
@@ -65,6 +68,14 @@
   </fieldset>
   {% include "core/switch.html" with id="example-switch-on" label="Enabled" checked=True only %}
   {% include "core/switch.html" with id="example-switch-off" label="Enabled" only %}
+</section>
+
+<section id="card-headings" aria-labelledby="card-headings-heading">
+  <h2 id="card-headings-heading">Card headings</h2>
+  <p>Center the decorative glyph in a 38 px rounded tile beside the title. Use a subtle blue-to-lavender fill in the default light theme.</p>
+  <div class="list-card">
+    {% include "core/card_glyph_heading.html" with icon="lock" label="Access token" only %}
+  </div>
 </section>
 
 <section id="glyphs" aria-labelledby="glyphs-heading">

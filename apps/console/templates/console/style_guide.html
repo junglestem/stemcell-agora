@@ -11,7 +11,7 @@
 {% block content %}
 <h1>Style guide</h1>
 <p>Measure ABOS components against these live examples in the default theme, in light and dark.</p>
-<p>Analytics uses a separate component library and is outside this guide’s required plates. Consistency with this guide is the goal for Analytics over time.</p>
+<p>The Analytics composer row follows this guide. Other Analytics components use a separate library.</p>
 
 {% include "console/_guide_typography.html" %}
 
@@ -68,6 +68,7 @@
 
 <section id="fields" aria-labelledby="fields-heading">
   <h2 id="fields-heading">Form fields and selections</h2>
+  <p>Single-line text fields fill their form column. Use a 526 px maximum for standard stacked forms, a 46 px minimum field height, 16 px text on a 23 px line, and no vertical padding. Keep the label visible above the field. List search follows the in-card toolbar pattern.</p>
   <p>Tab to a field to see its focus ring. Apply a select choice as soon as it changes. Use checks for independent choices and switches for binary settings.</p>
   <div class="stack">
     {% include "console/_fields.html" with form=example_fields only %}
@@ -82,6 +83,28 @@
   </fieldset>
   {% include "core/switch.html" with id="example-switch-on" label="Enabled" checked=True only %}
   {% include "core/switch.html" with id="example-switch-off" label="Enabled" only %}
+</section>
+
+<section id="composer" aria-labelledby="composer-heading">
+  <h2 id="composer-heading">Analytics composer</h2>
+  <ul>
+    <li><strong>Context chip.</strong> Use a fixed-width rounded rectangle with a centered context name and semantic fill. Removable contexts have a bare × glyph.</li>
+    <li><strong>Target, Add and Play.</strong> Use circular icon buttons with accessible names and a visible keyboard focus outline.</li>
+    <li><strong>Ask.</strong> Use a filled primary button with standard button corners and an up arrow.</li>
+    <li><strong>Clear board.</strong> Use the bordered secondary button with a text label.</li>
+    <li><strong>Question box.</strong> Fill the available space with a 46 px field outline, standard field corners and a 40 px editor.</li>
+  </ul>
+  <div class="ask-row">
+    <span class="ctx-tile" data-cat="suite">Meta</span>
+    <button type="button" class="scope-button" aria-label="Scope">{% include "core/icon.html" with icon="scope" only %}</button>
+    <div class="ask">
+      <button type="button" class="add" aria-label="Upload documents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      <input aria-label="Question" placeholder="Question">
+      <button type="button" class="send" aria-label="Ask"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+    </div>
+    <button type="button">Clear board</button>
+    <button type="button" class="rotation-toggle" aria-label="Play"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></button>
+  </div>
 </section>
 
 <section id="card-headings" aria-labelledby="card-headings-heading">

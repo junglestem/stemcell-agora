@@ -417,6 +417,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --accent-fill-hover: #7c2d12;
   --on-accent: #fffaf5;
   --focus-ring: #9a3412;
+  --radius-button: var(--r-0);
+  --radius-field: var(--r-0);
+  --radius-card: var(--r-0);
   --radius-menu: var(--r-0);
   --radius-row: var(--r-0);
   --radius-track: var(--r-0);
@@ -478,6 +481,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --accent-fill-hover: #9a3412;
   --on-accent: #fffaf5;
   --focus-ring: #ff9a4a;
+  --radius-button: var(--r-0);
+  --radius-field: var(--r-0);
+  --radius-card: var(--r-0);
   --radius-menu: var(--r-0);
   --radius-row: var(--r-0);
   --radius-track: var(--r-0);

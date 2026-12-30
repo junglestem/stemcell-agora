@@ -49,6 +49,13 @@ class StyleGuideTests(TestCase):
         self.assertContains(response, "API | Broken")
         self.assertContains(response, "Example API interruption")
         self.assertContains(response, "Email is read-only in this example.")
+        self.assertContains(response, "commits on change through HTMX")
+        self.assertContains(response, "Deliberate exception")
+        self.assertContains(response, ">Enable</button>")
+        self.assertNotContains(response, "Apply credential")
+        self.assertNotContains(response, "Apply and enable")
+        self.assertContains(response, 'id="credential-guide-vault-setup"')
+        self.assertContains(response, 'id="credential-guide-setup"')
         for state, checked in (("on", "true"), ("off", "false")):
             switch_id = f"example-switch-{state}"
             self.assertContains(response, f'<span id="{switch_id}-label">Enabled</span>', html=True)

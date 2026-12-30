@@ -17,11 +17,13 @@
 
 <section id="credential-cards" aria-labelledby="credential-cards-heading">
   <h2 id="credential-cards-heading">Credential cards</h2>
-  <p>Use the same wide field for setup and stored status. During setup, leave the input blank and provide an action that applies the credential to the integration.</p>
+  <p>Use the same wide field for setup and stored status. A single-value vault field commits on change through HTMX — there is no Apply or Save button on that form.</p>
   <p>Show a masked value once loaded. Where supported, place Reveal and Copy glyphs inside the field and Rotate at the top right. QuickBooks OAuth tokens show masked status only.</p>
-  <p>The examples use sample fields. Reveal, Copy, and Apply are available on integration cards.</p>
+  <p><strong>Deliberate exception:</strong> a complete QuickBooks configuration submit keeps a visible <strong>Enable</strong> button. An atomic multi-field configuration submit is a deliberate act; enablement must never kick off merely from pasting text into a field, so per-field commit does not apply on that path.</p>
+  <p>The examples use sample fields. Reveal, Copy, and Rotate are available on integration vault cards.</p>
   <div class="stack">
-    {% include "console/_partner_credential.html" with credential=guide_setup guide_example=True only %}
+    {% include "console/_partner_credential.html" with credential=guide_vault_setup row=guide_enabled_row guide_example=True only %}
+    {% include "console/_partner_credential.html" with credential=guide_setup row=guide_setup_row guide_example=True only %}
     {% include "console/_partner_credential.html" with credential=guide_loaded guide_example=True only %}
     {% include "console/_partner_credential.html" with credential=guide_oauth guide_example=True only %}
   </div>

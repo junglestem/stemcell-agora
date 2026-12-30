@@ -466,7 +466,12 @@ def style_guide(request):
         empty_table=empty_table,
         integration_examples=_integration_groups(integration_examples),
         integration_count=len(integration_examples),
+        guide_vault_setup={
+            "name": "guide-vault-setup", "label": "API key", "required": True, "vault_actions": True,
+        },
         guide_setup={"name": "guide-setup", "label": "Access token", "required": True},
+        guide_enabled_row={"key": "guide", "enabled": True},
+        guide_setup_row={"key": "guide", "enabled": False, "department": None},
         guide_loaded={"name": "guide-loaded", "label": "Production secret", "stored": True, "vault_actions": True},
         guide_oauth={"name": "guide-oauth", "label": "Refresh token", "stored": True},
         guide_url=url,

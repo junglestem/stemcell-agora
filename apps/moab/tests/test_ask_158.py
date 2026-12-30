@@ -24,7 +24,7 @@ from apps.moab.components import descriptors, lang
 from apps.moab.components.composition import violations
 from apps.moab.composer_client import Completion
 from apps.moab.integrations import Integration
-from apps.moab.integrations.generation import Generation, _generate, payload
+from apps.moab.integrations.generation import Generation, _check, _execute, _generate, payload
 from apps.moab.integrations.prompt import ASSIST_DIVIDER, LITERAL_POLICY, assisted
 from apps.moab.integrations.schema import Entity, Field, Schema
 from apps.moab.models import QueryPlan
@@ -444,6 +444,50 @@ class AskReadTests(TestCase):
         with self._patched()[0], self._patched()[1], self._patched()[2]:
             hidden = integrations.get("unifi_home").read("client", document_views.scope_for(reader))
         self.assertEqual(hidden.rows, [])
+
+    def test_plaid_transaction_dates_validate_and_filter_staged_rows(self):
+        dashboard = (
+            'root = Dashboard([bar, section])\n'
+            'bar = FilterBar([dates])\n'
+            'dates = DateRangeFilter("transactions", "date")\n'
+            'section = Section("Checking transactions", [row])\n'
+            'row = Row([card])\n'
+            'card = Card("Transactions by date", [trend], "full")\n'
+            'trend = TimeSeries("transactions", "date", [total])\n'
+            'total = Series("Total", "sum", "amount")'
+        )
+        december = [
+            {"field": "date", "op": "gte", "value": "2026-12-01"},
+            {"field": "date", "op": "lte", "value": "2026-12-31"},
+        ]
+        for key, count, december_count in (("plaid", 128, 55), ("plaid_demo", 128, 31)):
+            days = (["2026-12-01", "2026-12-31"] * december_count)[:december_count]
+            days += (["2026-11-30", "2027-01-01"] * count)[:count - december_count]
+            _stage(key, [
+                Record("transaction", f"tx-{i}", {
+                    "transaction_id": f"tx-{i}", "account_id": "checking",
+                    "date": day, "amount": 4.50, "iso_currency_code": "USD",
+                }, scope={"account": key})
+                for i, day in enumerate(days)
+            ], {"account": [key]})
+            with self._patched()[0], self._patched()[1], self._patched()[2]:
+                scope = document_views.scope_for(self.owner)
+                integration = integrations.get(key)
+                self.assertEqual(integration.schema.entity("transaction").field("date").type, "date")
+                for bounds, expected in (([], count), (december, december_count)):
+                    with self.subTest(key=key, bounds=bounds):
+                        queries, _, problems = _check({
+                            "lang": dashboard,
+                            "queries": [{
+                                "id": "transactions", "entity": "transaction",
+                                "select": ["date", "amount"], "limit": 200, "where": bounds,
+                            }],
+                        }, integration, scope)
+                        self.assertEqual(problems, [])
+                        rows = _execute(queries, integration, scope)["transactions"]["rows"]
+                        self.assertEqual(len(rows), expected)
+                        if bounds:
+                            self.assertEqual({row["date"] for row in rows}, {"2026-12-01", "2026-12-31"})
 
     def test_plaid_show_data_keeps_rows_one_chart_and_distinct_additions(self):
         """Assisted Show data paints Items, Accounts, and Transactions once, then distinct views.

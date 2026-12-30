@@ -55,8 +55,8 @@ def shell(request):
     tier, _ = access.access_resolver().access_for(user.pk)
     current = request.path_info
 
-    def link(label, route, *args, active=None, icon="file", section_query=False):
-        url = reverse(route, args=args, urlconf="config.urls")
+    def link(label, route, *args, active=None, icon="file", section_query=False, urlconf="config.urls"):
+        url = reverse(route, args=args, urlconf=urlconf)
         return {"label": label, "url": url, "icon": icon,
                 "active": current == url or (active is not None and active),
                 "section_route": section_query, "section_query": section_query}
@@ -166,12 +166,6 @@ def shell(request):
     if tier == "tenant_owner":
         configure.append(link("Integrations", "console:partner_integrations"))
         configure.append(link("Models", "console:composer_models"))
-        try:
-            guide_url = reverse("style_guide", urlconf=settings.ROOT_URLCONF)
-        except NoReverseMatch:
-            pass
-        else:
-            configure.append({"label": "Style guide", "url": guide_url, "active": current == guide_url})
         if django_apps.is_installed("apps.intake"):
             configure.append(link(
                 "Client intakes", "intake:admin_list", section_query=True,
@@ -195,6 +189,11 @@ def shell(request):
         link("Data dictionary", "core:schema_dictionary", icon="table"),
         link("Runbooks", "console:runbooks", icon="checklist"),
     ]
+    if tier == "tenant_owner":
+        try:
+            guides.append(link("Style guide", "style_guide", urlconf=settings.ROOT_URLCONF))
+        except NoReverseMatch:
+            pass  # Client deployments do not mount the style guide.
     bottom.append(group("Get Help", guides, "ask"))
 
     paths = {}

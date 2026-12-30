@@ -163,7 +163,8 @@
 <section id="lists" aria-labelledby="lists-heading">
   <h2 id="lists-heading">Lists and tables</h2>
   <p>Use rows for comparable records. Use the handle where rows can be reordered, mark the current page, and explain what belongs in an empty list.</p>
-  <p>{% include "console/_collector_run_handle.html" with name="Example integration" only %} Example integration</p>
+  <p>Integration rows are 56px at normal zoom. Switches and grips have 40px targets on desktop. Name links have a 24px minimum. All three targets have a 44px minimum on touch layouts.</p>
+  {% include "console/_partner_integration_table.html" with enabled_rows=integration_examples.enabled_rows disabled_rows=integration_examples.disabled_rows guide_example=True %}
   <div class="list-card">
     {% include "canopy/_registry_toolbar.html" with title="Example events" list_url="#lists" page_sizes=page_sizes query=guide_query per_page=guide_per_page only %}
   </div>

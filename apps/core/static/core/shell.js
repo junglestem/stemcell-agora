@@ -323,10 +323,12 @@
         return;
       }
       if (!detail.isConnected) return;
-      const savedRow = posted.page.querySelector("[data-detail-saved-row]");
+      const rowSwap = posted.page.querySelector("template[data-detail-row-swap]");
+      const savedRow = rowSwap?.content.querySelector("[data-detail-saved-row]") ??
+        posted.page.querySelector("[data-detail-saved-row]");
       const target = document.getElementById(savedRow?.id);
       if (!target || !document.getElementById(resultsId)?.contains(target)) return;
-      window.htmx.swap(target, savedRow.outerHTML, {swapStyle: "none"});
+      window.htmx.swap(target, (rowSwap ?? savedRow).outerHTML, {swapStyle: "none"});
       if (closeAfter && sameOpenEdit(session)) detail.close();
     }
 

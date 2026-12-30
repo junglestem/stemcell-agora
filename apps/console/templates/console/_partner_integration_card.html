@@ -1,25 +1,35 @@
-  <article class="list-card capture-card partner-integration-card" id="{{ row.key }}"{% if swap_card %} hx-swap-oob="outerHTML" data-detail-saved-row="{{ next_card_key }}"{% endif %}{% if row.enabled %} data-run-card @dragover="over" @drop="drop"{% endif %}>
-    {% if row.enabled %}
-    <input type="hidden" name="run_order" value="{{ row.key }}" form="collector-run-order-form">
+<tr class="partner-integration-card" id="{{ row.key }}"{% if swap_card %} hx-swap-oob="outerHTML" data-detail-saved-row="{{ next_card_key }}"{% endif %}{% if row.enabled and not guide_example %} data-run-card @dragover="over" @drop="drop"{% endif %}>
+  <td>
+    {% if row.enabled and not guide_example %}
+      <input type="hidden" name="run_order" value="{{ row.key }}" form="collector-run-order-form">
     {% endif %}
-    <header class="list-heading">
-      <h2>
-        {% if row.enabled %}
-        {% include "console/_collector_run_handle.html" with name=row.name only %}
+    <a class="partner-integration-name" href="{% if guide_example %}#lists{% else %}{% url 'console:partner_integration_detail' row.key %}{% endif %}" id="edit-{{ row.key }}"{% if not guide_example %} data-shell-detail{% endif %}>
+      {% include "console/_integration_mark.html" with mark=row.mark only %}
+      {{ row.name }}
+    </a>
+  </td>
+  <td>
+    {% include "core/labeled_value_badge.html" with badge=row.api only %}
+    {% if row.api.value == "—" %}<span class="sr-only">{% if row.enabled %}No recorded API verdict{% else %}Integration disabled{% endif %}</span>{% endif %}
+  </td>
+  <td class="partner-integration-cadence">{{ row.list_badge.value }}</td>
+  <td>{% include "core/model_half.html" with model=row.model only %}</td>
+  <td><span class="badge{% if row.enabled %} badge-ok{% endif %}">{{ row.enabled|yesno:"Enabled,Disabled" }}</span></td>
+  <td>
+    <div class="partner-integration-actions">
+      {% with switch_id="enable-"|add:row.key switch_label="Enabled: "|add:row.name %}
+        {% if guide_example %}
+          {% include "core/switch.html" with id=switch_id label=switch_label checked=row.enabled only %}
+        {% else %}
+          <form method="{% if row.enabled %}post{% else %}get{% endif %}" action="{% url 'console:partner_integration_detail' row.key %}"{% if not row.enabled %} data-shell-detail{% endif %}>
+            {% if row.enabled %}{% csrf_token %}<input type="hidden" name="action" value="disable">{% endif %}
+            {% include "core/switch.html" with id=switch_id label=switch_label checked=row.enabled type="submit" only %}
+          </form>
         {% endif %}
-        <a href="{% url 'console:partner_integration_detail' row.key %}" id="edit-{{ row.key }}" data-shell-detail>
-          {% include "console/_integration_mark.html" with mark=row.mark only %}
-          {{ row.name }}
-        </a>
-      </h2>
-      <div class="capture-card-actions">
-        {% include "core/labeled_value_badge.html" with badge=row.list_badge model=row.model only %}
-        <form method="{% if row.enabled %}post{% else %}get{% endif %}" action="{% url 'console:partner_integration_detail' row.key %}"{% if not row.enabled %} data-shell-detail{% endif %}>
-          {% if row.enabled %}{% csrf_token %}<input type="hidden" name="action" value="disable">{% endif %}
-          {% with switch_id="enable-"|add:row.key %}
-            {% include "core/switch.html" with id=switch_id label="Enabled" checked=row.enabled type="submit" only %}
-          {% endwith %}
-        </form>
-      </div>
-    </header>
-  </article>
+      {% endwith %}
+      <span class="partner-integration-grip">
+        {% if row.enabled %}{% include "console/_collector_run_handle.html" with name=row.name guide_example=guide_example only %}{% endif %}
+      </span>
+    </div>
+  </td>
+</tr>

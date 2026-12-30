@@ -2,20 +2,10 @@
 {% include "core/callout.html" with tone="neutral" headline="Manual cadence pins" body="Auto follows the system heartbeat. Manual is a cadence a person set." only %}
 {% endif %}
 {% if order_error %}<p class="errorlist" role="alert">{{ order_error }}</p>{% endif %}
-<div id="enabled-integrations" class="capture-grid" aria-label="Enabled integrations in run order" x-data="collectorRunOrder">
-  <form id="collector-run-order-form" method="post" action="{% url 'console:partner_integrations' %}"
-        hx-post="{% url 'console:partner_integrations' %}" hx-target="#partner-integration-cards"
-        hx-sync="#partner-integration-cards:drop" hidden>
-    {% csrf_token %}
-    <input type="hidden" name="action" value="set_run_order">
-  </form>
-  {% for row in enabled_rows %}
-    {% include "console/_partner_integration_card.html" %}
-  {% endfor %}
-</div>
-<hr class="collector-integration-divider">
-<div id="unused-integrations" class="capture-grid" aria-label="Unused integrations">
-  {% for row in disabled_rows %}
-    {% include "console/_partner_integration_card.html" %}
-  {% endfor %}
-</div>
+<form id="collector-run-order-form" method="post" action="{% url 'console:partner_integrations' %}"
+      hx-post="{% url 'console:partner_integrations' %}" hx-target="#partner-integration-cards"
+      hx-sync="#partner-integration-cards:drop" hidden>
+  {% csrf_token %}
+  <input type="hidden" name="action" value="set_run_order">
+</form>
+{% include "console/_partner_integration_table.html" %}

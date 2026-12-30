@@ -1,0 +1,218 @@
+{
+  "junglestem-light-desktop": {
+    "#github": [
+      1084,
+      50
+    ],
+    "#enable-github": [
+      40,
+      24
+    ],
+    "#github .collector-run-handle": [
+      10.8125,
+      24
+    ],
+    "#edit-github": [
+      91.65625,
+      24
+    ]
+  },
+  "junglestem-light-narrow": {
+    "#github": [
+      282,
+      50
+    ],
+    "#enable-github": [
+      40,
+      24
+    ],
+    "#github .collector-run-handle": [
+      10.8125,
+      24
+    ],
+    "#edit-github": [
+      91.65625,
+      24
+    ]
+  },
+  "junglestem-dark-desktop": {
+    "#github": [
+      1084,
+      50
+    ],
+    "#enable-github": [
+      40,
+      24
+    ],
+    "#github .collector-run-handle": [
+      10.8125,
+      24
+    ],
+    "#edit-github": [
+      91.65625,
+      24
+    ]
+  },
+  "junglestem-dark-narrow": {
+    "#github": [
+      282,
+      50
+    ],
+    "#enable-github": [
+      40,
+      24
+    ],
+    "#github .collector-run-handle": [
+      10.8125,
+      24
+    ],
+    "#edit-github": [
+      91.65625,
+      24
+    ]
+  },
+  "signal-light-desktop": {
+    "#github": [
+      1084,
+      42
+    ],
+    "#enable-github": [
+      40,
+      24
+    ],
+    "#github .collector-run-handle": [
+      10.8125,
+      24
+    ],
+    "#edit-github": [
+      96.8125,
+      24
+    ]
+  },
+  "signal-light-narrow": {
+    "#github": [
+      282,
+      42
+    ],
+    "#enable-github": [
+      40,
+      24
+    ],
+    "#github .collector-run-handle": [
+      10.8125,
+      24
+    ],
+    "#edit-github": [
+      96.8125,
+      24
+    ]
+  },
+  "signal-dark-desktop": {
+    "#github": [
+      1084,
+      42
+    ],
+    "#enable-github": [
+      40,
+      24
+    ],
+    "#github .collector-run-handle": [
+      10.8125,
+      24
+    ],
+    "#edit-github": [
+      96.8125,
+      24
+    ]
+  },
+  "signal-dark-narrow": {
+    "#github": [
+      282,
+      42
+    ],
+    "#enable-github": [
+      40,
+      24
+    ],
+    "#github .collector-run-handle": [
+      10.8125,
+      24
+    ],
+    "#edit-github": [
+      96.8125,
+      24
+    ]
+  },
+  "elevation-light-desktop": {
+    "#github": [
+      1084,
+      66
+    ],
+    "#enable-github": [
+      40,
+      24
+    ],
+    "#github .collector-run-handle": [
+      10.8125,
+      24
+    ],
+    "#edit-github": [
+      92,
+      24
+    ]
+  },
+  "elevation-light-narrow": {
+    "#github": [
+      282,
+      66
+    ],
+    "#enable-github": [
+      40,
+      24
+    ],
+    "#github .collector-run-handle": [
+      10.8125,
+      24
+    ],
+    "#edit-github": [
+      92,
+      24
+    ]
+  },
+  "elevation-dark-desktop": {
+    "#github": [
+      1084,
+      66
+    ],
+    "#enable-github": [
+      40,
+      24
+    ],
+    "#github .collector-run-handle": [
+      10.8125,
+      24
+    ],
+    "#edit-github": [
+      92,
+      24
+    ]
+  },
+  "elevation-dark-narrow": {
+    "#github": [
+      282,
+      66
+    ],
+    "#enable-github": [
+      40,
+      24
+    ],
+    "#github .collector-run-handle": [
+      10.8125,
+      24
+    ],
+    "#edit-github": [
+      92,
+      24
+    ]
+  }
+}

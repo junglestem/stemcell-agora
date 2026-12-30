@@ -120,7 +120,52 @@ class TemplateTests(TestCase):
         return templates.create(
             self.owner, self.spec(), title=over.pop("title", "Website status"),
             binding=over.pop("binding", templates.EXACT), audience=[str(self.world.north.pk)], question="Which websites are up?",
+            **over,
         )
+
+    def test_label_is_unique_until_retirement_and_shared_by_revisions(self):
+        original = self.save(label="website-status")
+        with self.assertRaises(templates.TemplateError) as duplicate:
+            self.save(label="website-status")
+        self.assertEqual(duplicate.exception.status, 409)
+
+        revised = templates.revise(
+            self.owner, original.template_key, title="Updated title",
+            binding=templates.EXACT, audience=original.audience,
+        )
+        original.refresh_from_db()
+        self.assertEqual(original.label, revised.label)
+        self.assertEqual(templates.current_by_label("website-status"), revised)
+        self.assertIsNone(templates.current_by_label("Website-status"))
+        templates.retire_profile(self.owner, original.template_key)
+        self.assertIsNone(templates.current_by_label("website-status"))
+        replacement = self.save(label="website-status")
+        self.assertEqual(templates.current_by_label("website-status"), replacement)
+
+    def test_exact_label_prompt_reopens_the_template_for_a_granted_viewer(self):
+        pin = self.save(label="website-status")
+        self.client.force_login(self.viewer)
+        _, _, (read, shared, transaction) = self._read_websites()
+        with read, shared, transaction, patch.object(generation, "_generate") as compose:
+            response = self._ask({"question": pin.label, "integrations": []})
+        compose.assert_not_called()
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["lang"], LANG)
+        self.assertEqual(response.json()["datasets"]["status"]["rows"], [{"site": "junglestem.com", "state": "up"}])
+
+        plain = generation.Generation(ok=True, lang="MODEL")
+        with (
+            patch.object(generation, "_generate", return_value=plain) as compose,
+            patch.object(generation, "payload", return_value={"lang": "MODEL", "datasets": {}}),
+        ):
+            for question in ("Website-status", "website-status ", "show website-status"):
+                with self.subTest(question=question):
+                    response = self._ask({"question": question, "integration": "websites"})
+                    self.assertEqual(response.json()["lang"], "MODEL")
+            Pin.objects.filter(pk=pin.pk).update(audience=[f"user:{self.owner.pk}"])
+            response = self._ask({"question": pin.label, "integration": "websites"})
+            self.assertEqual(response.json()["lang"], "MODEL")
+        self.assertEqual(compose.call_count, 4)
 
     def test_an_ask_inside_a_template_stays_in_its_frame(self):
         pin = self.save()
@@ -253,12 +298,13 @@ class TemplateTests(TestCase):
         self.assertNotIn(str(self.owner.pk), json.dumps(body["datasets"]))
 
     def test_export_has_no_record_data_and_import_renders_the_same_layout(self):
-        pin = self.save()
+        pin = self.save(label="website-status")
         self.client.force_login(self.owner)
         exported = self.client.get(f"/monitor/analytics/templates/{pin.template_key}/export", HTTP_HOST=HOST)
         self.assertEqual(exported.status_code, 200)
         document = json.loads(exported.content)
         self.assertEqual(document["kind"], "dashboard-template")
+        self.assertEqual(document["label"], "website-status")
         self.assertEqual(document["spec"]["lang"], LANG)
         self.assertEqual(document["spec"]["components"], ["Stack", "SectionTitle", "DataTable"])
         encoded = exported.content.decode()
@@ -273,6 +319,7 @@ class TemplateTests(TestCase):
         self.assertEqual(imported.status_code, 201, imported.content)
         key = imported.json()["template"]["id"]
         self.assertNotEqual(key, pin.template_key)
+        self.assertEqual(templates.current(key).label, "website-status")
         loaded = self._load(key)
         self.assertEqual(loaded["lang"], LANG)
         dirty = dict(document)

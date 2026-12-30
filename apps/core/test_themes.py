@@ -189,7 +189,12 @@ class ThemePackTests(SimpleTestCase):
             for name, steps in families.items():
                 for mode, tokens in (("light", light), ("dark", dark)):
                     if name in shared_radii:
-                        self.assertNotIn(name, tokens, f"{palette} {mode} {name} inherits from the root")
+                        # Signal alone sets button/field/card to r-0 (owner Dec 29, 2026).
+                        # Other packs inherit the shared Plaid steps from :root.
+                        if palette == "signal":
+                            self.assertEqual(tokens[name], "var(--r-0)", f"{palette} {mode} {name}")
+                        else:
+                            self.assertNotIn(name, tokens, f"{palette} {mode} {name} inherits from the root")
                         continue
                     self.assertIn(name, tokens, f"{palette} {mode} {name}")
                     value = tokens[name]
@@ -210,7 +215,7 @@ class ThemePackTests(SimpleTestCase):
         self.assertEqual(junglestem, stock)
         self.assertEqual(kind, stock)
         signal = _tokens(_body(self.base, "signal", dark=False))
-        for name in (themes.RADIUS_ROLES | themes.ELEVATION_ROLES) - shared_radii.keys():
+        for name in themes.RADIUS_ROLES | themes.ELEVATION_ROLES:
             self.assertEqual(signal[name], "var(--r-0)" if name.startswith("radius-") else "var(--elev-0)", name)
         self.assertEqual(signal["font-ui"], "var(--font-console)")
         elevation = _tokens(_body(self.base, "elevation", dark=False))

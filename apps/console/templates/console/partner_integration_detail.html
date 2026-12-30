@@ -60,7 +60,7 @@
   {% include "console/_failure_backoff_form.html" with error="" %}
   {% for name, label in row.qbo_tokens %}
     <section class="list-card">
-      <h3><span class="list-sort">{% include "core/icon.html" with icon="lock" only %}</span> {{ label }}</h3>
+      {% include "core/card_glyph_heading.html" with icon="lock" label=label only %}
       <label>Value <input class="code-value" form="configure-{{ row.key }}" type="password" name="{{ name }}" autocomplete="new-password" required></label>
     </section>
   {% endfor %}

@@ -163,13 +163,13 @@
 }
 .app-signed-in :is(.page, .shell-detail, .shell-search) button:where(:not([class])),
 .app-signed-in :is(.page, .shell-detail, .shell-search) .logo-file-control {
-  background: var(--panel);
+  --button-fill: var(--panel);
   border-color: var(--field-line);
   box-shadow: var(--button-shadow);
 }
 .app-signed-in :is(.page, .shell-detail, .shell-search) button:where(:not([class])):hover:not(:disabled),
 .app-signed-in :is(.page, .shell-detail, .shell-search) .logo-file-control:hover {
-  background: var(--elevation-0, var(--bubble));
+  --button-fill: var(--elevation-0, var(--bubble));
 }
 .app-signed-in :is(.page, .shell-detail, .shell-search) button:where(.primary, .shell-ghost, :not([class])):disabled {
   opacity: .55;
@@ -177,7 +177,7 @@
 }
 .app-signed-in button.primary:focus-visible { box-shadow: 0 0 0 4px var(--sel-bg); }
 .app-signed-in .shell-detail button.destructive {
-  background: var(--danger-surface);
+  --button-fill: var(--danger-surface);
   color: var(--danger);
   border-color: currentColor;
 }
@@ -892,6 +892,23 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   box-shadow: var(--shadow-card);
 }
 .list-card > :is(h2, h3):first-child { margin-block-start: 0; }
+.card-glyph-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+.card-glyph-tile {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  padding: var(--space-6);
+  border-radius: var(--r-6);
+  color: var(--info-text);
+  background-color: var(--info-surface);
+  background-image: linear-gradient(105deg in oklch, var(--info-surface),
+    oklch(from var(--info-surface) calc(l - .055) c h));
+}
+.card-glyph-tile svg { width: 16px; height: 16px; }
 .list-table { overflow-x: auto; border-radius: inherit; }
 .list-table th { background: var(--elevation-0, var(--bubble)); }
 .list-table :is(th, td) { padding: var(--pad-cell-y) var(--pad-cell-x); vertical-align: middle; }
@@ -913,12 +930,12 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   display: inline-flex;
   align-items: center;
   border: 1px solid var(--accent-fill);
-  background: var(--accent-fill);
+  --button-fill: var(--accent-fill);
   color: var(--on-accent);
   cursor: pointer;
   text-decoration: none;
 }
-.page :is(a, button, summary).list-add:hover { background: var(--accent-fill-hover); color: var(--on-accent); }
+.page :is(a, button, summary).list-add:hover { --button-fill: var(--accent-fill-hover); color: var(--on-accent); }
 details.list-create { margin-inline-start: auto; }
 details.list-create[open] { flex-basis: 100%; }
 details.list-create > summary { display: flex; width: fit-content; margin-inline-start: auto; }
@@ -984,9 +1001,8 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 .shell-ghost {
   border: 1px solid transparent;
   color: var(--text);
-  background: transparent;
 }
-.shell-ghost:hover:not(:disabled) { background: var(--bubble); border-color: transparent; }
+.shell-ghost:hover:not(:disabled) { --button-fill: var(--bubble); border-color: transparent; }
 .shell-ghost:focus-visible { outline: 1px solid var(--focus-ring); }
 
 /* Plaid's measured switch values, shared across all binary settings. */
@@ -1232,14 +1248,14 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   padding: var(--pad-button-y) var(--pad-button-x);
   border: 1px solid var(--accent-fill);
   border-radius: var(--primary-button-radius);
-  background: var(--accent-fill);
+  --button-fill: var(--accent-fill);
   color: var(--on-accent);
   font-size: var(--type-14);
   line-height: var(--leading-14);
   font-weight: 600;
   text-decoration: none;
 }
-.app-signed-in .empty-state a.primary:hover { background: var(--accent-fill-hover); color: var(--on-accent); }
+.app-signed-in .empty-state a.primary:hover { --button-fill: var(--accent-fill-hover); color: var(--on-accent); }
 .empty-state a.primary:focus-visible { box-shadow: 0 0 0 4px var(--sel-bg); }
 .empty-state-link { color: var(--accent); font-weight: 600; }
 .stat-table-page {

@@ -1,11 +1,11 @@
 {% extends "core/base.html" %}
-{% block title %}User guide · Agora{% endblock %}
+{% block title %}{% if system_guide %}System Guide{% else %}User Guide{% endif %} · Agora{% endblock %}
 {% block content %}
-<h1>User guide</h1>
-<p>Agora Business Operating System is the signed-in shell for this deployment. The left rail is the map. This page is the guide for that rail.</p>
+<h1>{% if system_guide %}System Guide{% else %}User Guide{% endif %}</h1>
+<p class="muted">Agora Business Operating System is the signed-in shell for this deployment. The guide follows the sections in the sidebar.</p>
 
 <h2>Monitor &amp; Manage</h2>
-<p><strong>Analytics</strong> is where you ask a question. Choose the sources the question should read, then ask in the box at the bottom of the board. Clear the board when you want to start again.</p>
+<p><strong>Analytics</strong> is where you ask a question. Choose the sources the question should read, then ask in the box at the bottom of the board. Clear the board when you want to start again. Use the display theme control to change how the board looks.</p>
 <p><strong>Pinned Views</strong> in Analytics Scope keeps the questions you saved. Open one to run it again.</p>
 <p><strong>Documents</strong> holds files you upload for a question. A document is visible to you, not to every account on the tenant.</p>
 <p><strong>Logs</strong> holds three records:</p>
@@ -23,8 +23,9 @@
 <p><strong>Devices</strong> is the catalog. From that screen you add and edit devices, and you open device types, gateways, and sensors. Those are part of Devices, not separate menus.</p>
 <p><strong>Conduits</strong> is how a device connects.</p>
 <ul>
-  <li><strong>MQTT</strong> is one screen: the broker files (passwd and acl) and the credential you issue for a device. A credential is shown once and is not stored.</li>
-  <li><strong>Webhooks</strong> registers a source key on a device.</li>
+  {% if owner %}<li><strong>MQTT</strong> is one screen: the broker files (passwd and acl) and the credential you issue for a device. A credential is shown once and is not stored.</li>
+  <li><strong>Webhooks</strong> registers a source key on a device.</li>{% else %}
+  <li>Use the connection settings to connect a device and check how it reports.</li>{% endif %}
 </ul>
 
 <h2>Organizations</h2>
@@ -34,12 +35,18 @@
 <p>Choose <strong>Account</strong> from the account menu for appearance, the color palette, and your password. Changing the password signs out your other sessions.</p>
 <p>The account menu at the top of the rail has <strong>Account</strong>, <strong>Security</strong>, and <strong>Log out</strong>.</p>
 
-<h2>Also in Get Help</h2>
-<ul>
-  <li><a href="{% url 'core:schema_dictionary' %}">Data dictionary</a> lists the tables and fields of this deployment. It is built when you open the page.</li>
-  <li><a href="{% url 'component_library' %}">Component library</a> describes the OpenUI components and their props.</li>
-  <li><a href="{% url 'dashboard_examples' %}">Dashboard examples</a> shows Websites prompts that build an exact dashboard layout, and the Lang each prompt produces.</li>
-  <li><a href="{% url 'console:runbooks' %}">Runbooks</a> lists the steps of each published process automation. It is built from those definitions when you open the page.</li>
-  <li><a href="https://junglestem.com/privacy-policy/">Privacy Policy</a></li>
+<h2>{% if system_guide %}References{% else %}Data{% endif %}</h2>
+<ul class="help-reference-links">
+  <li><a href="{% url 'core:schema_dictionary' %}">Data dictionary</a></li>
+  {% if owner %}
+  <li><a href="{% url 'dashboard_examples' %}">Dashboard examples</a> shows how to build a dashboard from Websites data.</li>
+  <li><a href="{% url 'component_library' %}">Component library</a></li>
+  {% endif %}
+  {% if system_guide %}
+  <li><a href="{% url 'style_guide' %}">Style guide</a></li>
+  <li><span class="muted" role="link" aria-disabled="true">Schema maps</span></li>
+  <li><span class="muted" role="link" aria-disabled="true">Floorplans</span></li>
+  <li><span class="muted" role="link" aria-disabled="true">Wiki</span></li>
+  {% endif %}
 </ul>
 {% endblock %}

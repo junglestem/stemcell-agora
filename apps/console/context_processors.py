@@ -1,6 +1,6 @@
 from django.apps import apps as django_apps
 from django.conf import settings
-from django.urls import NoReverseMatch, reverse
+from django.urls import reverse
 from django.utils.functional import lazy
 
 from apps.access import services as access
@@ -185,15 +185,10 @@ def shell(request):
         primary.append(group("Organizations", organizations, "company"))
 
     guides = [
-        link("User guide", "core:app_help_view", icon="book"),
-        link("Data dictionary", "core:schema_dictionary", icon="table"),
-        link("Runbooks", "console:runbooks", icon="checklist"),
+        link("User Guide", "core:app_help_view", icon="book"),
+        link("Business Runbooks", "console:runbooks", icon="checklist"),
+        {"label": "Privacy Policy", "url": "https://junglestem.com/privacy-policy/", "icon": "file", "active": False},
     ]
-    if tier == "tenant_owner":
-        try:
-            guides.append(link("Style guide", "style_guide", urlconf=settings.ROOT_URLCONF))
-        except NoReverseMatch:
-            pass  # Client deployments do not mount the style guide.
     bottom.append(group("Get Help", guides, "ask"))
 
     paths = {}

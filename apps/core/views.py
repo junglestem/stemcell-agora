@@ -1,12 +1,14 @@
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
-from django.db import connections
-from django.http import JsonResponse
+from django.db import DatabaseError, connections
+from django.http import Http404, HttpResponsePermanentRedirect, JsonResponse
 from django.shortcuts import render
+from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
 
 from . import guides
+
 
 def healthz(request):
     """Liveness + database reachability for the app itself."""
@@ -16,19 +18,52 @@ def healthz(request):
     return JsonResponse({"status": "ok"})
 
 
-@login_required
-@require_safe
-def app_help_view(request):
-    """The consolidated ABOS user guide. Signed in, like the rest of Get Help."""
-    return render(request, "core/help.html")
-
-
-@login_required
 @never_cache
+@login_required
 @require_safe
-def schema_dictionary(request):
-    """Field dictionary of the installed product models, built for this request and not stored."""
-    return render(request, "core/schema.html", {"entries": guides.schema_dictionary()})
+def app_help_view(request, *, owner_check=None, system_references=False):
+    if not request.user.is_active:
+        raise Http404
+    owner = owner_check is not None and owner_check(request.user)
+    return render(request, "core/help.html", {
+        "system_guide": system_references and owner,
+        "owner": owner,
+    })
+
+
+@never_cache
+@login_required
+@require_safe
+def schema_dictionary(request, *, owner_check=None, integration_catalog=None):
+    """Render request-time declarations for the current audience."""
+    if not request.user.is_active:
+        raise Http404
+    if integration_catalog is None:
+        return render(request, "core/schema.html", {"entries": guides.schema_dictionary()})
+    full = owner_check(request.user)
+    try:
+        integrations = integration_catalog()
+    except DatabaseError:
+        integrations = ()
+        unavailable = True
+    else:
+        unavailable = False
+    return render(request, "core/dictionary.html", {
+        "sections": guides.dictionary_sections(integrations, full=full),
+        "full": full,
+        "unavailable": unavailable,
+    })
+
+
+@never_cache
+@login_required
+@require_safe
+def bundle_dictionary_redirect(request):
+    if not request.user.is_active:
+        raise Http404
+    url = reverse("core:schema_dictionary")
+    query = request.META.get("QUERY_STRING")
+    return HttpResponsePermanentRedirect(f"{url}?{query}" if query else url)
 
 
 def permission_denied(request, exception=None):

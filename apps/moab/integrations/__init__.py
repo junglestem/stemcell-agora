@@ -50,6 +50,8 @@ class Integration:
     can_read: Callable[[Scope], bool] | None = None  # a per-user source decides readability itself (its owner); a registered integration leaves it None and the domain scope decides
     read_query: Callable[[Query, Scope], EntityRead] | None = None
     self_serve: bool = False  # explicitly opt in to the public client intake catalog
+    plain_label: str = ""
+    plain_description: str = ""
 
 
 INTEGRATION, DOCUMENT = "integration", "document"
@@ -122,10 +124,20 @@ def connection_labels(sources: list[Integration], scope: Scope) -> list[Integrat
             if i.key in names and names[i.key] != i.display_name else i for i in sources]
 
 
-def catalog(scope: Scope | None = None, *, dynamic: bool = False) -> list[Integration]:
-    """Every registered integration, in registration order, with its whole declared schema (for the help guide). With a scope, only the ones that viewer may read; with none, all of them.
-    `dynamic` (needs a scope) adds the viewer's per-user sources (their documents, #321): the selector's external group and the help guide's data dictionary are about registered integrations
-    and leave them out; the question's "not selected" list is about everything the viewer could switch on and includes them."""
+@dataclass(frozen=True)
+class MetadataScope:
+    integration_keys: frozenset[str]
+
+
+def catalog(scope: Scope | MetadataScope | None = None, *, dynamic: bool = False) -> list[Integration]:
+    """Return declared schemas in registration order.
+
+    A viewer scope applies read access and can include per-user sources with
+    dynamic=True. A metadata scope selects registered integrations by key
+    independently of reader availability. No scope returns all registrations.
+    """
+    if isinstance(scope, MetadataScope):
+        return [i for i in _registered.values() if i.kind == INTEGRATION and i.key in scope.integration_keys]
     found = [i for i in _registered.values() if scope is None or readable(i, scope)]
     if dynamic and scope is not None:
         found += [i for provider in _providers for i in provider.list(scope)]
@@ -206,3 +218,20 @@ def check_example(key, queries: list[dict], lang: str) -> tuple[list[dict], list
             return [], [f"integration {k!r} is not registered"]
     parsed, _, problems = generation._check({"queries": queries, "lang": lang}, found if len(found) > 1 else found[0], None)
     return [q.describe() for q in parsed], problems
+
+
+def declaration_metadata_errors():
+    errors = []
+    for item in _registered.values():
+        declarations = [(item.key, item)]
+        for entity in item.schema.entities:
+            path = f"{item.key}.{entity.name}"
+            declarations.append((path, entity))
+            declarations.extend((f"{path}.{field.name}", field) for field in entity.fields)
+        declarations.extend((f"{item.key}: {relation.source} → {relation.target}", relation)
+                            for relation in item.schema.relationships)
+        for path, definition in declarations:
+            for name in ("plain_label", "plain_description"):
+                if not isinstance(getattr(definition, name, ""), str):
+                    errors.append(f"{path}: {name} must be text.")
+    return errors

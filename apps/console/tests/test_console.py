@@ -149,7 +149,7 @@ class ChromeTests(ConsoleBase):
 
     def test_help_is_a_signed_in_page(self):
         body = self.html(self.olive_c, "/help/user-guide/")
-        self.assertIn("<h1>User guide</h1>", body)
+        self.assertIn("<h1>System Guide</h1>", body)
         self.assertIn("Choose <strong>Account</strong> from the account menu", body)
         self.assertNotIn("<strong>Settings</strong>", body)
         self.assertIn("shell-sidebar", body)
@@ -960,8 +960,11 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         self.assertLess(sidebar.index('title="Users"'), sidebar.index('title="Departments"'))
         self.assertLess(sidebar.index('title="Departments"'), sidebar.index('title="Sites"'))
         self.assertLess(sidebar.index('title="Sites"'), sidebar.index('title="Companies"'))
-        self.assertLess(sidebar.index('title="User guide"'), sidebar.index('title="Data dictionary"'))
-        self.assertLess(sidebar.index('title="Data dictionary"'), sidebar.index('title="Runbooks"'))
+        help_menu = next(group for group in body_context["shell_bottom"] if group["label"] == "Get Help")
+        self.assertEqual([item["label"] for item in help_menu["children"]],
+                         ["User Guide", "Business Runbooks", "Privacy Policy"])
+        self.assertNotIn('title="Data dictionary"', sidebar)
+        self.assertNotIn('title="Style guide"', sidebar)
         self.assertIn('title="Twins"', sidebar)
         self.assertIn('title="Metrics"', sidebar)
         for absent in ('title="Device types"',

@@ -365,8 +365,7 @@ def company_retire(request, node_id):
 
 def _is_tenant_owner(request):
     """Same seat as Partner integrations: the tenant owner, and nobody else."""
-    tier, _ = access.access_resolver().access_for(request.user.pk)
-    return tier == "tenant_owner"
+    return access.has_tenant_owner_tier(request.user)
 
 
 @tenant_scope

@@ -6,5 +6,5 @@ from config.shell_patterns import build_patterns
 
 urlpatterns = [
     path("configure/style-guide/", style_guide, name="style_guide"),
-    *build_patterns(intake=True),
+    *build_patterns(intake=True, help_bundle=True),
 ]

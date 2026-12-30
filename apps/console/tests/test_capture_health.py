@@ -82,7 +82,9 @@ class CapturePageTests(ConsoleBase):
         page = self.olive_c.get(reverse("console:integration_health"))
         self.assertContains(page, '<article class="list-card capture-card" id="unifi_home">')
         card = page.content.decode().split('id="unifi_home">', 1)[1].split("</article>", 1)[0]
-        self.assertIn("<h2>UniFi</h2>", card)
+        heading = card.split("<h2", 1)[1].split("</h2>", 1)[0]
+        self.assertEqual(strip_tags("<h2" + heading).strip(), "UniFi")
+        self.assertIn('/integrations/unifi.svg" alt="" width="24" height="24"', heading)
         self.assertNotIn("unifi_home", strip_tags(card))
 
     def test_the_summary_card_totals_the_staged_snapshot(self):

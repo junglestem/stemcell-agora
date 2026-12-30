@@ -78,3 +78,10 @@ Alignment: https://spec.edmcouncil.org/fibo/ontology/FND/Accounting/CurrencyAmou
 Preferred label: bookkeeping currency
 Synonyms: currency code
 Alignment: https://spec.edmcouncil.org/fibo/ontology/FND/Accounting/CurrencyAmount/CurrencyIdentifier
+
+### aging_bucket
+
+The read model derives this field at query time from `DueDate` and `Balance`. When balance is positive and a due date is present, the value is `Current` while not yet due, otherwise `1–30`, `31–60`, `61–90`, or `91+` by days past due. Rows without an outstanding balance leave the field empty.
+
+Preferred label: invoice aging bucket
+Synonyms: days past due band, AR aging

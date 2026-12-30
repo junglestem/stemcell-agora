@@ -5,6 +5,7 @@ import socket
 from datetime import timedelta
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
@@ -444,6 +445,38 @@ class AskReadTests(TestCase):
         with self._patched()[0], self._patched()[1], self._patched()[2]:
             hidden = integrations.get("unifi_home").read("client", document_views.scope_for(reader))
         self.assertEqual(hidden.rows, [])
+
+    def test_quickbooks_aging_uses_staged_due_date_and_positive_balance(self):
+        now = timezone.now()
+        cases = [
+            (-1, 25, "Current"), (0, 25, "Current"),
+            (1, 25, "1–30"), (30, 25, "1–30"),
+            (31, 25, "31–60"), (60, 25, "31–60"),
+            (61, 25, "61–90"), (90, 25, "61–90"),
+            (91, 25, "91+"), (91, 0, None), (91, None, None),
+            (None, 25, None),
+        ]
+        key = "quickbooks_demo"
+        for entity in ("invoice", "bill"):
+            records = []
+            for index, (days, balance, _) in enumerate(cases):
+                due_date = (now.date() - timedelta(days=days)).isoformat() if days is not None else None
+                records.append(Record(entity, f"{entity}:{index:02}", {
+                    "Id": str(index), "DueDate": due_date, "Balance": balance, "TotalAmt": 50,
+                }, scope={"account": "demo"}))
+            _stage(key, records, {"account": ["demo"]})
+            with self.subTest(entity=entity), patch.object(staged, "utcnow", return_value=now):
+                rows = self._read(key, entity).rows
+                self.assertEqual([row["aging_bucket"] for row in rows], [case[2] for case in cases])
+                self.assertEqual(
+                    [(row["due_date"], row["balance"], row["total"]) for row in rows],
+                    [(record.payload["DueDate"], record.payload["Balance"], 50) for record in records],
+                )
+                with self._patched()[0], self._patched()[1], self._patched()[2]:
+                    scope = document_views.scope_for(self.owner)
+                    query = SimpleNamespace(entity=entity, select=["aging_bucket"], where=[], order_by=[], limit=1)
+                    page = integrations.get(key).read_query(query, scope)
+                self.assertEqual(page.rows, [{"aging_bucket": "Current"}])
 
     def test_plaid_transaction_dates_validate_and_filter_staged_rows(self):
         dashboard = (

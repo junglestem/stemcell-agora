@@ -165,7 +165,7 @@ def partner_catalog(*, actor, node, selected=None):
                 stored = vault.stored_credentials(cursor, key, names)
                 row["credentials"] = [
                     {"name": name, "stored": name in stored, "required": _credential_required(key, name),
-                     "multiline": name == vault.ANALYTICS_KEY,
+                     "multiline": name == vault.ANALYTICS_KEY, "vault_actions": True,
                      "label": _credential_label(key, name)}
                     for name in names
                 ]
@@ -174,9 +174,15 @@ def partner_catalog(*, actor, node, selected=None):
                     {"name": name, "value": field_values.get(name), "required": name not in OPTIONAL_SETTINGS}
                     for name in fields
                 ]
-                if key in INTEGRATION_KEYS and not enabled and not department and not _qbo_seeded(cursor, key):
-                    row["qbo_tokens"] = QBO_TOKENS
-                    row["qbo_expiries"] = QBO_EXPIRIES
+                if key in INTEGRATION_KEYS:
+                    seeded = _qbo_seeded(cursor, key)
+                    if seeded or (not enabled and not department):
+                        row["credentials"].extend(
+                            {"name": name, "label": label, "stored": seeded, "required": True}
+                            for name, label in QBO_TOKENS
+                        )
+                    if not seeded and not enabled and not department:
+                        row["qbo_expiries"] = QBO_EXPIRIES
             if key == "websites":
                 row["sites"] = rows_from_document(_document(document) if key in current else {})
             rows.append(row)

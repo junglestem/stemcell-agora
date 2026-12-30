@@ -121,3 +121,12 @@ document.addEventListener("htmx:oobAfterSwap", event => {
         group.insertBefore(card, next?.parentElement === group ? next : null);
     }
 });
+
+document.addEventListener("click", event => {
+    const button = event.target.closest("[data-credential-rotate]");
+    if (!button) return;
+    const form = document.getElementById(button.getAttribute("aria-controls"));
+    form.hidden = !form.hidden;
+    button.setAttribute("aria-expanded", String(!form.hidden));
+    if (!form.hidden) form.querySelector(".code-value").focus();
+});

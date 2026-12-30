@@ -1,6 +1,8 @@
 {% extends "console/base.html" %}
 {% load static %}
 {% block head %}
+  <link rel="stylesheet" href="{% static 'console/credential-card.css' %}">
+  <script src="{% static 'console/partner-integrations.js' %}" defer></script>
   <link rel="stylesheet" href="{% static 'core/document-upload.css' %}">
   <link rel="stylesheet" href="{% static 'intake/form.css' %}">
   <script src="{% static 'intake/form.js' %}" defer></script>
@@ -12,6 +14,18 @@
 <p>Analytics uses a separate component library and is outside this guide’s required plates. Consistency with this guide is the goal for Analytics over time.</p>
 
 {% include "console/_guide_typography.html" %}
+
+<section id="credential-cards" aria-labelledby="credential-cards-heading">
+  <h2 id="credential-cards-heading">Credential cards</h2>
+  <p>Use the same wide field for setup and stored status. During setup, leave the input blank and provide an action that applies the credential to the integration.</p>
+  <p>Show a masked value once loaded. Where supported, place Reveal and Copy glyphs inside the field and Rotate at the top right. QuickBooks OAuth tokens show masked status only.</p>
+  <p>The examples use sample fields. Reveal, Copy, and Apply are available on integration cards.</p>
+  <div class="stack">
+    {% include "console/_partner_credential.html" with credential=guide_setup guide_example=True only %}
+    {% include "console/_partner_credential.html" with credential=guide_loaded guide_example=True only %}
+    {% include "console/_partner_credential.html" with credential=guide_oauth guide_example=True only %}
+  </div>
+</section>
 
 <section id="callouts" aria-labelledby="callouts-heading">
   <h2 id="callouts-heading">Callouts</h2>

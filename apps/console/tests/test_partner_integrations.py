@@ -66,8 +66,8 @@ class PartnerIntegrationTests(TestCase):
             "porkbun": ("API key", "Secret API key"),
             "grafana": ("Read token",),
             "websites": (),
-            "quickbooks": ("Client ID", "Client secret"),
-            "quickbooks_demo": ("Client ID", "Client secret"),
+            "quickbooks": ("Client ID", "Client secret", "Access token", "Refresh token"),
+            "quickbooks_demo": ("Client ID", "Client secret", "Access token", "Refresh token"),
             "analytics": ("Service-account JSON",),
             "meta": ("System user token",),
         }
@@ -81,11 +81,10 @@ class PartnerIntegrationTests(TestCase):
                 self.assertEqual(tuple(credential["label"] for credential in credentials), labels)
                 # The shared SVG must stay bounded even before the stylesheet loads.
                 heading = '<h3 class="card-glyph-heading"><span class="card-glyph-tile" aria-hidden="true">'
-                token_cards = response.context["row"].get("qbo_tokens", ())
-                self.assertContains(response, heading, count=len(credentials) + len(token_cards))
+                self.assertContains(response, heading, count=len(credentials))
                 self.assertContains(
                     response, heading + '<svg width="18" height="18"',
-                    count=len(credentials) + len(token_cards),
+                    count=len(credentials),
                 )
                 for credential in credentials:
                     name, label = credential["name"], credential["label"]
@@ -420,7 +419,7 @@ class PartnerIntegrationTests(TestCase):
         self.assertEqual(Fernet(self.key).decrypt(ciphertext), b"fixture-original")
         panel = self.client.get(self.detail("github"))
         self.assertNotContains(panel, "fixture-original")
-        self.assertContains(panel, 'aria-label="Token"')
+        self.assertContains(panel, 'aria-label="Token (stored)"')
         self.assertContains(panel, 'name="credential_name" value="GITHUB_TOKEN"', count=2)
         self.assertContains(panel, 'name="GITHUB_TOKEN"')
         self.assertEqual(self.client.post(self.detail("github"), {
@@ -517,7 +516,15 @@ class PartnerIntegrationTests(TestCase):
         self.assertEqual(pair["access_token"], "fixture-access")
         self.assertEqual(pair["refresh_token"], "fixture-refresh")
         http.request.assert_not_called()
-        self.assertNotContains(self.client.get(self.detail("quickbooks")), "fixture-refresh")
+        loaded = self.client.get(self.detail("quickbooks"))
+        for name in ("access_token", "refresh_token"):
+            self.assertContains(loaded, f'id="credential-{name}"')
+            self.assertNotContains(loaded, f'name="{name}"')
+        self.assertContains(loaded, 'data-show', count=2)
+        self.assertContains(loaded, 'data-copy', count=2)
+        self.assertContains(loaded, 'data-credential-rotate', count=2)
+        self.assertNotContains(loaded, "fixture-refresh")
+        self.assertNotContains(loaded, "fixture-access")
 
     def _seed(self):
         call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
@@ -1762,10 +1769,10 @@ class SlideOverRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase)
                 entry.fill("fixture-initial")
                 entry.press("Tab")
                 expect(credential.get_by_role("button", name="Reveal")).to_be_visible()
-                credential.locator("summary").click()
+                credential.get_by_role("button", name="Rotate").click()
                 entry.fill("fixture-replacement")
                 entry.press("Tab")
-                expect(credential.locator("details")).not_to_have_attribute("open", "")
+                expect(credential.get_by_role("button", name="Rotate")).to_have_attribute("aria-expanded", "false")
                 credential.get_by_role("button", name="Reveal").click()
                 expect(credential.locator("input[readonly]")).to_have_value("fixture-replacement")
 

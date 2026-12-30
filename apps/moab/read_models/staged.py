@@ -26,36 +26,52 @@ _QUICKBOOKS_KEYS = {"quickbooks", "quickbooks_demo"}
 
 @dataclass(frozen=True)
 class Lookup:
+    """One catalog-declared reference: source field, same-integration dataset, field taken."""
+
     source: str
     dataset: str
     take: str
     target: str = "id"
 
 
-# Ordered lookup chains. Each step consumes either a staged field or a value
-# resolved by an earlier step on the same projected row.
+@dataclass(frozen=True)
+class DerivedProjection:
+    """Read-time catalog entry: output fields plus posting set and lookup chains.
+
+    ``documents`` maps a staged dataset to ``(lookups, direction)``. Each lookup
+    step writes an output from a ``Lookup``; later steps may consume earlier
+    outputs on the same projected row. Direction is ``1`` or ``-1``.
+    """
+
+    fields: str
+    documents: dict
+
+
+_QBO_PROFIT_ENTITY = "profit_line"
+
+# Shared catalog entry for both QuickBooks twins. Posted sales, purchases and
+# ledger adjustments affect profit. Credits and refunds reverse document
+# direction. Payment and billpayment settle balances and are outside this set.
+# Estimates and purchase orders are non-posting. Transfers and deposits are out.
 _QBO_ACCOUNT = Lookup("account_id", "account", "AccountType", "Id")
 _QBO_SALES = (
     ("account_id", Lookup("item_id", "item", "IncomeAccountRef.value", "Id")),
     ("account_type", _QBO_ACCOUNT),
 )
 _QBO_DIRECT = (("account_type", _QBO_ACCOUNT),)
-
-# Posted sales, purchases and ledger adjustments affect profit. Credits and
-# refunds reverse the original document direction. Payment and billpayment
-# settle receivables/payables and have no P&L lookup. Estimates and purchase
-# orders are non-posting. Transfers and deposits are outside this document set.
-_QBO_PROFIT_DOCUMENTS = {
-    "invoice": (_QBO_SALES, 1),
-    "salesreceipt": (_QBO_SALES, 1),
-    "creditmemo": (_QBO_SALES, -1),
-    "refundreceipt": (_QBO_SALES, -1),
-    "bill": (_QBO_DIRECT, 1),
-    "purchase": (_QBO_DIRECT, 1),
-    "vendorcredit": (_QBO_DIRECT, -1),
-    "journalentry": (_QBO_DIRECT, 1),
-}
-_QBO_PROFIT_ENTITY = "profit_line"
+_QBO_PROFIT_LINE = DerivedProjection(
+    fields="document date:d account_type amount:n signed_amount:n currency",
+    documents={
+        "invoice": (_QBO_SALES, 1),
+        "salesreceipt": (_QBO_SALES, 1),
+        "creditmemo": (_QBO_SALES, -1),
+        "refundreceipt": (_QBO_SALES, -1),
+        "bill": (_QBO_DIRECT, 1),
+        "purchase": (_QBO_DIRECT, 1),
+        "vendorcredit": (_QBO_DIRECT, -1),
+        "journalentry": (_QBO_DIRECT, 1),
+    },
+)
 
 
 def _quickbooks_projections():
@@ -238,7 +254,7 @@ PROJECTIONS["quickbooks_demo"] = PROJECTIONS["quickbooks"]
 
 
 DERIVED_PROJECTIONS = {
-    key: {_QBO_PROFIT_ENTITY: "document date:d account_type amount:n signed_amount:n currency"}
+    key: {_QBO_PROFIT_ENTITY: _QBO_PROFIT_LINE}
     for key in _QUICKBOOKS_KEYS
 }
 
@@ -270,7 +286,7 @@ def _catalog_surfaces():
     surfaces = {key: dict(entries) for key, entries in SURFACES.items()}
     for key, derived in DERIVED_PROJECTIONS.items():
         surfaces.setdefault(key, {}).update(
-            {entity: (entity, spec) for entity, spec in derived.items()}
+            {entity: (entity, entry.fields) for entity, entry in derived.items()}
         )
     return surfaces
 
@@ -577,11 +593,11 @@ def _qbo_signed_amount(row, posting_type, journal, direction):
     return amount * sign * direction
 
 
-def _qbo_profit_rows(record, dataset, payload, resolver):
+def _qbo_profit_rows(record, dataset, payload, resolver, documents):
     lines = payload.get("Line") if isinstance(payload, dict) else None
     if not isinstance(lines, list):
         return
-    lookups, direction = _QBO_PROFIT_DOCUMENTS[dataset]
+    lookups, direction = documents[dataset]
     for index, line in enumerate(lines):
         if not isinstance(line, dict):
             continue
@@ -863,14 +879,15 @@ def _project(key, entity, scope, name, dataset, query_spec=None):
 
 
 def _project_qbo_profit(key, scope, name, fields):
+    entry = DERIVED_PROJECTIONS[key][_QBO_PROFIT_ENTITY]
     load = partial(_stored, key, scope=scope)
     resolver = ReferenceResolver(key, scope)
     rows = []
     staged = None
-    for document in _QBO_PROFIT_DOCUMENTS:
+    for document in entry.documents:
         for record, _, observed_stage, payload in load(document, fields=["Line", "TxnDate", "CurrencyRef.value"]):
             staged = observed_stage if staged is None else max(staged, observed_stage)
-            for row in _qbo_profit_rows(record, document, payload, resolver):
+            for row in _qbo_profit_rows(record, document, payload, resolver, entry.documents):
                 rows.append({"source_record": row["source_record"], **{
                     field.name: _value(row, path, field.type, projected=True) for field, path in fields
                 }})

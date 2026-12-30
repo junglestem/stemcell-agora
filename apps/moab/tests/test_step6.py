@@ -213,6 +213,35 @@ class JungleSTEMPortTests(TestCase):
                             self.assertEqual([row["source_record"] for row in result.rows], ["first", "second"])
                         self.assertEqual(result.source["ref"], f"{key}.{dataset}")
 
+    def test_owner_can_query_meta_page_followers_from_settled_facts(self):
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO facts_endpoint
+                    (integration_key, dataset, org_node_id, rbac_domain, category, public)
+                VALUES ('meta', 'page_profile', %s, 'sales_marketing', 'source', false)
+                RETURNING id
+            """, (self.root.pk,))
+            endpoint = cursor.fetchone()[0]
+            cursor.execute("""
+                INSERT INTO facts_fact (endpoint_id, source_record, observed_at, state, payload)
+                VALUES (%s, '111', %s, 'settled', %s)
+            """, (endpoint, timezone.now(), Jsonb({
+                "id": "111", "name": "Junglestem", "fan_count": 29, "followers_count": 30,
+                "instagram_business_account": None,
+            })))
+        with (
+            patch.object(staged, "connections", {"moab_ro": connection}),
+            patch.object(staged.shared, "connections", {"default": connection, "moab_ro": connection}),
+            patch("django.db.transaction.connections", {"default": connection, "moab_ro": connection}),
+        ):
+            reader = integrations.get("meta")
+            result = reader.read("page_profile", document_views.scope_for(self.owner))
+            query = Query("followers", "page_profile", ("name", "followers_count"), (), ())
+            rows, count = run(query, reader.schema.entity("page_profile"), result.rows)
+        self.assertEqual(result.source["ref"], "meta.page_profile")
+        self.assertEqual(count, 1)
+        self.assertEqual(rows, [{"name": "Junglestem", "followers_count": 30}])
+
     def test_owner_can_query_online_unifi_devices_from_settled_facts(self):
         query = Query("online", "device", ("state", "name", "model", "id"),
                       (Condition("state", "eq", "online"),), (("name", "asc"),))

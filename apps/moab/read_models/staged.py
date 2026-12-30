@@ -38,6 +38,9 @@ def _quickbooks_projections():
 
 PROJECTIONS = {
     "meta": {
+        "page_profile": ("page_profile", "id name username about category description fan_count:i followers_count:i is_published:b link website phone"),
+        "ad_account_profile": ("ad_account_profile", "id account_id name account_status:i disable_reason:i currency timezone_id:i timezone_name timezone_offset_hours_utc:n business_country_code amount_spent:n balance:n spend_cap:n"),
+        "instagram_profile": ("instagram_profile", "id username name biography website followers_count:i follows_count:i media_count:i profile_picture_url"),
         "page_insight": ("page_insight", "account_id asset_id metric period start_date end_time value:n"),
         "instagram_account_insight": ("instagram_account_insight", "account_id asset_id metric period start_date end_time value:n"),
         "instagram_media_insight": ("instagram_media_insight", "account_id asset_id metric period start_date end_time value:n"),

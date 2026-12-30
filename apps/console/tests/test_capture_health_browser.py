@@ -73,12 +73,13 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             sidebar.get_by_text("Health & Events").click()
             health_link = sidebar.get_by_role("link", name="Integration health")
             home = sidebar.get_by_role("link", name="Home")
-            section = page.locator("[data-shell-section]")
+            main = page.get_by_role("main")
 
             def expect_health_cards():
-                expect(section.locator("article#github")).to_be_visible()
-                expect(section.locator("article#websites")).to_be_visible()
-                expect(section.locator("select")).to_have_count(0)
+                expect(main.get_by_role("heading", name="Integration health", exact=True)).to_be_visible()
+                expect(main.locator("article#github")).to_be_visible()
+                expect(main.locator("article#websites")).to_be_visible()
+                expect(main.locator("select")).to_have_count(0)
 
             requests = []
             page.on("request", lambda request: requests.append(request.url))

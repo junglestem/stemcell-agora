@@ -2,6 +2,7 @@
 import base64
 import json
 import socket
+from copy import deepcopy
 from datetime import timedelta
 from io import StringIO
 from pathlib import Path
@@ -481,6 +482,90 @@ class AskReadTests(TestCase):
                     query = SimpleNamespace(entity=entity, select=["aging_bucket"], where=[], order_by=[], limit=1)
                     page = integrations.get(key).read_query(query, scope)
                 self.assertEqual(page.rows, [{"aging_bucket": "Current"}])
+
+    def test_quickbooks_profit_lines_tie_out_to_staged_documents(self):
+        key = "quickbooks_demo"
+        scope = {"account": "demo"}
+
+        def record(dataset, identity, **payload):
+            return Record(dataset, f"{dataset}:{identity}", {"Id": identity, **payload}, scope=scope)
+
+        def line(amount, ref, identity, detail, **extra):
+            return {
+                "Amount": amount, "DetailType": detail,
+                detail: {ref: {"value": identity}, **extra},
+            }
+
+        def sale(amount, item):
+            return line(amount, "ItemRef", item, "SalesItemLineDetail")
+
+        def purchase(amount, account):
+            return line(amount, "AccountRef", account, "AccountBasedExpenseLineDetail")
+
+        def journal(amount, account, posting):
+            return line(amount, "AccountRef", account, "JournalEntryLineDetail", PostingType=posting)
+
+        today = timezone.now().date().isoformat()
+        records = [
+            record("account", "income", AccountType="Income"),
+            record("account", "other_income", AccountType="Other Income"),
+            record("account", "expense", AccountType="Expense"),
+            record("account", "cogs", AccountType="Cost of Goods Sold"),
+            record("account", "other_expense", AccountType="Other Expense"),
+            record("account", "cash", AccountType="Bank"),
+            record("item", "service", IncomeAccountRef={"value": "income"}),
+            record("item", "orphan", IncomeAccountRef={"value": "absent"}),
+            record("invoice", "inv", DueDate=today, Balance=100, Line=[
+                sale(100, "service"), sale(900, "missing"), sale(800, "orphan"),
+                {"Amount": 100, "DetailType": "SubTotalLineDetail"},
+            ]),
+            record("salesreceipt", "sales", Line=[sale(50, "service")]),
+            record("creditmemo", "credit", Line=[sale(15, "service")]),
+            record("refundreceipt", "refund", Line=[sale(5, "service")]),
+            record("bill", "bill", DueDate=today, Balance=40, Line=[purchase(40, "expense")]),
+            record("purchase", "buy", Line=[purchase(25, "cogs"), purchase(700, "absent")]),
+            record("vendorcredit", "vendor", Line=[purchase(8, "expense")]),
+            record("journalentry", "journal", Line=[
+                journal(12, "other_income", "Credit"), journal(3, "income", "Debit"),
+                journal(7, "other_expense", "Debit"), journal(2, "expense", "Credit"),
+                journal(500, "cash", "Debit"), journal(600, "income", "Unknown"),
+            ]),
+            record("payment", "paid", Line=[{"Amount": 100, "LinkedTxn": [{"TxnId": "inv"}]}]),
+            record("billpayment", "settled", Line=[{"Amount": 40, "LinkedTxn": [{"TxnId": "bill"}]}]),
+        ]
+        for row in records:
+            row.payload["CurrencyRef"] = {"value": "USD"}
+        _stage(key, records, {"account": ["demo"]})
+        # A same-ID item in the production integration must never resolve a demo line.
+        _stage("quickbooks", [record("item", "missing", IncomeAccountRef={"value": "income"})],
+               {"account": ["demo"]})
+
+        with self._patched()[0], self._patched()[1], self._patched()[2]:
+            viewer = document_views.scope_for(self.owner)
+            before = {dataset: deepcopy(staged._stored(key, dataset, viewer))
+                      for dataset in {row.dataset for row in records}}
+            rows = self._read(key, "profit_line").rows
+            self.assertEqual(before, {dataset: staged._stored(key, dataset, viewer) for dataset in before})
+
+        # Enumerated independently from the source ledger above.
+        expected = {
+            "invoice:inv:0": 100, "invoice:inv:1": None, "invoice:inv:2": None, "invoice:inv:3": None,
+            "salesreceipt:sales:0": 50, "creditmemo:credit:0": -15, "refundreceipt:refund:0": -5,
+            "bill:bill:0": -40, "purchase:buy:0": -25, "purchase:buy:1": None,
+            "vendorcredit:vendor:0": 8, "journalentry:journal:0": 12, "journalentry:journal:1": -3,
+            "journalentry:journal:2": -7, "journalentry:journal:3": 2,
+            "journalentry:journal:4": None, "journalentry:journal:5": None,
+        }
+        self.assertEqual({row["source_record"]: row["signed_amount"] for row in rows}, expected)
+        self.assertEqual(sum(row["signed_amount"] or 0 for row in rows),
+                         (100 + 50 - 15 - 5 + 12 - 3) - (40 + 25 - 8 + 7 - 2))
+        self.assertEqual(self._read(key, "invoice").rows[0]["aging_bucket"], "Current")
+        self.assertEqual(self._read(key, "bill").rows[0]["aging_bucket"], "Current")
+
+        _stage(key, [record("account", "income", AccountType="Bank")])
+        refreshed = {row["source_record"]: row for row in self._read(key, "profit_line").rows}
+        self.assertEqual(refreshed["invoice:inv:0"]["account_type"], "Bank")
+        self.assertIsNone(refreshed["invoice:inv:0"]["signed_amount"])
 
     def test_plaid_transaction_dates_validate_and_filter_staged_rows(self):
         dashboard = (

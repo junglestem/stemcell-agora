@@ -127,6 +127,7 @@ def entity_datasets(integration):
 
 def _schema_exposure():
     from apps.moab import integrations
+    from apps.moab.read_models.staged import DERIVED_PROJECTIONS
 
     exposed = {}
     unmapped = []
@@ -135,7 +136,7 @@ def _schema_exposure():
         for entity, dataset in entity_datasets(integration).items():
             if dataset:
                 datasets.add(dataset)
-            else:
+            elif entity not in DERIVED_PROJECTIONS.get(integration.key, {}):
                 unmapped.append((integration.key, entity))
         exposed[integration.key] = datasets
     return exposed, unmapped

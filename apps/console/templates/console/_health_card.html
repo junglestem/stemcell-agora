@@ -1,5 +1,11 @@
+{% load static %}
 <article class="list-card capture-card" id="{{ row.key }}">
-  <h2>{{ row.name }}</h2>
+  <header class="list-heading">
+    <h2 class="capture-health-name">
+      <img src="{% static row.mark.icon %}" alt="" width="24" height="24"{% if row.mark.on_dark %} class="on-dark"{% endif %}>
+      {{ row.name }}
+    </h2>
+  </header>
   {% include "console/_health_badges_region.html" %}
   {% include "console/_health_figures_region.html" %}
 </article>

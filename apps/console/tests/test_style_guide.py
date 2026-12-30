@@ -69,6 +69,17 @@ class StyleGuideTests(TestCase):
         self.assertIsNone(example[0].get("hx-confirm"))
         self.assertNotContains(response, "hx-confirm")
 
+    def test_vault_setup_example_cannot_implicitly_submit_on_enter(self):
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse("style_guide"))
+        page = html.fromstring(response.content)
+        field, = page.xpath('//*[@id="credential-guide-vault-setup"]//input[@type="password"]')
+
+        # Enter can only implicitly submit a form if the field has a form owner.
+        self.assertFalse(field.xpath('ancestor::form'))
+        self.assertIsNone(field.get("form"))
+        self.assertIsNone(field.get("name"))
+
     def test_client_deployments_do_not_mount_the_guide(self):
         url = reverse("style_guide")
         self.client.force_login(self.owner)

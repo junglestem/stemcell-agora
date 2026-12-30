@@ -296,10 +296,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
 :root[data-theme="dark"][data-palette="compact"] { --accent: oklch(80% .10 220); --sel-bg: oklch(30% .045 220); }
 
 :root[data-palette="junglestem"] {
-  --bg: #f8f6f0;
-  --panel: #f8f6f0;
-  --elevation-0: #f8f6f0;
-  --bubble: #eeebe2;
+  --bg: #faf9f5;
+  --panel: #faf9f5;
+  --elevation-0: #faf9f5;
+  --bubble: #f4f2ec;
   --line: #e3dfd5;
   --field-line: #c9c4b8;
   --text: #181819;

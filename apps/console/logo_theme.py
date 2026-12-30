@@ -94,7 +94,7 @@ def stored_file(tenant, mode=None):
 
 # The signed-in sidebar uses the active palette's --panel token (base.css and shell.css).
 SIDEBAR_SURFACES = {
-    "junglestem": {"light": "#f8f6f0", "dark": "#181819"},
+    "junglestem": {"light": "#faf9f5", "dark": "#181819"},
     "signal": {"light": "#fffaf5", "dark": "#1c1814"},
     "elevation": {"light": "#ffffff", "dark": "#1a1e26"},
     "kind": {"light": "#ffffff", "dark": "#1e1e1c"},

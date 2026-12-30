@@ -51,6 +51,8 @@ def bind_scope(key, document, current=None):
         scope["account"] = ["junglestem"]
     if key == "grafana":
         return _bind_grafana_scope(scope)
+    if key in {"plaid", "plaid_demo"}:
+        return _bind_plaid_scope(scope, document)
     if key not in SCOPE_SETTINGS:
         return scope
     dimension, name = SCOPE_SETTINGS[key]
@@ -63,6 +65,20 @@ def bind_scope(key, document, current=None):
         identities = list(dict.fromkeys(item.strip() for item in identities if item.strip()))
         if identities:
             scope[dimension] = identities
+    return scope
+
+
+def _bind_plaid_scope(scope, document):
+    """``PLAID_ITEMS`` is the account list. A legacy id fills only an empty binding."""
+    from apps.commondata.collector.pollers.plaid import explicit_items, item_ids
+
+    identities = item_ids(document)
+    if explicit_items(document):
+        if identities:
+            scope["account"] = identities
+        return scope
+    if identities and not scope_values(scope, "account"):
+        scope["account"] = identities
     return scope
 
 

@@ -47,6 +47,9 @@ NAMES = {"unifi_home": "UniFi", "quickbooks": "QuickBooks", "quickbooks_demo": "
 
 QBO_TOKENS = (("access_token", "Access token"), ("refresh_token", "Refresh token"))
 QBO_EXPIRIES = (("access_expires_at", "Access token expiration"), ("refresh_expires_at", "Refresh token expiration"))
+# Legacy env names from the Moab cutover. OAuth pairs live in collector_secret.oauth_token;
+# keeping these in credential_env would render a duplicate vault setup card beside the loaded tokens.
+QBO_LEGACY_ENV = frozenset({"QBO_ACCESS_TOKEN", "QBO_REFRESH_TOKEN"})
 
 
 class PartnerError(ValueError):
@@ -162,6 +165,8 @@ def partner_catalog(*, actor, node, selected=None):
             }
             if key == selected:
                 names = vault.credential_names(declared)
+                if key in INTEGRATION_KEYS:
+                    names = tuple(name for name in names if name not in QBO_LEGACY_ENV)
                 stored = vault.stored_credentials(cursor, key, names)
                 row["credentials"] = [
                     {"name": name, "stored": name in stored, "required": _credential_required(key, name),

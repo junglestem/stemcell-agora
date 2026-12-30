@@ -536,6 +536,80 @@ class PartnerIntegrationTests(TestCase):
         self.assertContains(loaded, 'data-credential-rotate', count=2)
         self.assertNotContains(loaded, "fixture-refresh")
         self.assertNotContains(loaded, "fixture-access")
+        self.assertNotContains(loaded, "Apply credential")
+        self.assertNotContains(loaded, "Apply and enable")
+
+    def test_seeded_quickbooks_hides_legacy_access_token_vault_setup(self):
+        """Production cutover left QBO_ACCESS_TOKEN in credential_env; oauth_token is the real pair."""
+        call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO(),
+                     integration_settings='{"QBO_ENVIRONMENT": "production", "QBO_REALM_ID": "9130352771655956"}')
+        now = datetime.now(timezone.utc)
+        pair = {
+            "system": "production-9130352771655956",
+            "access_token": "fixture-access", "refresh_token": "fixture-refresh",
+            "access_expires_at": (now + timedelta(hours=1)).isoformat(),
+            "refresh_expires_at": (now + timedelta(days=1)).isoformat(),
+        }
+        ciphertext = Fernet(self.key).encrypt(json.dumps(pair).encode())
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET enabled = true, department_tenant_id = %s, department_code = 'finance',
+                    credential_env = ARRAY['QBO_ACCESS_TOKEN']
+                WHERE integration_key = 'quickbooks'
+            """, (self.world.acme.pk,))
+            cursor.execute("""
+                INSERT INTO collector_secret.oauth_token (integration_key, ciphertext)
+                VALUES ('quickbooks', %s)
+            """, (ciphertext,))
+        page = self.client.get(self.detail("quickbooks"))
+        credentials = page.context["row"]["credentials"]
+        self.assertEqual(
+            [(credential["name"], credential["label"], credential["stored"], credential.get("vault_actions"))
+             for credential in credentials],
+            [
+                ("access_token", "Access token", True, None),
+                ("refresh_token", "Refresh token", True, None),
+            ],
+        )
+        self.assertContains(page, 'id="credential-access_token"', count=1)
+        self.assertContains(page, 'id="credential-refresh_token"', count=1)
+        self.assertNotContains(page, 'name="access_token"')
+        self.assertNotContains(page, 'name="QBO_ACCESS_TOKEN"')
+        self.assertNotContains(page, "Apply credential")
+        self.assertNotContains(page, "Apply and enable")
+        self.assertNotContains(page, ">Enable<")
+
+    def test_unseeded_quickbooks_uses_enable_not_apply_credential(self):
+        call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
+        page = self.client.get(self.detail("quickbooks"))
+        self.assertContains(page, ">Enable</button>")
+        self.assertNotContains(page, "Apply credential")
+        self.assertNotContains(page, "Apply and enable")
+        self.assertContains(page, 'name="access_token"')
+        self.assertContains(page, 'name="refresh_token"')
+
+    def test_vault_setup_commits_without_an_apply_credential_button(self):
+        call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
+        self.assertEqual(self.client.post(self.detail("github"), {
+            "action": "save", "department": "operations", "GITHUB_TOKEN": "fixture-initial",
+        }).status_code, 302)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                DELETE FROM collector_credential
+                WHERE integration_key = 'github' AND name = 'GITHUB_TOKEN'
+            """)
+        page = self.client.get(self.detail("github"))
+        self.assertContains(page, 'name="GITHUB_TOKEN"')
+        self.assertContains(page, 'hx-trigger="change, submit"')
+        self.assertNotContains(page, "Apply credential")
+        self.assertNotContains(page, "Apply and enable")
+        self.assertEqual(self.client.post(self.detail("github"), {
+            "action": "rotate", "credential_name": "GITHUB_TOKEN", "GITHUB_TOKEN": "fixture-loaded",
+        }).status_code, 302)
+        self.assertEqual(self.client.post(self.detail("github"), {
+            "action": "reveal", "credential_name": "GITHUB_TOKEN",
+        }).json(), {"value": "fixture-loaded"})
 
     def _seed(self):
         call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())

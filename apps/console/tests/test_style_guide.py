@@ -49,6 +49,13 @@ class StyleGuideTests(TestCase):
         self.assertContains(response, "API | Broken")
         self.assertContains(response, "Example API interruption")
         self.assertContains(response, "Email is read-only in this example.")
+        self.assertContains(response, "commits on change through HTMX")
+        self.assertContains(response, "Deliberate exception")
+        self.assertContains(response, ">Enable</button>")
+        self.assertNotContains(response, "Apply credential")
+        self.assertNotContains(response, "Apply and enable")
+        self.assertContains(response, 'id="credential-guide-vault-setup"')
+        self.assertContains(response, 'id="credential-guide-setup"')
         for state, checked in (("on", "true"), ("off", "false")):
             switch_id = f"example-switch-{state}"
             self.assertContains(response, f'<span id="{switch_id}-label">Enabled</span>', html=True)
@@ -61,6 +68,17 @@ class StyleGuideTests(TestCase):
         self.assertEqual(example[0].get("data-delete-consequence"), "This example represents a permanent deletion.")
         self.assertIsNone(example[0].get("hx-confirm"))
         self.assertNotContains(response, "hx-confirm")
+
+    def test_vault_setup_example_cannot_implicitly_submit_on_enter(self):
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse("style_guide"))
+        page = html.fromstring(response.content)
+        field, = page.xpath('//*[@id="credential-guide-vault-setup"]//input[@type="password"]')
+
+        # Enter can only implicitly submit a form if the field has a form owner.
+        self.assertFalse(field.xpath('ancestor::form'))
+        self.assertIsNone(field.get("form"))
+        self.assertIsNone(field.get("name"))
 
     def test_client_deployments_do_not_mount_the_guide(self):
         url = reverse("style_guide")

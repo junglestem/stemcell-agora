@@ -180,37 +180,40 @@ class ThemePackTests(SimpleTestCase):
             self.assertIn(name, themes.THEME_TOKENS)
             self.assertTrue(root[name].startswith("var(--"), name)
             self.assertIn(root[name][6:-1], steps, name)
+        shared_radii = {"radius-button": "var(--r-6)", "radius-field": "var(--r-6)", "radius-card": "var(--r-12)"}
+        self.assertEqual({name: root[name] for name in shared_radii}, shared_radii)
+        palette_roles = themes.SHAPE_TOKENS - shared_radii.keys()
         for palette in PACKS:
             light = _tokens(_body(self.base, palette, dark=False))
             dark = _tokens(_body(self.base, palette, dark=True))
             for name, steps in families.items():
                 for mode, tokens in (("light", light), ("dark", dark)):
+                    if name in shared_radii:
+                        self.assertNotIn(name, tokens, f"{palette} {mode} {name} inherits from the root")
+                        continue
                     self.assertIn(name, tokens, f"{palette} {mode} {name}")
                     value = tokens[name]
                     self.assertTrue(value.startswith("var(--") and value.endswith(")"), f"{palette} {mode} {value}")
                     self.assertIn(value[6:-1], steps, f"{palette} {mode} {name}")
                     self.assertNotEqual(value, f"var(--{name})")
             self.assertEqual(
-                {name: light[name] for name in themes.SHAPE_TOKENS},
-                {name: dark[name] for name in themes.SHAPE_TOKENS},
+                {name: light[name] for name in palette_roles},
+                {name: dark[name] for name in palette_roles},
                 palette,
             )
             for step in themes.RADIUS_STEPS | themes.ELEVATION_STEPS | themes.SPACE_STEPS | themes.FONT_STEPS:
                 self.assertNotIn(step, light, palette)
                 self.assertNotIn(step, dark, palette)
-        stock = {name: root[name] for name in themes.SHAPE_TOKENS}
-        junglestem = {name: _tokens(_body(self.base, "junglestem", dark=False))[name] for name in themes.SHAPE_TOKENS}
-        kind = {name: _tokens(_body(self.base, "kind", dark=False))[name] for name in themes.SHAPE_TOKENS}
+        stock = {name: root[name] for name in palette_roles}
+        junglestem = {name: _tokens(_body(self.base, "junglestem", dark=False))[name] for name in palette_roles}
+        kind = {name: _tokens(_body(self.base, "kind", dark=False))[name] for name in palette_roles}
         self.assertEqual(junglestem, stock)
         self.assertEqual(kind, stock)
         signal = _tokens(_body(self.base, "signal", dark=False))
-        for name in themes.RADIUS_ROLES | themes.ELEVATION_ROLES:
+        for name in (themes.RADIUS_ROLES | themes.ELEVATION_ROLES) - shared_radii.keys():
             self.assertEqual(signal[name], "var(--r-0)" if name.startswith("radius-") else "var(--elev-0)", name)
         self.assertEqual(signal["font-ui"], "var(--font-console)")
         elevation = _tokens(_body(self.base, "elevation", dark=False))
-        self.assertEqual(elevation["radius-button"], "var(--r-12)")
-        self.assertEqual(elevation["radius-card"], "var(--r-16)")
-        self.assertEqual(elevation["radius-field"], "var(--r-8)")
         self.assertEqual(elevation["shadow-card"], "var(--elev-m2)")
         self.assertEqual(elevation["shadow-board"], "var(--elev-m1)")
         self.assertEqual(elevation["shadow-dialog"], "var(--elev-m3)")

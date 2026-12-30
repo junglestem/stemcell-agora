@@ -347,8 +347,13 @@ class PartnerIntegrationTests(TestCase):
                 WHERE integration_key IN ('quickbooks', 'quickbooks_demo')
             """)
         health = self.client.get(reverse("console:integration_health"))
-        self.assertContains(health, '<option value="quickbooks">QuickBooks</option>', html=True)
-        self.assertContains(health, '<option value="quickbooks_demo">QuickBooks Demo</option>', html=True)
+        tree = html.fromstring(health.content)
+        names = {}
+        for card in tree.xpath('//*[@id="main"]//article[contains(@class,"capture-card") and @id!="capture-totals"]'):
+            heading, = card.xpath('.//h2[contains(@class,"capture-health-name")]')
+            names[card.get("id")] = heading.text_content().strip()
+        self.assertEqual(names, {"quickbooks": "QuickBooks", "quickbooks_demo": "QuickBooks Demo"})
+        self.assertEqual(tree.xpath('//*[@id="main"]//select'), [])
 
     def test_plaid_labels_distinguish_sandbox_twin_from_production(self):
         call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO(),

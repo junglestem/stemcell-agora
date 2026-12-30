@@ -1,14 +1,8 @@
-{% load static %}
-<div data-shell-section data-section-cache data-section-title="Integration health · {{ tenant.name }}" data-section-scope="{{ section_scope }}" data-section-ttl="{{ section_ttl }}" data-section-scripts="{% static 'console/integration-health.js' %}" hx-history="false">
+<div data-shell-section data-section-cache data-section-title="Integration health · {{ tenant.name }}" data-section-scope="{{ section_scope }}" data-section-ttl="{{ section_ttl }}" hx-history="false">
   <nav class="shell-crumbs crumbs" aria-label="Breadcrumb">/ {{ shell_current.trail }}</nav>
   <h1>Integration health</h1>
   {% include "console/_health_totals.html" %}
   {% include "core/callout.html" with headline="Capture health" body=note only %}
   <div id="health-refresh" hidden hx-get="{% url 'console:integration_health_refresh' %}" hx-trigger="every {{ refresh_beat }}s, abos:refocus" hx-swap="none"></div>
-  <label for="health-integration-filter">Integration</label>
-  <select id="health-integration-filter" data-section-selection>
-    <option value="">All integrations</option>
-    {% for row in rows %}<option value="{{ row.key }}">{{ row.name }}</option>{% endfor %}
-  </select>
   {% include "console/_health_cards.html" %}
 </div>

@@ -380,8 +380,9 @@ class ModelRecordTests(TestCase):
         self.assertEqual(composer_client.model_for_integration("github"), SONNET)
         page = self.client.get(reverse("console:partner_integrations"))
         html = page.content.decode()
-        plaid = html[html.index('id="plaid"'):html.index("</header>", html.index('id="plaid"'))]
-        github = html[html.index('id="github"'):html.index("</header>", html.index('id="github"'))]
+        # E16 table rows end at </tr>; the old card header no longer wraps the indicator.
+        plaid = html[html.index('id="plaid"'):html.index("</tr>", html.index('id="plaid"'))]
+        github = html[html.index('id="github"'):html.index("</tr>", html.index('id="github"'))]
         self.assertIn("#F3E5F5", plaid)
         self.assertIn("#4A148C", plaid)
         self.assertIn("Muse Wonder", plaid)

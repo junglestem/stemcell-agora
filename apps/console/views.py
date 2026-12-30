@@ -53,6 +53,7 @@ from apps.moab.services import (
     add_model,
     dataset_badges,
     integration_mark,
+    selection_appearance,
     model_surface,
     remove_model,
     restore_model,
@@ -435,6 +436,19 @@ def style_guide(request):
             ],
         },
     }
+    integration_examples = [
+        {
+            "key": f"guide-{key}", "name": name, "mark": integration_mark(key),
+            "enabled": enabled, "api": collector_api_badge(enabled, failures, raised_at, backing_off),
+            "list_badge": {"value": cadence}, "model": selection_appearance(None, None, model),
+        }
+        for key, name, enabled, failures, backing_off, cadence, model in (
+            ("github", "GitHub", True, 0, False, "300s (auto)", "anthropic/claude-sonnet-4.6"),
+            ("plaid", "Plaid", True, 1, True, "900s (manual)", "meta/muse-wonder"),
+            ("websites", "Websites", True, 1, False, "300s (auto)", "anthropic/claude-sonnet-4.6"),
+            ("analytics", "Analytics", False, 0, False, "—", ""),
+        )
+    ]
     empty_table = {
         "columns": columns,
         "count_label": "0 Events",
@@ -450,6 +464,8 @@ def style_guide(request):
         events=[events[int(second_page)]],
         table=table,
         empty_table=empty_table,
+        integration_examples=_integration_groups(integration_examples),
+        integration_count=len(integration_examples),
         guide_setup={"name": "guide-setup", "label": "Access token", "required": True},
         guide_loaded={"name": "guide-loaded", "label": "Production secret", "stored": True, "vault_actions": True},
         guide_oauth={"name": "guide-oauth", "label": "Refresh token", "stored": True},
@@ -1310,6 +1326,7 @@ def _partner_card_context(request):
     rows = _partner_rows(request)
     return {
         **_integration_groups(rows),
+        "integration_count": len(rows),
         "manual_pins": sum(row["cadence_mode"] == "manual" for row in rows),
     }
 

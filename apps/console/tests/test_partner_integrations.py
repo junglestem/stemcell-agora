@@ -108,7 +108,7 @@ class PartnerIntegrationTests(TestCase):
         self.assertIn("<title>Integrations · ", html)
         self.assertIn("<h1>Integrations</h1>", html)
         self.assertNotIn('id="model-legend"', html)
-        self.assertIn('aria-label="API | — | —"', html)
+        self.assertIn('aria-label="API | —"', html)
         self.assertNotIn('aria-label="API | 300s', html)
         self.assertIn(f"every {system_beat_seconds()}s", html)
         self.assertIn('title="Integrations" aria-current="page"><span>Integrations</span>', html)
@@ -149,7 +149,8 @@ class PartnerIntegrationTests(TestCase):
         self.assertEqual(row["api"]["value"], "Connected")
         self.assertEqual(row["list_badge"]["value"], "300s (auto)")
         self.assertEqual(row["list_badge"]["tone"], "positive")
-        self.assertContains(page, 'aria-label="API | 300s (auto) |')
+        self.assertContains(page, 'aria-label="API | Connected"')
+        self.assertContains(page, 'class="partner-integration-cadence">300s (auto)</td>')
         self.assertContains(self.client.get(self.detail("github")), 'aria-label="Beat | 300s (auto)"')
         health = self.client.get(reverse("console:integration_health")).content.decode()
         card = health[health.index('id="github"'):health.index("</article>", health.index('id="github"'))]
@@ -186,8 +187,8 @@ class PartnerIntegrationTests(TestCase):
             value, fragment = shown()
             self.assertEqual(value, "300s (auto)")
             html = fragment.content.decode()
-            card = html[html.index('id="github"'):html.index("</article>", html.index('id="github"'))]
-            self.assertIn('aria-label="API | 300s (auto) |', card)
+            card = html[html.index('id="github"'):html.index("</tr>", html.index('id="github"'))]
+            self.assertIn('class="partner-integration-cadence">300s (auto)</td>', card)
 
         with connection.cursor() as cursor:
             cursor.execute("""
@@ -198,8 +199,8 @@ class PartnerIntegrationTests(TestCase):
         value, fragment = shown()
         self.assertEqual(value, "900s (manual)")
         html = fragment.content.decode()
-        card = html[html.index('id="github"'):html.index("</article>", html.index('id="github"'))]
-        self.assertIn('aria-label="API | 900s (manual) |', card)
+        card = html[html.index('id="github"'):html.index("</tr>", html.index('id="github"'))]
+        self.assertIn('class="partner-integration-cadence">900s (manual)</td>', card)
         self.assertContains(self.client.get(self.detail("github")), 'aria-label="Beat | 900s (manual)"')
 
     def test_a_paced_wait_does_not_replace_the_cadence_badge(self):
@@ -212,10 +213,10 @@ class PartnerIntegrationTests(TestCase):
                 VALUES ('godaddy', %s, true)
             """, (now + timedelta(minutes=15),))
         with patch("apps.commondata.partner_integrations.timezone.now", return_value=now):
-            self.assertContains(self.client.get(self.url), 'aria-label="API | 300s (auto) |')
+            self.assertContains(self.client.get(self.url), 'class="partner-integration-cadence">300s (auto)</td>')
             self.assertContains(self.client.get(self.detail("godaddy")), 'aria-label="Beat | 300s (auto)"')
         with patch("apps.commondata.partner_integrations.timezone.now", return_value=now + timedelta(minutes=15)):
-            self.assertContains(self.client.get(self.url), 'aria-label="API | 300s (auto) |')
+            self.assertContains(self.client.get(self.url), 'class="partner-integration-cadence">300s (auto)</td>')
             self.assertContains(self.client.get(self.detail("godaddy")), 'aria-label="Beat | 300s (auto)"')
 
     @override_settings(COMPOSER_MODEL="")
@@ -257,30 +258,30 @@ class PartnerIntegrationTests(TestCase):
         self.assertEqual(rows["unifi_home"]["list_badge"]["tone"], "negative")
         self.assertEqual(rows["analytics"]["list_badge"]["value"], "300s (auto)")
         self.assertEqual(rows["analytics"]["list_badge"]["tone"], "neutral")
-        self.assertContains(page, 'class="lv-badge lv-badge--negative" aria-label="API | 300s (auto) | Claude Sonnet 4.6"')
-        self.assertContains(page, 'data-cadence-mode="auto"')
-        self.assertContains(page, 'aria-label="API | 300s (auto) | Claude Sonnet 4.6"')
+        self.assertContains(page, 'class="lv-badge lv-badge--negative" aria-label="API | Broken"')
+        self.assertContains(page, 'class="partner-integration-cadence">300s (auto)</td>')
+        self.assertContains(page, 'aria-label="API | Connected"')
         self.assertNotContains(page, 'id="model-legend"')
-        self.assertNotContains(page, '<span class="lv-badge-copy">Connected</span>')
+        self.assertContains(page, '<span class="lv-badge-copy">Connected</span>')
         self.assertNotContains(page, '<span class="lv-badge-copy">Partial</span>')
-        self.assertNotContains(page, '<span class="lv-badge-copy">Broken</span>')
+        self.assertContains(page, '<span class="lv-badge-copy">Broken</span>')
         self.assertContains(page, '<span class="lv-badge-sizer" aria-hidden="true">Connected</span>')
         self.assertContains(page, '<span class="lv-badge-sizer" aria-hidden="true">86400s (manual)</span>')
         self.assertNotContains(page, "Beat |")
         html = page.content.decode()
 
-        def header(key):
+        def table_row(key):
             start = html.index(f'id="{key}"')
-            return html[start:html.index("</header>", start)]
+            return html[start:html.index("</tr>", start)]
 
-        github_card = header("github")
-        self.assertLess(github_card.index('aria-label="API | 300s (auto) | Claude Sonnet 4.6"'), github_card.index(">Enabled<"))
+        github_card = table_row("github")
+        self.assertLess(github_card.index('aria-label="API | Connected"'), github_card.index(">Enabled<"))
         self.assertIn('class="lv-badge lv-badge--positive"', github_card)
         self.assertLess(github_card.index(">Enabled<"), github_card.index('role="switch"'))
         self.assertIn('aria-checked="true"', github_card)
-        analytics_card = header("analytics")
-        self.assertIn('class="lv-badge lv-badge--neutral" aria-label="API | 300s (auto) | —"', analytics_card)
-        self.assertLess(analytics_card.index(">Enabled<"), analytics_card.index('role="switch"'))
+        analytics_card = table_row("analytics")
+        self.assertIn('class="lv-badge lv-badge--neutral" aria-label="API | —"', analytics_card)
+        self.assertLess(analytics_card.index(">Disabled<"), analytics_card.index('role="switch"'))
         self.assertIn('aria-checked="false"', analytics_card)
         detail = self.client.get(self.detail("github"))
         self.assertContains(detail, 'aria-label="API | Connected | Claude Sonnet 4.6"')
@@ -1274,7 +1275,7 @@ class TuneRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 }])
                 page = context.new_page()
                 page.goto(list_url)
-                expect(page.locator("#github .lv-badge")).to_have_attribute("aria-label", re.compile(r"Muse Wonder$"))
+                expect(page.locator("#github .lv-badge-model")).to_have_attribute("data-model", "meta/muse-wonder")
                 page.locator("#edit-github").click()
                 sidecar = page.locator("dialog.shell-detail")
                 expect(sidecar).to_be_visible()
@@ -1336,8 +1337,8 @@ class TuneRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 )
                 expect(sidecar.locator("#model-tune")).not_to_have_attribute("hx-trigger")
                 expect(cadence).to_have_value("42")
-                expect(page.locator("#github .lv-badge")).to_have_attribute(
-                    "aria-label", re.compile(r"Claude Sonnet 4\.6$"), timeout=10000,
+                expect(page.locator("#github .lv-badge-model")).to_have_attribute(
+                    "data-model", sonnet, timeout=10000,
                 )
                 expect(sidecar).to_be_visible()
                 expect(page).to_have_url(list_url)
@@ -1383,7 +1384,7 @@ class CadencePreviewBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     page.get_by_role("button", name="Back to integrations").click()
                 self.assertEqual(saved.value.status, 200)
                 self.assertIn('id="websites" hx-swap-oob="outerHTML"', saved.value.text())
-                expect(page.locator("#websites .lv-badge-value .lv-badge-copy")).to_have_text("600s (manual)")
+                expect(page.locator("#websites .partner-integration-cadence")).to_have_text("600s (manual)")
                 expect(page).to_have_url(self.live_server_url + listing)
                 page.goto(self.live_server_url + detail)
                 expect(page.locator('input[name="cadence_seconds"]')).to_have_value("600")
@@ -1523,8 +1524,8 @@ class CadenceRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     "name": session.key, "value": session.value, "url": self.live_server_url,
                 }])
                 page.goto(self.live_server_url + reverse("console:partner_integrations"))
-                copy = page.locator("#github .lv-badge-value .lv-badge-copy")
-                expect(copy).to_have_text("1s (auto)")
+                cadence = page.locator("#github .partner-integration-cadence")
+                expect(cadence).to_have_text("1s (auto)")
                 page.evaluate("""() => {
                     const mark = document.createElement("i");
                     mark.id = "cadence-stay";
@@ -1537,12 +1538,12 @@ class CadenceRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     });
                 }""")
                 store_cadence(600, "auto")
-                expect(copy).to_have_text("1s (auto)", timeout=8000)
+                expect(cadence).to_have_text("1s (auto)", timeout=8000)
                 store_cadence(600, "manual")
-                expect(copy).to_have_text("600s (manual)", timeout=8000)
+                expect(cadence).to_have_text("600s (manual)", timeout=8000)
                 self.assertGreaterEqual(page.evaluate("() => window.__cadenceSwaps"), 1)
                 expect(page.locator("#cadence-stay")).to_have_count(1)
-                expect(page.locator("#github .lv-badge")).to_have_attribute("aria-label", "API | 600s (manual) | —")
+                expect(page.locator("#github .lv-badge")).to_have_attribute("aria-label", "API | Connected")
             finally:
                 browser.close()
 

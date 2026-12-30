@@ -1,0 +1,32 @@
+<div class="list-card stat-table-card partner-integration-table">
+  <div class="stat-table-count">{{ integration_count }} Integration{{ integration_count|pluralize }}</div>
+  <div class="list-table" role="region" aria-label="Integrations" tabindex="0">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Integration</th>
+          <th scope="col">API status</th>
+          <th scope="col">Cadence</th>
+          <th scope="col">Composer model</th>
+          <th scope="col">Enabled</th>
+          <th scope="col">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="enabled-integrations" aria-label="Enabled integrations in run order"{% if not guide_example %} x-data="collectorRunOrder"{% endif %}>
+        {% for row in enabled_rows %}
+          {% include "console/_partner_integration_card.html" %}
+        {% endfor %}
+      </tbody>
+      <tbody id="unused-integrations" aria-label="Unused integrations">
+        {% for row in disabled_rows %}
+          {% include "console/_partner_integration_card.html" %}
+        {% endfor %}
+        {% if not enabled_rows and not disabled_rows %}
+          <tr><td class="empty-state-cell" colspan="6">
+            {% include "core/empty_state.html" with icon="info" heading="No integrations" only %}
+          </td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+</div>

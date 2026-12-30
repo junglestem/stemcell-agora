@@ -1,4 +1,4 @@
-"""Read Meta Insights using the assets assigned to a Business system user."""
+"""Read Meta profiles and insights using the assets assigned to a Business system user."""
 import re
 from datetime import date, datetime, time, timedelta, timezone
 from urllib.parse import parse_qs, urlsplit
@@ -29,8 +29,22 @@ MEDIA_METRICS = {
     "STORY": ("reach", "views", "replies", "shares", "navigation", "total_interactions"),
 }
 METRIC_DATASETS = ("page_insight", "instagram_account_insight", "instagram_media_insight")
-DATASETS = frozenset((*METRIC_DATASETS, "ads_insight", "ads_conversion", "insight_failure"))
-FAILURE_MARKERS = dict.fromkeys(DATASETS - {"insight_failure"}, "insight_failure")
+PROFILE_FIELDS = {
+    "pages": (
+        "id,name,username,about,category,category_list,description,fan_count,followers_count,"
+        "is_published,link,website,location,phone,instagram_business_account"
+        "{id,username,name,biography,website,followers_count,follows_count,media_count,profile_picture_url}"
+    ),
+    "ad_accounts": (
+        "id,account_id,name,account_status,disable_reason,currency,timezone_id,timezone_name,"
+        "timezone_offset_hours_utc,business_country_code,amount_spent,balance,spend_cap"
+    ),
+}
+INSIGHT_DATASETS = (*METRIC_DATASETS, "ads_insight", "ads_conversion")
+DATASETS = frozenset((
+    *INSIGHT_DATASETS, "insight_failure", "page_profile", "ad_account_profile", "instagram_profile",
+))
+FAILURE_MARKERS = dict.fromkeys(INSIGHT_DATASETS, "insight_failure")
 METRIC_REFUSALS = {"meta_invalid_metric", "meta_story_viewer_threshold", "meta_metric_refused"}
 THROTTLES = {4, 17, 32, 613, 80000, 80001, 80002, 80003, 80004, 80005}
 
@@ -41,10 +55,8 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http):
     secrets = [token]
     page_tokens = {}
     pending = list((state_cursor or {}).get("pending", [
-        {"edge": "pages", "path": "me/accounts", "params": {
-            "fields": "id,instagram_business_account{id}",
-        }},
-        {"edge": "ad_accounts", "path": "me/adaccounts", "params": {"fields": "id"}},
+        {"edge": "pages", "path": "me/accounts", "params": {}},
+        {"edge": "ad_accounts", "path": "me/adaccounts", "params": {}},
     ]))
     end = (state_cursor or {}).get("end", now.date().isoformat())
     error = (state_cursor or {}).get("error")
@@ -215,19 +227,32 @@ def _collect(http, token, secrets, page_tokens, task, end):
             secrets.append(page_token)
             page_tokens[page] = page_token
         token = page_tokens[page]
-    payload = _read(http, token, task["path"], task["params"])
+    edge = task["edge"]
+    params = task["params"]
+    if edge in PROFILE_FIELDS:
+        # Apply the current field selection to discovery tasks resumed from old cursors.
+        params = {**params, "fields": PROFILE_FIELDS[edge]}
+    payload = _read(http, token, task["path"], params)
     rows = payload.get("data")
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise PollError("invalid_response")
     following = _next(task, payload)
-    edge = task["edge"]
     records = []
     children = []
     for row in rows:
         if edge == "pages":
             children.extend(_page_jobs(row, end))
+            page = row["id"]
+            records.append(Record("page_profile", page, row, scope={"account": page}, snapshot=True))
+            if linked := row.get("instagram_business_account"):
+                account = linked["id"]
+                records.append(Record("instagram_profile", account, linked,
+                                      scope={"account": account}, snapshot=True))
         elif edge == "ad_accounts":
             children.extend(_ad_jobs(row))
+            asset = row["id"]
+            records.append(Record("ad_account_profile", asset, row,
+                                  scope={"account": asset.removeprefix("act_")}, snapshot=True))
         elif edge == "media":
             media = _id(row.get("id"))
             product = row.get("media_product_type") or "FEED"

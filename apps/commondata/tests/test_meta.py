@@ -54,6 +54,16 @@ class MetaCollectorTests(TestCase):
         system_token = "sample-system-credential"
         page_token = "sample-page-credential"
 
+        page_profile = {
+            "id": "111", "name": "Junglestem", "fan_count": 30, "followers_count": 30,
+            "category": "Business", "is_published": True, "instagram_business_account": None,
+        }
+        instagram_profile = {"id": "333", "username": "example", "followers_count": 12, "media_count": 3}
+        ad_profile = {
+            "id": "act_444", "account_id": "444", "name": "Junglestem", "account_status": 1,
+            "currency": "USD", "timezone_name": "America/New_York", "timezone_offset_hours_utc": -5,
+        }
+
         def transport(method, url, *, params, headers, **kwargs):
             self.assertEqual(method, "GET")
             self.assertTrue(url.startswith(meta.GRAPH + "/"))
@@ -63,9 +73,11 @@ class MetaCollectorTests(TestCase):
             self.assertEqual(headers["Authorization"], f"Bearer {auth}")
             requests.append((path, params))
             if path == "me/accounts":
+                self.assertIn("fan_count,followers_count", params["fields"])
+                self.assertIn("instagram_business_account{id,username", params["fields"])
                 if not params.get("after"):
-                    return respond([{"id": "111"}], next_cursor="page-two")
-                return respond([{"id": "222", "instagram_business_account": {"id": "333"}}])
+                    return respond([page_profile], next_cursor="page-two")
+                return respond([{"id": "222", "instagram_business_account": instagram_profile}])
             if path in {"111", "222"}:
                 return Response(200, json.dumps({"access_token": page_token}))
             if path in {"111/insights", "222/insights"}:
@@ -74,7 +86,8 @@ class MetaCollectorTests(TestCase):
                 return respond([{"name": "page_media_view", "period": "day", "values": points}]
                                if params["until"] == int(now.timestamp()) else [])
             if path == "me/adaccounts":
-                return respond([{"id": "act_444"}])
+                self.assertIn("account_status,disable_reason,currency,timezone_id,timezone_name", params["fields"])
+                return respond([ad_profile])
             if path == "act_444/insights":
                 self.assertEqual(params["date_preset"], "maximum")
                 self.assertEqual(params["time_increment"], 1)
@@ -146,10 +159,21 @@ class MetaCollectorTests(TestCase):
                          {"campaign", "adset", "ad"})
         self.assertEqual({r.payload["asset_id"] for r in records if r.dataset == "instagram_media_insight"},
                          {"666", "667", "668"})
+        profiles = [r for r in records if r.dataset.endswith("_profile")]
+        self.assertEqual([(r.dataset, r.source_record, r.payload) for r in profiles], [
+            ("page_profile", "111", page_profile),
+            ("page_profile", "222", {"id": "222", "instagram_business_account": instagram_profile}),
+            ("instagram_profile", "333", instagram_profile),
+            ("ad_account_profile", "act_444", ad_profile),
+        ])
         with connection.cursor() as cursor:
             integration = {"key": "meta", "org_node_id": self.world.acme_root.pk,
                            "rbac_domain": "sales_marketing", "public": False, "target_scope": {"account": ["111"]}}
-            self.assertEqual(stage_records(cursor, integration, records, now), 12)
+            cursor.execute("""
+                UPDATE collector_integration SET target_scope = '{"account": ["111"]}'
+                WHERE integration_key = 'meta'
+            """)
+            self.assertEqual(stage_records(cursor, integration, records, now), 16)
             cursor.execute("""
                 SELECT e.dataset, array_agg(DISTINCT f.payload->>'account_id' ORDER BY f.payload->>'account_id')
                 FROM facts_endpoint e JOIN facts_fact f ON f.endpoint_id = e.id
@@ -158,8 +182,23 @@ class MetaCollectorTests(TestCase):
             self.assertEqual(dict(cursor.fetchall()), {
                 "page_insight": ["111", "222"], "ads_insight": ["444"], "ads_conversion": ["444"],
                 "instagram_account_insight": ["333"], "instagram_media_insight": ["333"],
-                "insight_failure": [None],
+                "insight_failure": [None], "page_profile": [None], "instagram_profile": [None],
+                "ad_account_profile": ["444"],
             })
+            stage_records(cursor, integration, profiles, now + timedelta(minutes=5))
+            page_profile["followers_count"] = 31
+            later = now + timedelta(minutes=10)
+            changed = meta.poll(credentials, {}, now=later, timeout=30, state_cursor=None,
+                                http=Http(transport=transport))
+            self.assertFalse(changed.failed)
+            stage_records(cursor, integration, changed.records, later)
+            cursor.execute("""
+                SELECT f.marker, f.payload->>'followers_count'
+                FROM facts_endpoint e JOIN facts_fact f ON f.endpoint_id = e.id
+                WHERE e.integration_key = 'meta' AND e.dataset = 'page_profile' AND f.source_record = '111'
+                ORDER BY f.observed_at
+            """)
+            self.assertEqual(cursor.fetchall(), [("", "30"), ("ditto", None), ("", "31")])
 
     def test_out_of_support_follower_count_in_resumed_sweep_is_recorded(self):
         now = datetime(2026, 12, 29, tzinfo=UTC)

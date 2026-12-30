@@ -12,7 +12,7 @@ import json
 import re
 import uuid
 
-from django.db import router, transaction
+from django.db import IntegrityError, router, transaction
 
 from apps.access import services as access
 from apps.tenancy import services as tenancy
@@ -31,6 +31,7 @@ MAX_FILE = 100_000
 FORBIDDEN = frozenset({"datasets", "rows", "payload", "facts", "records", "source_record"})
 _COMPONENT_NAMES = set(COMPONENTS) | set(INTEGRATION_COMPONENTS) | set(BOARD_COMPONENTS) | {STRUCTURE}
 _CALL = re.compile(r"\b([A-Z][A-Za-z0-9]*)\s*\(")
+_LABEL = re.compile(r"[A-Za-z0-9_-]{1,120}")
 _KEY = re.compile(r"^[0-9a-f]{32}$")
 
 
@@ -247,6 +248,12 @@ def current(template_key: str) -> Pin | None:
     return _versions(template_key).first()
 
 
+def current_by_label(label: str) -> Pin | None:
+    if not isinstance(label, str) or not _LABEL.fullmatch(label):
+        return None
+    return Pin.objects.filter(kind=Pin.TEMPLATE, label=label, retired=False).order_by("-version").first()
+
+
 def _at(template_key: str, version: int | None) -> Pin | None:
     row = current(template_key)
     if row is None or version is None:
@@ -331,13 +338,13 @@ def library(user, scope=None) -> list[dict]:
     return [_describe(row, owner=owner) for row in visible]
 
 
-def _write(user, *, template_key, version, title, audience, spec, question):
+def _write(user, *, template_key, version, title, audience, spec, question, label=""):
     lang = spec["lang"]
     sources = list(spec["keys"])
     return Pin.objects.create(
         title=title, lang=lang, owner_sub=str(user.pk), kind=Pin.TEMPLATE, sources=sources,
         spec=spec, spec_key=_spec_key(template_key, version), claimed=False, question=question or "",
-        template_key=template_key, version=version, binding=EXACT, audience=audience,
+        template_key=template_key, version=version, binding=EXACT, audience=audience, label=label,
     )
 
 
@@ -350,15 +357,25 @@ def _audit(user, action, pin: Pin):
     })
 
 
-def create(user, spec: dict, *, title, binding, audience, question="") -> Pin:
+def create(user, spec: dict, *, title, binding, audience, question="", label="") -> Pin:
     _require_author(user)
     _binding(binding)
     title = _title(title)
+    if label != "" and (not isinstance(label, str) or not _LABEL.fullmatch(label)):
+        raise TemplateError("Use up to 120 ASCII letters, digits, hyphens, or underscores for the label.")
     nodes = _audience(user, audience)
     stored = template_spec(spec)
     template_key = uuid.uuid4().hex
-    with transaction.atomic(using=router.db_for_write(Pin)):
-        pin = _write(user, template_key=template_key, version=1, title=title, audience=nodes, spec=stored, question=question)
+    try:
+        with transaction.atomic(using=router.db_for_write(Pin)):
+            pin = _write(
+                user, template_key=template_key, version=1, title=title, audience=nodes,
+                spec=stored, question=question, label=label,
+            )
+    except IntegrityError as exc:
+        if getattr(getattr(exc.__cause__, "diag", None), "constraint_name", None) == "one_active_template_per_label":
+            raise TemplateError("That template label is already in use.", status=409) from exc
+        raise
     _audit(user, "dashboard_template.save", pin)
     return pin
 
@@ -391,7 +408,7 @@ def revise_profile(user, template_key: str, *, title, binding, audience, spec, q
             raise TemplateError("That profile is not available.", status=404)
         pin = _write(
             user, template_key=template_key, version=previous.version + 1, title=title,
-            audience=tokens, spec=stored, question=question or previous.question,
+            audience=tokens, spec=stored, question=question or previous.question, label=previous.label,
         )
     _audit(user, "dashboard_template.save", pin)
     return pin
@@ -404,6 +421,7 @@ def revise(user, template_key: str, *, title, binding, audience, spec=None, ques
     title = _title(title)
     nodes = _audience(user, audience)
     with transaction.atomic(using=router.db_for_write(Pin)):
+        _versions(template_key).select_for_update().filter(version=1).first()
         previous = _versions(template_key).select_for_update().first()
         if previous is None:
             raise TemplateError("That template is not available to you.", status=404)
@@ -417,6 +435,7 @@ def revise(user, template_key: str, *, title, binding, audience, spec=None, ques
         pin = _write(
             user, template_key=template_key, version=previous.version + 1, title=title,
             audience=nodes, spec=stored, question=question if question is not None else previous.question,
+            label=previous.label,
         )
     _audit(user, "dashboard_template.save", pin)
     return pin
@@ -428,6 +447,7 @@ def _profile_row(pin):
 
 def _drop(user, template_key: str) -> None:
     with transaction.atomic(using=router.db_for_write(Pin)):
+        _versions(template_key).select_for_update().filter(version=1).first()
         rows = list(_versions(template_key).select_for_update())
         if not rows:
             raise TemplateError("That template is not available to you.", status=404)
@@ -517,6 +537,7 @@ def document_of(pin: Pin) -> dict:
         "v": EXPORT_VERSION,
         "kind": EXPORT_KIND,
         "title": pin.title,
+        **({"label": pin.label} if pin.label else {}),
         "binding": pin.binding,
         "question": pin.question,
         "spec": {
@@ -557,5 +578,5 @@ def import_file(user, raw: bytes, *, audience) -> Pin:
     question = parsed.get("question")
     return create(
         user, parsed.get("spec"), title=parsed.get("title"), binding=parsed.get("binding"), audience=audience,
-        question=question if isinstance(question, str) else "",
+        question=question if isinstance(question, str) else "", label=parsed.get("label", ""),
     )

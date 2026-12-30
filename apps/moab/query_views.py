@@ -14,6 +14,7 @@ from django.views.decorators.http import require_POST, require_safe
 
 from apps.console import services as console
 
+from . import dashboard_templates as templates
 from . import feedback_export, integrations, model_registry, query_history, query_snapshot, smart_board
 from .boards import services as boards, sharing
 from .boards.models import Pin
@@ -58,18 +59,20 @@ def ask(request):
         return JsonResponse({"error": "Enter a question of up to 500 characters."}, status=400)
     keys = body.get("integrations", body.get("integration"))
     has_source = "integrations" in body or "integration" in body
-    has_template = isinstance(body.get("template"), str) and bool(body["template"])
     # Help submissions carry the current scope in selection instead.
     selected = keys if has_source else body.get("selection", [])
     if isinstance(selected, str):
         selected = [selected]
     if not (isinstance(selected, list) and len(selected) <= 40
-            and (selected or not has_source or has_template)
             and all(isinstance(key, str) and key for key in selected)):
         return JsonResponse({"error": "Choose a data source to ask about."}, status=400)
     try:
         scope = scope_for(request.user)
-        template, explicit = _applied_template(request, body)
+        pin = templates.current_by_label(question)
+        label_frame = templates.frame_for(request.user, pin.template_key) if pin is not None else None
+        template, explicit = (label_frame, False) if label_frame else _applied_template(request, body)
+        if template is None and has_source and not selected:
+            return JsonResponse({"error": "Choose a data source to ask about."}, status=400)
         if template:
             keys = template["spec"]["keys"]
         amendment = body.get("amendment", "") if isinstance(body.get("amendment"), str) else ""
@@ -83,7 +86,7 @@ def ask(request):
         if not has_source and not template:
             return JsonResponse({"error": "Choose a data source to ask about."}, status=400)
         binding = body.get("steer")
-        if isinstance(binding, dict) and scope.owner_sub:
+        if label_frame is None and isinstance(binding, dict) and scope.owner_sub:
             changed = _steer(scope, question, binding, selected if has_source else keys)
             if changed is not None:
                 return changed
@@ -192,8 +195,6 @@ def _applied_template(request, body):
     named = body.get("template")
     if not isinstance(named, str) or not named:
         return None, False
-    from . import dashboard_templates as templates
-
     frame = templates.frame_for(request.user, named)
     if frame is None:
         raise Http404
@@ -375,8 +376,6 @@ def answer_token(scope, spec, question, interaction=None, *, from_cache=False):
 
 
 def _offer(sub, spec, *, from_cache=False):
-    from . import dashboard_templates as templates
-
     pk = Pin.objects.filter(owner_sub=sub, spec_key=_board_identity(spec)).values_list("pk", flat=True).first()
     if pk is None:
         try:
@@ -412,8 +411,6 @@ def pin_create(request):
         return JsonResponse({"error": "Sign in to pin a view."}, status=403)
     token = _answer(_body(request), scope.owner_sub)
     spec = token["spec"]
-    from . import dashboard_templates as templates
-
     try:
         pinned_spec = templates.pin_spec(spec, from_cache=token.get("from_cache", False))
     except templates.TemplateError as exc:

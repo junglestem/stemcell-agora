@@ -29,6 +29,7 @@ class Pin(models.Model):
     kind = models.CharField(max_length=12, default=VIEW, choices=[(VIEW, "view"), (BOARD, "board"), (INTEGRATION, "integration"), (TEMPLATE, "template")])
     sources = models.JSONField(default=list, blank=True, help_text="The data-source selection set the question was asked under (integration keys); empty for a view asked of the composer")
     template_key = models.CharField(max_length=64, blank=True, default="", db_index=True, help_text="Stable id of a dashboard template across versions; empty on a personal pin")
+    label = models.SlugField(max_length=120, blank=True, default="")
     version = models.PositiveIntegerField(default=0, help_text="Template revision, counting up from 1 the way a policy version does; 0 on a personal pin")
     retired = models.BooleanField(default=False)
     binding = models.CharField(max_length=8, blank=True, default="", help_text="exact: the saved queries stay bound; open: the dataset is chosen when the template is loaded")
@@ -46,6 +47,11 @@ class Pin(models.Model):
             models.UniqueConstraint(fields=["owner_sub", "spec_key"], condition=~Q(spec_key="") & ~Q(owner_sub=""), name="one_pin_per_owner_per_spec"),
             models.UniqueConstraint(fields=["owner_sub", "board_id"], condition=~Q(board_id="") & ~Q(owner_sub=""), name="one_pin_per_owner_per_board"),
             models.UniqueConstraint(fields=["template_key", "version"], condition=~Q(template_key=""), name="one_template_version"),
+            # The original version reserves the label for all revisions.
+            models.UniqueConstraint(
+                fields=["label"], condition=Q(kind="template", version=1, retired=False) & ~Q(label=""),
+                name="one_active_template_per_label",
+            ),
         ]
 
     def __str__(self):

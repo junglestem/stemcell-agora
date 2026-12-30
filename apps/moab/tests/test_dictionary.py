@@ -25,7 +25,8 @@ class DictionaryTests(TestCase):
                 INSERT INTO collector_integration (integration_key, org_node_id, rbac_domain, enabled)
                 VALUES (%s, %s, 'operational', %s)
             """, [(key, world.acme_root.pk, enabled) for key, enabled in
-                  (("websites", True), ("github", True), ("porkbun", False))])
+                  (("websites", True), ("github", True), ("plaid", True), ("quickbooks", True),
+                   ("porkbun", False))])
 
     def test_two_tiers_share_the_url_and_read_only_declarations(self):
         url = "/help/data-dictionary/"
@@ -36,7 +37,7 @@ class DictionaryTests(TestCase):
             patch.dict(integrations._registered),
             patch.object(integrations, "generate", forbidden),
         ):
-            for key in ("websites", "github"):
+            for key in ("websites", "github", "plaid", "quickbooks"):
                 integrations.register(replace(
                     integrations.get(key), read=forbidden, read_query=forbidden, can_read=forbidden,
                 ))
@@ -48,7 +49,11 @@ class DictionaryTests(TestCase):
                     self.assertContains(page, "ABOS data")
                     self.assertContains(page, "Websites")
                     self.assertContains(page, "GitHub")
+                    self.assertContains(page, "Plaid")
+                    self.assertContains(page, "QuickBooks")
                     body = page.content.decode().split("<main", 1)[1]
+                    crumbs = body.split("</nav>", 1)[0]
+                    self.assertRegex(crumbs, r'aria-label="Breadcrumb">/\s*<a')
                     self.assertLess(body.index("ABOS data"), body.index("Websites"))
                     self.assertNotIn("Porkbun", body)
                     self.assertNotIn("porkbun", body)
@@ -56,6 +61,15 @@ class DictionaryTests(TestCase):
                     self.assertEqual("tenancy.OrgNode" in body, full)
                     self.assertEqual("<code>verdict</code>" in body, full)
                     self.assertEqual("Website health" in body, not full)
+                    self.assertEqual("Bank accounts" in body, not full)
+                    self.assertEqual("Invoices" in body, not full)
+                    self.assertEqual("account_id" in body, full)
+                    if not full:
+                        self.assertIn("Invoice number", body)
+                        self.assertIn("Current balance", body)
+                        self.assertNotIn("account_id", body)
+                        self.assertNotIn("No entries listed", body.split("<h2>Plaid</h2>", 1)[1].split("<h2>", 1)[0])
+                        self.assertNotIn("No entries listed", body.split("<h2>QuickBooks</h2>", 1)[1].split("<h2>", 1)[0])
                     self.assertIn("private", page["Cache-Control"])
                     self.assertIn("no-store", page["Cache-Control"])
                     self.assertFalse(any("staged_fact" in q["sql"] or "observation" in q["sql"] for q in queries))
@@ -96,22 +110,36 @@ class DictionaryTests(TestCase):
     def test_live_catalog_collisions_sparse_fields_and_empty_product_inventory(self):
         field = integrations.Field("fixture_field", "string", "Technical prose", plain_label="Fixture field")
         entity = integrations.Entity("fixture_dataset", "Technical prose", (field,), plain_label="Fixture dataset")
-        schema = integrations.Schema((entity,))
+        bare = integrations.Entity(
+            "bare_dataset", "Technical prose",
+            (integrations.Field("hidden_field", "string", "Technical prose"),),
+            plain_label="Bare dataset",
+        )
+        schema = integrations.Schema((entity, bare))
         with patch.dict(integrations._registered), patch.object(guides.apps, "get_models", return_value=[]):
-            for key in ("websites", "github"):
+            for key in ("websites", "github", "plaid", "quickbooks"):
                 integrations.register(replace(integrations.get(key), schema=schema))
             catalog = deployment_dictionary_catalog()
             full = guides.dictionary_sections(catalog, full=True)
             self.assertEqual(full[0]["entries"], [])
             keys = {item["entries"][0]["fields"][0]["technical"]["key"] for item in full[1:]}
-            self.assertEqual(len(keys), 2)
+            self.assertEqual(len(keys), 4)
             self.client.force_login(self.viewer)
             page = self.client.get("/help/data-dictionary/")
-            self.assertContains(page, "Fixture dataset", count=4)
-            self.assertContains(page, "Fixture field", count=2)
+            body = page.content.decode()
+            self.assertContains(page, "Fixture dataset", count=8)
+            self.assertContains(page, "Fixture field", count=4)
+            self.assertContains(page, "Bare dataset", count=8)
             self.assertNotContains(page, "fixture_field")
+            self.assertNotContains(page, "hidden_field")
             self.assertNotContains(page, "Technical prose")
             self.assertNotIn("plain_label", str(schema.describe()))
+            empty = body.split("Bare dataset", 1)[1].split("</section>", 1)[0]
+            self.assertIn("<th scope=\"col\">Field</th>", empty)
+            self.assertIn("empty-state-cell", empty)
+            self.assertIn("No fields listed", empty)
+            self.assertLess(empty.index("<th scope=\"col\">Field</th>"), empty.index("No fields listed"))
+            self.assertLess(empty.index("No fields listed"), empty.index("</table>"))
 
 
     def test_live_product_model_and_empty_or_unavailable_integration_catalog(self):

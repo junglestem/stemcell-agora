@@ -2,7 +2,7 @@
 {% block title %}Data dictionary · Agora{% endblock %}
 {% block pageclass %}dictionary-index{% endblock %}
 {% block breadcrumb %}
-<nav class="shell-crumbs crumbs" aria-label="Breadcrumb"><a class="help-target" href="{% url 'core:app_help_view' %}">{% if full %}System Guide{% else %}User Guide{% endif %}</a> / Data dictionary</nav>
+<nav class="shell-crumbs crumbs" aria-label="Breadcrumb">/ <a class="help-target" href="{% url 'core:app_help_view' %}">{% if full %}System Guide{% else %}User Guide{% endif %}</a> / Data dictionary</nav>
 {% endblock %}
 {% block content %}
 <h1>Data dictionary</h1>
@@ -35,11 +35,12 @@
             {% endif %}
             <td>{% if field.technical.description %}<div>{{ field.technical.description }}</div>{% endif %}{{ field.gloss }}</td>
           </tr>
+        {% empty %}
+          <tr><td class="empty-state-cell" colspan="{% if full %}{% if entry.table %}5{% else %}4{% endif %}{% else %}2{% endif %}">{% include "core/empty_state.html" with icon="table" heading="No fields listed" body="Field descriptions appear here when available." only %}</td></tr>
         {% endfor %}
         </tbody>
       </table>
     </div></div>
-    {% if not entry.fields %}{% include "core/empty_state.html" with icon="table" heading="No fields listed" body="Field descriptions appear here when available." only %}{% endif %}
   </section>
   {% empty %}
     {% include "core/empty_state.html" with icon="table" heading="No entries listed" body="Information appears here when available." only %}

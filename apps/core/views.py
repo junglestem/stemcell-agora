@@ -7,10 +7,12 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
 
+from config.route_compat import redirect_to
+
 from . import guides
 
 
-def healthz(request):
+def healthz(request, **kwargs):
     """Liveness + database reachability for the app itself."""
     with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
         cursor.execute("SELECT 1")
@@ -21,12 +23,12 @@ def healthz(request):
 @never_cache
 @login_required
 @require_safe
-def app_help_view(request, *, owner_check=None, system_references=False):
+def app_help_view(request, *, owner_check=None, integration_catalog=None):
     if not request.user.is_active:
         raise Http404
     owner = owner_check is not None and owner_check(request.user)
     return render(request, "core/help.html", {
-        "system_guide": system_references and owner,
+        "system_guide": integration_catalog is not None and owner,
         "owner": owner,
     })
 
@@ -55,15 +57,27 @@ def schema_dictionary(request, *, owner_check=None, integration_catalog=None):
     })
 
 
+def old_help(request, **kwargs):
+    return HttpResponsePermanentRedirect(reverse("core:app_help_view"))
+
+
+def legacy_help(request, **kwargs):
+    return redirect_to(request, "core:app_help_view")
+
+
+def legacy_dictionary(request, *, owner_check=None, integration_catalog=None):
+    if integration_catalog is None:
+        return redirect_to(request, "core:schema_dictionary")
+    return bundle_dictionary_redirect(request)
+
+
 @never_cache
 @login_required
 @require_safe
 def bundle_dictionary_redirect(request):
     if not request.user.is_active:
         raise Http404
-    url = reverse("core:schema_dictionary")
-    query = request.META.get("QUERY_STRING")
-    return HttpResponsePermanentRedirect(f"{url}?{query}" if query else url)
+    return redirect_to(request, "core:schema_dictionary")
 
 
 def permission_denied(request, exception=None):

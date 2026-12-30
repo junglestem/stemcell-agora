@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<title>#730 default theme background shift — rendered evidence</title>
+<style>
+  :root { font-family: Inter, "Segoe UI", system-ui, sans-serif; color: #181819; }
+  body { margin: 0; padding: 24px; background: #fff; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  p.note { font-size: 13px; color: #555; margin: 0 0 20px; max-width: 72rem; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 28px; }
+  .col h2 { font-size: 14px; margin: 0 0 10px; font-weight: 600; }
+  .stage {
+    border: 1px solid #e3dfd5; border-radius: 12px; overflow: hidden;
+    min-height: 280px; display: grid; grid-template-columns: 76px 1fr;
+  }
+  .rail { padding: 12px 8px; display: flex; flex-direction: column; gap: 8px; }
+  .rail .mark { width: 40px; height: 40px; border-radius: 8px; background: #2e5e1a; }
+  .rail .dot { width: 28px; height: 8px; border-radius: 4px; opacity: .35; background: currentColor; margin-left: 6px; }
+  .main { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .card {
+    border-radius: 12px; padding: 14px 16px; border: 1px solid var(--line, #e3dfd5);
+    box-shadow: 0 1px 2px rgba(8,19,30,.08);
+  }
+  .card h3 { margin: 0 0 6px; font-size: 14px; }
+  .card p { margin: 0; font-size: 13px; color: var(--muted, #55554c); }
+  .bubble { align-self: flex-start; border-radius: 14px; padding: 10px 12px; font-size: 13px; max-width: 85%; }
+  .sidecar {
+    margin-top: 4px; border-left: 1px solid var(--line, #e3dfd5);
+    padding: 12px; border-radius: 0 12px 12px 0; font-size: 13px;
+  }
+  .sidecar strong { display: block; margin-bottom: 4px; }
+  .swatches { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .swatch { width: 72px; text-align: center; font-size: 10px; color: #555; }
+  .swatch i { display: block; height: 28px; border-radius: 6px; border: 1px solid rgba(0,0,0,.08); margin-bottom: 4px; }
+  /* BEFORE default jungleSTEM */
+  .before-default {
+    --bg: #f8f6f0; --panel: #f8f6f0; --bubble: #eeebe2; --elevation-0: #f8f6f0;
+    --line: #e3dfd5; --muted: #55554c; --text: #181819;
+  }
+  .before-default .stage { background: var(--bg); color: var(--text); }
+  .before-default .rail { background: var(--panel); border-right: 1px solid var(--line); }
+  .before-default .card { background: var(--panel); }
+  .before-default .bubble { background: var(--bubble); }
+  .before-default .sidecar { background: var(--elevation-0); }
+  /* AFTER default jungleSTEM */
+  .after-default {
+    --bg: #faf9f5; --panel: #faf9f5; --bubble: #f4f2ec; --elevation-0: #faf9f5;
+    --line: #e3dfd5; --muted: #55554c; --text: #181819;
+  }
+  .after-default .stage { background: var(--bg); color: var(--text); }
+  .after-default .rail { background: var(--panel); border-right: 1px solid var(--line); }
+  .after-default .card { background: var(--panel); }
+  .after-default .bubble { background: var(--bubble); }
+  .after-default .sidecar { background: var(--elevation-0); }
+  /* Signal BEFORE and AFTER identical (pack overrides govern; untouched) */
+  .signal {
+    --bg: #f6f1ea; --panel: #fffaf5; --bubble: #efe6db; --elevation-0: #f3ece4;
+    --line: #e4d8c8; --muted: #5e5146; --text: #1c140f;
+  }
+  .signal .stage { background: var(--bg); color: var(--text); }
+  .signal .rail { background: var(--panel); border-right: 1px solid var(--line); }
+  .signal .card { background: var(--panel); }
+  .signal .bubble { background: var(--bubble); }
+  .signal .sidecar { background: var(--elevation-0); }
+  .signal .rail .mark { background: #9a3412; }
+  .tag { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #e5eedc; color: #2e5e1a; margin-left: 8px; vertical-align: middle; }
+  .tag.warn { background: #fde7d6; color: #9a3412; }
+</style>
+</head>
+<body>
+  <h1>#730 — Default theme light backgrounds, 33% toward white</h1>
+  <p class="note">Formula <code>new = old + 0.33 × (255 − old)</code> per RGB channel. Default = jungleSTEM. Sibling Signal pack overrides are untouched (gate-3: default for now).</p>
+
+  <div class="grid">
+    <div class="col before-default">
+      <h2>BEFORE — jungleSTEM default (light) <span class="tag">default</span></h2>
+      <div class="stage">
+        <aside class="rail"><div class="mark"></div><div class="dot"></div><div class="dot"></div><div class="dot"></div></aside>
+        <div class="main">
+          <div class="card"><h3>Console card</h3><p>Representative panel / card surface on the page background.</p></div>
+          <div class="bubble">Chat / bubble surface sample</div>
+          <div class="sidecar"><strong>Sidecar</strong>Elevation-0 / sidecar surface sample</div>
+          <div class="swatches">
+            <div class="swatch"><i style="background:#f8f6f0"></i>--bg #f8f6f0</div>
+            <div class="swatch"><i style="background:#f8f6f0"></i>--panel</div>
+            <div class="swatch"><i style="background:#eeebe2"></i>--bubble #eeebe2</div>
+            <div class="swatch"><i style="background:#f8f6f0"></i>--elevation-0</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="col after-default">
+      <h2>AFTER — jungleSTEM default (light) <span class="tag">default</span></h2>
+      <div class="stage">
+        <aside class="rail"><div class="mark"></div><div class="dot"></div><div class="dot"></div><div class="dot"></div></aside>
+        <div class="main">
+          <div class="card"><h3>Console card</h3><p>Representative panel / card surface on the page background.</p></div>
+          <div class="bubble">Chat / bubble surface sample</div>
+          <div class="sidecar"><strong>Sidecar</strong>Elevation-0 / sidecar surface sample</div>
+          <div class="swatches">
+            <div class="swatch"><i style="background:#faf9f5"></i>--bg #faf9f5</div>
+            <div class="swatch"><i style="background:#faf9f5"></i>--panel</div>
+            <div class="swatch"><i style="background:#f4f2ec"></i>--bubble #f4f2ec</div>
+            <div class="swatch"><i style="background:#faf9f5"></i>--elevation-0</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="col signal">
+      <h2>Signal BEFORE (unchanged pack) <span class="tag warn">sibling</span></h2>
+      <div class="stage">
+        <aside class="rail"><div class="mark"></div><div class="dot"></div><div class="dot"></div></aside>
+        <div class="main">
+          <div class="card"><h3>Console card</h3><p>Pack overrides govern; this build does not shift them.</p></div>
+          <div class="bubble">Bubble sample</div>
+          <div class="sidecar"><strong>Sidecar</strong>Unchanged Signal surfaces</div>
+          <div class="swatches">
+            <div class="swatch"><i style="background:#f6f1ea"></i>--bg #f6f1ea</div>
+            <div class="swatch"><i style="background:#fffaf5"></i>--panel #fffaf5</div>
+            <div class="swatch"><i style="background:#efe6db"></i>--bubble #efe6db</div>
+            <div class="swatch"><i style="background:#f3ece4"></i>--elevation-0</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="col signal">
+      <h2>Signal AFTER (identical — pack parked) <span class="tag warn">sibling</span></h2>
+      <div class="stage">
+        <aside class="rail"><div class="mark"></div><div class="dot"></div><div class="dot"></div></aside>
+        <div class="main">
+          <div class="card"><h3>Console card</h3><p>Pack overrides govern; this build does not shift them.</p></div>
+          <div class="bubble">Bubble sample</div>
+          <div class="sidecar"><strong>Sidecar</strong>Unchanged Signal surfaces</div>
+          <div class="swatches">
+            <div class="swatch"><i style="background:#f6f1ea"></i>--bg #f6f1ea</div>
+            <div class="swatch"><i style="background:#fffaf5"></i>--panel #fffaf5</div>
+            <div class="swatch"><i style="background:#efe6db"></i>--bubble #efe6db</div>
+            <div class="swatch"><i style="background:#f3ece4"></i>--elevation-0</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="col before-default">
+      <h2>Shared base BEFORE (shell.css signed-in light)</h2>
+      <div class="swatches" style="padding:12px;border:1px solid #ddd;border-radius:12px;background:#fdffff">
+        <div class="swatch"><i style="background:#fdffff"></i>--bg #fdffff</div>
+        <div class="swatch"><i style="background:#ffffff"></i>--panel #fff</div>
+        <div class="swatch"><i style="background:#ebf0f4"></i>--bubble #ebf0f4</div>
+        <div class="swatch"><i style="background:#f7fafd"></i>--elevation-0 #f7fafd</div>
+      </div>
+    </div>
+    <div class="col after-default">
+      <h2>Shared base AFTER (shell.css signed-in light)</h2>
+      <div class="swatches" style="padding:12px;border:1px solid #ddd;border-radius:12px;background:#feffff">
+        <div class="swatch"><i style="background:#feffff"></i>--bg #feffff</div>
+        <div class="swatch"><i style="background:#ffffff"></i>--panel #fff</div>
+        <div class="swatch"><i style="background:#f2f5f8"></i>--bubble #f2f5f8</div>
+        <div class="swatch"><i style="background:#fafcfe"></i>--elevation-0 #fafcfe</div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,9 +1,9 @@
 /* Signed-in light surfaces and semantic pairs from the Plaid token extract. */
 :root:not([data-theme="dark"]) .app-signed-in {
-  --bg: #fdffff;
+  --bg: #feffff;
   --panel: #fff;
-  --bubble: #ebf0f4;
-  --elevation-0: #f7fafd;
+  --bubble: #f2f5f8;
+  --elevation-0: #fafcfe;
   --line: #ebf0f4;
   --text: #08131e;
   --muted: #4f5c69;
@@ -1393,10 +1393,10 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 }
 
 :root[data-palette="junglestem"] .app-signed-in {
-  --bg: #f8f6f0;
-  --panel: #f8f6f0;
-  --elevation-0: #f8f6f0;
-  --bubble: #eeebe2;
+  --bg: #faf9f5;
+  --panel: #faf9f5;
+  --elevation-0: #faf9f5;
+  --bubble: #f4f2ec;
   --line: #e3dfd5;
   --field-line: #c9c4b8;
   --text: #181819;

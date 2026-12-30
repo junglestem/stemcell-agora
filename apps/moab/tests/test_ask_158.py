@@ -271,12 +271,13 @@ def _stage(key, records, target_scope=None):
         }, records, timezone.now())
 
 
-def _qbo_profit_fixture():
-    """Staged Demo ledger used by the signed profit-line and net-profit composition tests.
+def _qbo_profit_fixture(account="demo", invoice_amount=100):
+    """Staged ledger for one QuickBooks twin.
 
-    Independently enumerated tie-out: USD 139 income-side less USD 62 expense-side = USD 77.
+    The default invoice of 100 is USD 139 income-side less USD 62 expense-side = USD 77.
+    ``invoice_amount`` changes only that income line, so each twin asserts its own total.
     """
-    scope = {"account": "demo"}
+    scope = {"account": account}
 
     def record(dataset, identity, **payload):
         return Record(dataset, f"{dataset}:{identity}", {"Id": identity, **payload}, scope=scope)
@@ -306,8 +307,8 @@ def _qbo_profit_fixture():
         record("account", "cash", AccountType="Bank"),
         record("item", "service", IncomeAccountRef={"value": "income"}),
         record("item", "orphan", IncomeAccountRef={"value": "absent"}),
-        record("invoice", "inv", DueDate=today, Balance=100, Line=[
-            sale(100, "service"), sale(900, "missing"), sale(800, "orphan"),
+        record("invoice", "inv", DueDate=today, Balance=invoice_amount, Line=[
+            sale(invoice_amount, "service"), sale(900, "missing"), sale(800, "orphan"),
             {"Amount": 100, "DetailType": "SubTotalLineDetail"},
         ]),
         record("salesreceipt", "sales", Line=[sale(50, "service")]),
@@ -327,14 +328,14 @@ def _qbo_profit_fixture():
     for row in records:
         row.payload["CurrencyRef"] = {"value": "USD"}
     expected = {
-        "invoice:inv:0": 100, "invoice:inv:1": None, "invoice:inv:2": None, "invoice:inv:3": None,
+        "invoice:inv:0": invoice_amount, "invoice:inv:1": None, "invoice:inv:2": None, "invoice:inv:3": None,
         "salesreceipt:sales:0": 50, "creditmemo:credit:0": -15, "refundreceipt:refund:0": -5,
         "bill:bill:0": -40, "purchase:buy:0": -25, "purchase:buy:1": None,
         "vendorcredit:vendor:0": 8, "journalentry:journal:0": 12, "journalentry:journal:1": -3,
         "journalentry:journal:2": -7, "journalentry:journal:3": 2,
         "journalentry:journal:4": None, "journalentry:journal:5": None,
     }
-    net = (100 + 50 - 15 - 5 + 12 - 3) - (40 + 25 - 8 + 7 - 2)
+    net = (invoice_amount + 50 - 15 - 5 + 12 - 3) - (40 + 25 - 8 + 7 - 2)
     return records, expected, net
 
 
@@ -584,62 +585,126 @@ class AskReadTests(TestCase):
         # Parallel module constants must not remain as a second source of truth.
         self.assertFalse(hasattr(staged, "_QBO_PROFIT_DOCUMENTS"))
 
-        # The projector walks the catalog entry's document set, not a hard-coded twin list.
-        key = "quickbooks_demo"
-        records, _expected, _net = _qbo_profit_fixture()
-        _stage(key, records, {"account": ["demo"]})
+        # The projector walks the catalog entry's document set for each twin.
         slim = staged.DerivedProjection(fields=demo.fields, documents={
             "invoice": demo.documents["invoice"],
         })
-        with patch.dict(staged.DERIVED_PROJECTIONS[key], {"profit_line": slim}):
-            rows = self._read(key, "profit_line").rows
-        self.assertEqual({row["source_record"] for row in rows}, {
-            "invoice:inv:0", "invoice:inv:1", "invoice:inv:2", "invoice:inv:3",
-        })
-        self.assertEqual(
-            {row["source_record"]: row["signed_amount"] for row in rows},
-            {"invoice:inv:0": 100, "invoice:inv:1": None, "invoice:inv:2": None, "invoice:inv:3": None},
-        )
+        for key, account in (("quickbooks", "live"), ("quickbooks_demo", "demo")):
+            records, _expected, _net = _qbo_profit_fixture(account=account)
+            _stage(key, records, {"account": [account]})
+            with patch.dict(staged.DERIVED_PROJECTIONS[key], {"profit_line": slim}):
+                rows = self._read(key, "profit_line").rows
+            self.assertEqual({row["source_record"] for row in rows}, {
+                "invoice:inv:0", "invoice:inv:1", "invoice:inv:2", "invoice:inv:3",
+            }, key)
+            self.assertEqual(
+                {row["source_record"]: row["signed_amount"] for row in rows},
+                {"invoice:inv:0": 100, "invoice:inv:1": None, "invoice:inv:2": None, "invoice:inv:3": None},
+                key,
+            )
 
     def test_quickbooks_profit_lines_tie_out_to_staged_documents(self):
-        key = "quickbooks_demo"
-        records, expected, net = _qbo_profit_fixture()
-        _stage(key, records, {"account": ["demo"]})
-        # A same-ID item in the production integration must never resolve a demo line.
+        """Each twin's signed-profit read is asserted under its own key."""
+        books = {
+            "quickbooks_demo": ("demo", 100, 77),
+            "quickbooks": ("live", 110, 87),
+        }
+        staged_books = {}
+        for key, (account, invoice_amount, net) in books.items():
+            records, expected, computed = _qbo_profit_fixture(account=account, invoice_amount=invoice_amount)
+            self.assertEqual(computed, net)
+            _stage(key, records, {"account": [account]})
+            staged_books[key] = (expected, net, {row.dataset for row in records})
+        # A same-ID item on the other twin must not satisfy a reference.
         _stage("quickbooks", [
-            Record("item", "item:missing", {
-                "Id": "missing", "IncomeAccountRef": {"value": "income"}, "CurrencyRef": {"value": "USD"},
+            Record("item", "item:foreign", {
+                "Id": "foreign", "IncomeAccountRef": {"value": "income"}, "CurrencyRef": {"value": "USD"},
+            }, scope={"account": "live"}),
+        ])
+        _stage("quickbooks_demo", [
+            Record("salesreceipt", "salesreceipt:cross", {
+                "CurrencyRef": {"value": "USD"},
+                "Line": [{
+                    "Amount": 999, "DetailType": "SalesItemLineDetail",
+                    "SalesItemLineDetail": {"ItemRef": {"value": "foreign"}},
+                }],
             }, scope={"account": "demo"}),
-        ], {"account": ["demo"]})
+        ])
+        _stage("quickbooks_demo", [
+            Record("item", "item:foreign-demo", {
+                "Id": "foreign-demo", "IncomeAccountRef": {"value": "income"}, "CurrencyRef": {"value": "USD"},
+            }, scope={"account": "demo"}),
+        ])
+        _stage("quickbooks", [
+            Record("salesreceipt", "salesreceipt:cross", {
+                "CurrencyRef": {"value": "USD"},
+                "Line": [{
+                    "Amount": 888, "DetailType": "SalesItemLineDetail",
+                    "SalesItemLineDetail": {"ItemRef": {"value": "foreign-demo"}},
+                }],
+            }, scope={"account": "live"}),
+        ])
 
+        results = {}
         with self._patched()[0], self._patched()[1], self._patched()[2]:
             viewer = document_views.scope_for(self.owner)
-            before = {dataset: deepcopy(staged._stored(key, dataset, viewer))
-                      for dataset in {row.dataset for row in records}}
-            rows = self._read(key, "profit_line").rows
-            self.assertEqual(before, {dataset: staged._stored(key, dataset, viewer) for dataset in before})
+            for key, (expected, net, datasets) in staged_books.items():
+                before = {dataset: deepcopy(staged._stored(key, dataset, viewer)) for dataset in datasets}
+                rows = self._read(key, "profit_line").rows
+                self.assertEqual(before, {dataset: staged._stored(key, dataset, viewer) for dataset in before})
+                signed = {row["source_record"]: row["signed_amount"] for row in rows}
+                results[key] = signed
+                self.assertEqual(signed["salesreceipt:cross:0"], None, key)
+                for source, amount in expected.items():
+                    self.assertEqual(signed[source], amount, f"{key} {source}")
+                self.assertEqual(sum(amount or 0 for amount in signed.values()), net, key)
+                self.assertEqual(self._read(key, "invoice").rows[0]["aging_bucket"], "Current", key)
+                self.assertEqual(self._read(key, "bill").rows[0]["aging_bucket"], "Current", key)
+        self.assertEqual(results["quickbooks_demo"]["invoice:inv:0"], 100)
+        self.assertEqual(results["quickbooks"]["invoice:inv:0"], 110)
+        self.assertNotEqual(
+            results["quickbooks"]["invoice:inv:0"],
+            results["quickbooks_demo"]["invoice:inv:0"],
+        )
 
-        self.assertEqual({row["source_record"]: row["signed_amount"] for row in rows}, expected)
-        self.assertEqual(sum(row["signed_amount"] or 0 for row in rows), net)
-        self.assertEqual(net, 77)
-        self.assertEqual(self._read(key, "invoice").rows[0]["aging_bucket"], "Current")
-        self.assertEqual(self._read(key, "bill").rows[0]["aging_bucket"], "Current")
-
-        _stage(key, [
+        _stage("quickbooks_demo", [
             Record("account", "account:income", {
                 "Id": "income", "AccountType": "Bank", "CurrencyRef": {"value": "USD"},
             }, scope={"account": "demo"}),
         ])
-        refreshed = {row["source_record"]: row for row in self._read(key, "profit_line").rows}
-        self.assertEqual(refreshed["invoice:inv:0"]["account_type"], "Bank")
-        self.assertIsNone(refreshed["invoice:inv:0"]["signed_amount"])
+        demo = {row["source_record"]: row for row in self._read("quickbooks_demo", "profit_line").rows}
+        production = {row["source_record"]: row for row in self._read("quickbooks", "profit_line").rows}
+        self.assertEqual(demo["invoice:inv:0"]["account_type"], "Bank")
+        self.assertIsNone(demo["invoice:inv:0"]["signed_amount"])
+        self.assertEqual(production["invoice:inv:0"]["signed_amount"], 110)
+        self.assertEqual(production["invoice:inv:0"]["account_type"], "Income")
 
-    def test_quickbooks_net_profit_composes_from_natural_language(self):
-        """#709 acceptance: a natural-language ask composes one Net profit KPI from signed_amount + sum."""
-        key = "quickbooks_demo"
-        records, _expected, net = _qbo_profit_fixture()
-        _stage(key, records, {"account": ["demo"]})
+        _stage("quickbooks", [
+            Record("account", "account:income", {
+                "Id": "income", "AccountType": "Bank", "CurrencyRef": {"value": "USD"},
+            }, scope={"account": "live"}),
+        ])
+        demo = {row["source_record"]: row for row in self._read("quickbooks_demo", "profit_line").rows}
+        production = {row["source_record"]: row for row in self._read("quickbooks", "profit_line").rows}
+        self.assertIsNone(demo["invoice:inv:0"]["signed_amount"])
+        self.assertEqual(production["invoice:inv:0"]["account_type"], "Bank")
+        self.assertIsNone(production["invoice:inv:0"]["signed_amount"])
+
+    def test_quickbooks_net_profit_board_sums_each_twin(self):
+        """A single Net profit KPI sums each twin's signed lines, inside the 200-row query cap.
+
+        This executes a board. It does not stand in for the configured composer: that run is
+        ``tools/qbo_net_profit_acceptance.py`` against the deployment composer and staged facts.
+        """
         question = "What is net profit?"
+        books = {
+            "quickbooks_demo": ("demo", 100, 77),
+            "quickbooks": ("live", 110, 87),
+        }
+        for key, (account, invoice_amount, net) in books.items():
+            records, _expected, computed = _qbo_profit_fixture(account=account, invoice_amount=invoice_amount)
+            self.assertEqual(computed, net)
+            _stage(key, records, {"account": [account]})
         reply = {
             "interpretation": "Net profit from signed QuickBooks profit lines.",
             "queries": [{
@@ -665,18 +730,24 @@ class AskReadTests(TestCase):
             self.assertIn("sum profit_line.signed_amount", system)
             return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
 
-        answer = self._ask(question, key, reply, complete=complete).json()
-        self.assertEqual(answer["outcome"], "matched", answer)
-        self.assertIn('Kpi("Net profit", "profit", "sum", "signed_amount")', answer["lang"])
-        self.assertEqual(answer["lang"].count("Kpi("), 1)
-        rows = answer["datasets"]["profit"]["rows"]
-        self.assertTrue(rows)
-        self.assertTrue(all(row["signed_amount"] is not None for row in rows))
-        self.assertEqual(sum(row["signed_amount"] for row in rows), net)
-        self.assertEqual(net, 77)
-        figures = answer["datasets"]["profit"].get("figures") or {}
-        if figures:
-            self.assertEqual(figures["sum|signed_amount"][0]["sum"], 77)
+        for key, (_account, _invoice_amount, net) in books.items():
+            answer = self._ask(question, key, reply, complete=complete).json()
+            self.assertEqual(answer["outcome"], "matched", answer)
+            self.assertIn('Kpi("Net profit", "profit", "sum", "signed_amount")', answer["lang"])
+            self.assertEqual(answer["lang"].count("Kpi("), 1)
+            queries = answer["interpretation"]["queries"]
+            self.assertEqual(len(queries), 1, key)
+            self.assertEqual(queries[0]["entity"], "profit_line")
+            self.assertEqual(queries[0]["limit"], 200)
+            self.assertIn("signed_amount", queries[0]["select"])
+            rows = answer["datasets"]["profit"]["rows"]
+            self.assertEqual(len(rows), 11, key)
+            self.assertLessEqual(len(rows), 200, key)
+            self.assertTrue(all(row["signed_amount"] is not None for row in rows))
+            self.assertEqual(sum(row["signed_amount"] for row in rows), net, key)
+            figures = answer["datasets"]["profit"].get("figures") or {}
+            if figures:
+                self.assertEqual(figures["sum|signed_amount"][0]["sum"], net)
 
     def test_plaid_transaction_dates_validate_and_filter_staged_rows(self):
         dashboard = (

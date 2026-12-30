@@ -181,11 +181,16 @@ class JungleSTEMPortTests(TestCase):
             scope = document_views.scope_for(self.owner)
             self.assertEqual({item["key"] for item in integrations.available(scope)}, set().union(*DOMAINS.values()))
             self.assertEqual(websites.read("http_status", scope).rows[0]["state"], "private-sentinel")
-            for key, surface in staged.SURFACES.items():
+            for key, surface in staged.CATALOG_SURFACES.items():
                 reader = integrations.get(key)
                 domain = staged.DOMAINS.get(key, "operations")
                 for entity, (dataset, _) in surface.items():
                     with self.subTest(source=key, entity=entity), connection.cursor() as cursor:
+                        if entity in staged.DERIVED_PROJECTIONS.get(key, {}):
+                            self._assert_profit_line_round_trip(
+                                reader, key, entity, dataset, scope, cursor, domain,
+                            )
+                            continue
                         self.assertEqual(reader.read(entity, scope).rows, [])
                         cursor.execute("""
                             INSERT INTO facts_endpoint
@@ -212,6 +217,51 @@ class JungleSTEMPortTests(TestCase):
                         else:
                             self.assertEqual([row["source_record"] for row in result.rows], ["first", "second"])
                         self.assertEqual(result.source["ref"], f"{key}.{dataset}")
+
+    def _assert_profit_line_round_trip(self, reader, key, entity, dataset, scope, cursor, domain):
+        """Derived profit_line is not a collector dataset. Stage its sources and read it back."""
+        self.assertEqual(reader.read(entity, scope).rows, [])
+        amount = {"quickbooks": 40, "quickbooks_demo": 15}[key]
+        now = datetime(2026, 12, 17, tzinfo=UTC)
+        facts = [
+            ("account", "account:income", {
+                "Id": "income", "AccountType": "Income", "CurrencyRef": {"value": "USD"},
+            }),
+            ("item", "item:service", {
+                "Id": "service", "IncomeAccountRef": {"value": "income"},
+            }),
+            ("invoice", "invoice:roundtrip", {
+                "Id": "roundtrip", "TxnDate": "2026-12-17", "CurrencyRef": {"value": "USD"},
+                "Line": [{
+                    "Amount": amount, "DetailType": "SalesItemLineDetail",
+                    "SalesItemLineDetail": {"ItemRef": {"value": "service"}},
+                }],
+            }),
+        ]
+        for fact_dataset, record, payload in facts:
+            cursor.execute("""
+                INSERT INTO facts_endpoint
+                    (integration_key, dataset, org_node_id, rbac_domain, category, public)
+                VALUES (%s, %s, %s, %s, 'source', false)
+                ON CONFLICT (integration_key, dataset, org_node_id, rbac_domain)
+                DO UPDATE SET category = facts_endpoint.category
+                RETURNING id
+            """, (key, fact_dataset, self.root.pk, domain))
+            endpoint = cursor.fetchone()[0]
+            cursor.execute("""
+                INSERT INTO facts_fact (endpoint_id, source_record, observed_at, state, payload)
+                VALUES (%s, %s, %s, 'settled', %s)
+            """, (endpoint, record, now, Jsonb(payload)))
+        result = reader.read(entity, scope)
+        self.assertEqual(result.source["ref"], f"{key}.{dataset}")
+        self.assertEqual(result.source["outcome"], "matched")
+        signed = {row["source_record"]: row["signed_amount"] for row in result.rows if row["signed_amount"] is not None}
+        self.assertEqual(signed, {"invoice:roundtrip:0": amount})
+        row = next(item for item in result.rows if item["source_record"] == "invoice:roundtrip:0")
+        self.assertEqual(row["document"], "invoice")
+        self.assertEqual(row["account_type"], "Income")
+        self.assertEqual(row["currency"], "USD")
+        self.assertEqual(row["date"], "2026-12-17")
 
     def test_owner_can_query_meta_page_followers_from_settled_facts(self):
         with connection.cursor() as cursor:

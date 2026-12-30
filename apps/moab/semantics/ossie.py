@@ -5,7 +5,7 @@ broader or narrower relation or standard-term alignment the page states. A pack 
 GitHub and Analytics pilots sits at ``integrations/<integration>/wiki``. A pack prepared after the
 Fluid Contextual Ontology amendment sits in its department folder,
 ``integrations/<department>/<integration>/wiki``. The read catalog
-(``apps.moab.read_models.staged.SURFACES``) is the check that every emitted dataset and field is one this codebase
+(``apps.moab.read_models.staged.CATALOG_SURFACES``) is the check that every emitted dataset and field is one this codebase
 stages. The YAML is an export, produced when asked, and is not a second copy to maintain.
 
 The document is an Ossie semantic model at core spec ``0.3.0.dev0``: ``version``, ``name`` and ``datasets`` at the
@@ -70,7 +70,7 @@ def catalog(integration: str) -> dict[str, dict]:
 
     ``source_record`` is the collector's record key. The read model adds it beside the payload projection.
     """
-    surface = staged.SURFACES.get(integration)
+    surface = staged.CATALOG_SURFACES.get(integration)
     if surface is None:
         raise OssieError([f"{integration}: not in the read catalog"])
     found = {}

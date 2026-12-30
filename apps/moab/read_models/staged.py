@@ -244,7 +244,7 @@ DERIVED_PROJECTIONS = {
 
 
 def _surfaces():
-    """Composer bindings: catalog datasets that have a projection and are not excluded."""
+    """Composer bindings: collector datasets that have a projection and are not excluded."""
     from apps.commondata.services import collector_datasets
 
     from .exposure import EXCLUSIONS
@@ -258,12 +258,24 @@ def _surfaces():
             if dataset not in staged or (key, dataset) in EXCLUSIONS:
                 continue
             surface[entity] = (dataset, spec)
-        surface.update({entity: (entity, spec) for entity, spec in DERIVED_PROJECTIONS.get(key, {}).items()})
         surfaces[key] = surface
     return surfaces
 
 
 SURFACES = _surfaces()
+
+
+def _catalog_surfaces():
+    """Collector surfaces plus derived read-time entities for schema, Ossie, and reads."""
+    surfaces = {key: dict(entries) for key, entries in SURFACES.items()}
+    for key, derived in DERIVED_PROJECTIONS.items():
+        surfaces.setdefault(key, {}).update(
+            {entity: (entity, spec) for entity, spec in derived.items()}
+        )
+    return surfaces
+
+
+CATALOG_SURFACES = _catalog_surfaces()
 DOMAINS = {"analytics": "sales_marketing", "meta": "sales_marketing", "plaid": "finance", "plaid_demo": "finance", "quickbooks": "finance", "quickbooks_demo": "finance", "square": "finance"}
 SCHEMA_NOTES = {
     "github": (
@@ -793,8 +805,9 @@ def _stored(key, dataset, scope, fields=None):
 
 def _read(key, entity, scope, query_spec=None):
     name = integration_names([key])[key] if key in scope.integration_keys else INTEGRATION_NAMES.get(key, key)
-    dataset = SURFACES[key][entity][0] if entity in SURFACES[key] else entity
-    if not _readable(key, scope) or entity not in SURFACES[key]:
+    surface = CATALOG_SURFACES.get(key, {})
+    dataset = surface[entity][0] if entity in surface else entity
+    if not _readable(key, scope) or entity not in surface:
         return integrations.EntityRead([], unavailable(key, dataset, f"{name} is not available."))
     try:
         return _project(key, entity, scope, name, dataset, query_spec)
@@ -806,7 +819,7 @@ def _read(key, entity, scope, query_spec=None):
 
 
 def _project(key, entity, scope, name, dataset, query_spec=None):
-    _, spec = SURFACES[key][entity]
+    _, spec = CATALOG_SURFACES[key][entity]
     fields = tuple(_fields(spec))
     if query_spec is not None:
         needed = set(query_spec.select) | {c.field for c in query_spec.where} | {f for f, _ in query_spec.order_by}
@@ -880,7 +893,7 @@ def _read_query(key, query_spec, scope):
 
 
 def register():
-    for key, surface in SURFACES.items():
+    for key, surface in CATALOG_SURFACES.items():
         name = INTEGRATION_NAMES[key]
         plain = PLAIN.get(key, {})
         entities = []

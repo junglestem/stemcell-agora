@@ -20,13 +20,17 @@ logger = logging.getLogger(__name__)
 # A projection names a public query field, its type and the path in the staged payload.
 # Bindings are this book filtered by the collector catalog. A staged dataset with no
 # projection here and no exclusion fails the exposure check.
+_QUICKBOOKS_KEYS = {"quickbooks", "quickbooks_demo"}
+
+
 def _quickbooks_projections():
-    """Invoice, payment, and account keep their fields. ExchangeRate has no Id. Every other type exposes id and updated."""
+    """Expose richer fields for selected entities and identity metadata for the rest."""
     from apps.commondata.services import collector_datasets
 
     wide = "id:Id updated:MetaData.LastUpdatedTime"
     book = {
-        "invoice": ("invoice", "id:Id number:DocNumber date:d:TxnDate due_date:d:DueDate customer:CustomerRef.name total:n:TotalAmt balance:n:Balance currency:CurrencyRef.value"),
+        "invoice": ("invoice", "id:Id number:DocNumber date:d:TxnDate due_date:d:DueDate customer:CustomerRef.name total:n:TotalAmt balance:n:Balance currency:CurrencyRef.value aging_bucket"),
+        "bill": ("bill", f"{wide} due_date:d:DueDate balance:n:Balance total:n:TotalAmt aging_bucket"),
         "payment": ("payment", "id:Id date:d:TxnDate customer:CustomerRef.name total:n:TotalAmt currency:CurrencyRef.value"),
         "account": ("account", "id:Id name:Name type:AccountType active:b:Active balance:n:CurrentBalance currency:CurrencyRef.value"),
         "exchangerate": ("exchangerate", "source:SourceCurrencyCode target:TargetCurrencyCode as_of:d:AsOfDate rate:n:Rate updated:MetaData.LastUpdatedTime"),
@@ -323,7 +327,23 @@ def _readable(key, scope):
     return key in scope.integration_keys and "moab_ro" in connections
 
 
+def _aging_bucket(payload, today):
+    balance = _value(payload, "Balance", "decimal")
+    due_date = _value(payload, "DueDate", "date")
+    if balance is None or balance <= 0 or due_date is None:
+        return None
+    days_past_due = (today - date.fromisoformat(due_date)).days
+    if days_past_due <= 0:
+        return "Current"
+    for upper, label in ((30, "1–30"), (60, "31–60"), (90, "61–90")):
+        if days_past_due <= upper:
+            return label
+    return "91+"
+
+
 def _payload_rows(key, dataset, record, payload, now, rule_airports=None):
+    if key in _QUICKBOOKS_KEYS and dataset in {"invoice", "bill"} and isinstance(payload, dict):
+        return ({**payload, "aging_bucket": _aging_bucket(payload, now.date())},)
     if key == "porkbun" and dataset not in {"dns_record", "dns_access"} and isinstance(payload, dict):
         return ({
             field: json.dumps(value, sort_keys=True) if isinstance(value, (list, dict)) else value
@@ -543,6 +563,9 @@ def _project(key, entity, scope, name, dataset, query_spec=None):
         needed = set(query_spec.select) | {c.field for c in query_spec.where} | {f for f, _ in query_spec.order_by}
         fields = tuple((field, path) for field, path in fields if field.name in needed)
     paths = {path for _, path in fields}
+    if key in _QUICKBOOKS_KEYS and "aging_bucket" in paths:
+        paths.remove("aging_bucket")
+        paths.update(("DueDate", "Balance"))
     if key == "unifi_home" and dataset in {"site", "device", "device_detail", "client"} and "id" in paths:
         paths.add("_id")
     # Legacy Grafana envelopes expand a fact into multiple logical rows.

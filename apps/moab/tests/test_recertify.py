@@ -18,7 +18,7 @@ from apps.moab.integrations.prompt import ASSIST_DIVIDER
 from apps.moab.read_models import staged
 from apps.moab.recertify import _policy_id, certify, render
 from apps.tenancy import services as tenancy
-from config.testkit import World, member
+from config.testkit import World, github_fixture_dates, member
 
 HOST_SETTINGS = {"COMPOSER_API_KEY": "test-key", "COMPOSER_MODEL": "test/model"}
 REPLY = {
@@ -69,6 +69,7 @@ def _enable(key):
 
 def _github_records():
     records = []
+    dates = github_fixture_dates(timezone.now())
     for dataset in github.DATASETS:
         payload = {"ok": True}
         if dataset == "repository":
@@ -76,7 +77,7 @@ def _github_records():
                 "name": "stemcell-agora", "full_name": "junglestem/stemcell-agora",
                 "description": "Agora", "default_branch": "main", "private": False,
             }
-        records.append(Record(dataset, "one", payload, scope={"account": "junglestem"}))
+        records.append(Record(dataset, "one", {**payload, **dates}, scope={"account": "junglestem"}))
     return records
 
 

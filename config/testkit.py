@@ -118,3 +118,12 @@ class RealCommitTestCase(TransactionTestCase):
                     cursor.execute(sql.SQL("ALTER TABLE {} ENABLE TRIGGER {}").format(
                         sql.Identifier(schema, table), sql.Identifier(trigger),
                     ))
+
+
+def github_fixture_dates(moment):
+    """Source dates for tests that synthesize a complete GitHub capture."""
+    stamp = moment.isoformat()
+    return {
+        "updated_at": stamp, "created_at": stamp, "started_at": stamp,
+        "commit": {"committer": {"date": stamp}},
+    }

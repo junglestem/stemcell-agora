@@ -6,6 +6,7 @@ in either set, and nowhere on the registered schema or the exclusion list, is an
 omission.
 """
 from apps.commondata.collector.pollers import REGISTRY
+from apps.commondata.collector.window import record_in_window
 
 
 def datasets():
@@ -21,3 +22,86 @@ def datasets():
     if missing:
         raise RuntimeError("collector pollers without DATASETS: " + ", ".join(missing))
     return found
+
+
+# Paths are in order of authority. Undated live snapshots use the capture time.
+# A declared source clock must be available and parseable before staging.
+_QBO_TRANSACTIONS = frozenset("""
+    estimate changeorder salesorder salesreceipt purchaseorder purchase billpayment
+    payment creditmemo statementcharge chargecredit creditcardpaymenttxn reimbursecharge
+    journalentry transfer deposit timeactivity taxpayment taxreturn vendorcredit
+    vendorprepayment refundreceipt invoice bill inventoryadjustment
+""".split())
+_QBO_DATES = {
+    dataset: ("AsOfDate",) if dataset == "exchangerate"
+    else ("TxnDate",) if dataset in _QBO_TRANSACTIONS
+    else ("MetaData.LastUpdatedTime",)
+    for dataset in REGISTRY["quickbooks"].DATASETS
+}
+# Preferences is a live company configuration without a modification clock.
+_QBO_DATES.update(preferences=())
+RECORD_DATES = {
+    "quickbooks": _QBO_DATES,
+    "quickbooks_demo": _QBO_DATES,
+    "square": {
+        "customers": ("updated_at", "created_at"),
+        "payments": ("created_at",),
+        "orders": ("created_at",),
+        "subscriptions": ("updated_at", "created_at", "start_date"),
+        "payouts": ("created_at",),
+    },
+    "plaid": {"transaction": ("date",)},
+    "plaid_demo": {"transaction": ("date",)},
+    "github": {
+        "repository": ("updated_at",),
+        "pull": ("updated_at",),
+        "workflow_job": ("completed_at", "started_at", "created_at"),
+        "commit": ("commit.committer.date",),
+        "workflow_run": ("created_at",),
+        "check_run": ("completed_at", "started_at"),
+    },
+    "render": {"service": ("updatedAt",), "deploy": ("createdAt",)},
+    "proxmox": {"tasks": ("starttime",)},
+    "unifi_home": {
+        "stat_event": ("time", "datetime"),
+        "stat_ips_event": ("timestamp", "time", "datetime"),
+        "stat_payment": ("time", "datetime"),
+        "stat_report_archive.speedtest": ("time", "timestamp"),
+    },
+    "homeassistant": {
+        "state": ("last_updated",),
+        "history": ("last_updated", "last_changed"),
+        "logbook": ("when",),
+        "calendar_event": ("start.dateTime", "start.date", "start"),
+    },
+    "analytics": {"daily_traffic": ("dimensions.date",)},
+    "meta": {
+        "page_insight": ("end_time",),
+        "instagram_account_insight": ("end_time",),
+        "instagram_media_insight": ("end_time", "media_timestamp"),
+        "ads_insight": ("date_start",),
+        "ads_conversion": ("date_start",),
+    },
+    "grafana": {
+        "grafana_annotations": ("time",),
+        "grafana_silences": ("updated_at", "starts_at"),
+        "grafana_alerts": ("starts_at",),
+    },
+}
+
+
+def record_date_paths(integration, dataset):
+    return RECORD_DATES.get(integration, {}).get(dataset, ())
+
+
+
+def admits_record_date(integration, record, threshold):
+    paths = record_date_paths(integration, record.dataset)
+    payload = record.payload
+    if integration in ("quickbooks", "quickbooks_demo") and paths and isinstance(payload, dict):
+        if record.dataset != "exchangerate" and payload.get("Id") in (None, ""):
+            child = REGISTRY[integration]._wrapper_child(payload)
+            if child is not None:
+                # The wrapper identity and source clock belong to the same child.
+                _, payload = child
+    return record_in_window(payload, paths, threshold, observed=record.observed_at)

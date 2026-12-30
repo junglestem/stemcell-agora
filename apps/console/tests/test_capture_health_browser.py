@@ -20,7 +20,7 @@ from apps.commondata.collector.pollers import github
 from apps.commondata.collector.stage import Record, stage_records
 from apps.commondata.collector.vault import KEY_ENV
 from apps.core.services import utcnow
-from config.testkit import PASSWORD, RealCommitTestCase, World
+from config.testkit import PASSWORD, RealCommitTestCase, World, github_fixture_dates
 
 SONNET = "anthropic/claude-sonnet-4.6"
 MUSE = "meta/muse-wonder"
@@ -200,7 +200,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             integration = {"key": "github", "org_node_id": world.north.pk, "rbac_domain": "operations",
                            "target_scope": {"account": ["junglestem"]}, "public": False}
             stage_records(cursor, integration, [
-                Record(dataset, "one", {"ok": True}, scope={"account": "junglestem"})
+                Record(dataset, "one", {"ok": True, **github_fixture_dates(now)}, scope={"account": "junglestem"})
                 for dataset in github.DATASETS
             ], now)
             cursor.execute("""

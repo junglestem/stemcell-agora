@@ -19,6 +19,7 @@ from urllib.parse import quote
 from apps.commondata.collector.errors import NotConfigured, PollError, propagate_throttle
 from apps.commondata.collector.http import status_error
 from apps.commondata.collector.stage import Outcome, Record
+from apps.commondata.collector.window import cutoff
 
 from .common import base_url, setting
 
@@ -476,28 +477,35 @@ def _history(http, root, headers, now, rules, source, airports):
     uids = _rule_uids(rules, source)
     if not uids:
         return [Record(HISTORY_DATASET, "history", {"empty": True, "airport": ""})], None
+    floor = cutoff(now)
     for uid in uids:
         window_end = now
         page = 0
         airport = airports.get(uid, "")
         while True:
             body, exc = _read(http, root, headers, HISTORY_PATH, {
-                "ruleUID": uid, "from": 0, "to": int(window_end.timestamp()), "limit": HISTORY_LIMIT,
+                "ruleUID": uid, "from": int(floor.timestamp()), "to": int(window_end.timestamp()), "limit": HISTORY_LIMIT,
             })
             if exc:
                 records.append(Record(HISTORY_DATASET, f"{uid}:{page}", state="failed", error_class=exc.error_class))
                 error = exc.error_class
                 break
-            payload = body if isinstance(body, dict) else {"empty": True}
-            if isinstance(payload, dict):
-                payload = {**payload, "airport": airport}
-            records.append(Record(HISTORY_DATASET, f"{uid}:{page}", payload))
             stamps = _history_stamps(body)
             if stamps is None:
                 error = "TruncatedHistory"
                 records.append(Record(HISTORY_DATASET, f"{uid}:truncated", state="failed", error_class="TruncatedHistory"))
                 break
-            if len(stamps) < HISTORY_LIMIT:
+            values = body["data"]["values"]
+            if values:
+                if any(not isinstance(column, list) or len(column) != len(stamps) for column in values):
+                    error = "TruncatedHistory"
+                    records.append(Record(HISTORY_DATASET, f"{uid}:truncated", state="failed", error_class=error))
+                    break
+                keep = [i for i, stamp in enumerate(stamps) if stamp >= floor.timestamp() * 1000]
+                values = [[column[i] for i in keep] for column in values]
+            payload = {**body, "data": {**body["data"], "values": values}, "airport": airport}
+            records.append(Record(HISTORY_DATASET, f"{uid}:{page}", payload))
+            if len(stamps) < HISTORY_LIMIT or min(stamps) <= floor.timestamp() * 1000:
                 break
             oldest = min(stamps)
             step = datetime.fromtimestamp(oldest / 1000, tz=timezone.utc).replace(microsecond=0) + timedelta(seconds=1)

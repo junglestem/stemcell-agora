@@ -423,7 +423,7 @@ def _near_beat(moment, beat):
 
 
 def housekeep(connection, now, log=None):
-    """Reconcile integration health. A poll is not required."""
+    """Expire captured data and reconcile integration health without a poll."""
     # Multiple wakes can finish together. Serialize the shared
     # health-event writes without taking the planner's lock.
     with connection.cursor() as cursor:
@@ -439,6 +439,14 @@ def housekeep(connection, now, log=None):
             if not log:
                 raise
             LOGGER.exception("collector health events failed")
+        try:
+            from apps.commondata.collector.retention import purge_captures
+
+            purge_captures(connection, now)
+        except Exception:
+            if not log:
+                raise
+            LOGGER.exception("collector capture purge failed")
     finally:
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_advisory_unlock(%s)", (HOUSEKEEP_LOCK,))

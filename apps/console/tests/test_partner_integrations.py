@@ -32,7 +32,7 @@ from apps.commondata.collector.stage import Record, stage_records
 from apps.commondata.collector.vault import ANALYTICS_KEY, KEY_ENV, resolve
 from apps.commondata.collector.website_sites import probe_targets, seed_rows
 from apps.core.services import utcnow
-from config.testkit import RealCommitTestCase, World, member
+from config.testkit import RealCommitTestCase, World, member, github_fixture_dates
 
 
 class PartnerIntegrationTests(TestCase):
@@ -137,7 +137,7 @@ class PartnerIntegrationTests(TestCase):
                 VALUES ('github', %s, %s, %s, %s)
             """, (fire, fire + timedelta(seconds=600), fire, fire))
             integration = {"key": "github", "org_node_id": node, "rbac_domain": "operations", "public": False}
-            stage_records(cursor, integration, [Record(dataset, "one", {"present": True}) for dataset in github.DATASETS], fire)
+            stage_records(cursor, integration, [Record(dataset, "one", {"present": True, **github_fixture_dates(fire)}) for dataset in github.DATASETS], fire)
             cursor.execute("""
                 UPDATE facts_fact SET staged_at = %s
                 WHERE endpoint_id IN (SELECT id FROM facts_endpoint WHERE integration_key = 'github')
@@ -239,7 +239,8 @@ class PartnerIntegrationTests(TestCase):
             """, ("anthropic/claude-sonnet-4.6",))
             for key, datasets in (("github", github.DATASETS), ("unifi_home", unifi_staged)):
                 integration = {"key": key, "org_node_id": node, "rbac_domain": "operations", "public": False}
-                stage_records(cursor, integration, [Record(dataset, "one", {"present": True}) for dataset in datasets], now)
+                stage_records(cursor, integration, [Record(dataset, "one", {"present": True, **github_fixture_dates(now),
+                                                                        "time": int(now.timestamp())}) for dataset in datasets], now)
             cursor.execute("""
                 INSERT INTO collector_state (integration_key, last_success_at, consecutive_failures, last_error_class)
                 VALUES ('github', %s, 0, NULL), ('unifi_home', %s, 1, 'HTTP_429')

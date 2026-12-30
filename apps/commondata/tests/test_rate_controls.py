@@ -440,7 +440,7 @@ class FailureBackoffTests(TestCase):
 
         def succeed(credentials, settings, **kwargs):
             return Outcome([
-                Record(dataset, "pve", {"name": "pve"}, observed_at=moment + timedelta(microseconds=1))
+                Record(dataset, "pve", {"name": "pve", "starttime": int(moment.timestamp())}, observed_at=moment + timedelta(microseconds=1))
                 for dataset in proxmox.DATASETS
             ])
 
@@ -601,7 +601,7 @@ class BackoffHealthTests(TestCase):
         def fail(credentials, settings, **kwargs):
             calls.append(kwargs["now"])
             return Outcome(
-                [Record(render.SERVICE_DATASET, "srv-1", {"id": "srv-1"}, observed_at=moment)],
+                [Record(render.SERVICE_DATASET, "srv-1", {"id": "srv-1", "updatedAt": moment.isoformat()}, observed_at=moment)],
                 failed=True, error_class="HTTP_401",
             )
 

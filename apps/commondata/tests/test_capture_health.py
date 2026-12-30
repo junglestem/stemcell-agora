@@ -24,7 +24,7 @@ from apps.commondata.collector import schedule as collector_schedule
 from apps.commondata.collector.schedule import cycle, rebase_ordinary_deadlines
 from apps.commondata.collector.stage import Outcome, Record, stage_records
 from apps.core.services import utcnow
-from config.testkit import World
+from config.testkit import World, github_fixture_dates
 
 
 class CaptureDispatchTests(TestCase):
@@ -38,7 +38,7 @@ class CaptureDispatchTests(TestCase):
             cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
 
         def poll(*args, **kwargs):
-            return Outcome([Record("repository", "repo", {"same": True}, scope={"account": "junglestem"})])
+            return Outcome([Record("repository", "repo", {"same": True, "updated_at": "2026-12-15T00:00:00Z"}, scope={"account": "junglestem"})])
         for offset in (0, 300):
             when = self.now + timedelta(seconds=offset)
             cycle(connection, now=when, registry={"github": SimpleNamespace(poll=poll)}, environ={"GITHUB_TOKEN": "token"})
@@ -1056,7 +1056,7 @@ class CaptureSignalTests(TestCase):
             "key": key, "org_node_id": org_node_id, "rbac_domain": domain, "public": bool(public),
             "target_scope": target_scope or {},
         }
-        record = Record("state", "door", {"closed": True}, snapshot=True)
+        record = Record("state", "door", {"closed": True, "last_updated": "2026-12-15T00:00:00Z"}, snapshot=True)
 
         def stage(at):
             with connection.cursor() as cursor:
@@ -1111,7 +1111,7 @@ class DatasetCoverageTests(TestCase):
             """, [when, key, when])
 
     def _records(self, datasets):
-        return [Record(dataset, "one", {"ok": True}) for dataset in datasets]
+        return [Record(dataset, "one", {"ok": True, **github_fixture_dates(self.now), "time": int(self.now.timestamp())}) for dataset in datasets]
 
     def test_github_is_connected_when_all_configured_datasets_land(self):
         self._stage("github", self._records(github.DATASETS))
@@ -1254,7 +1254,7 @@ class DatasetCoverageTests(TestCase):
     def test_square_answered_empty_covers_a_dataset_and_a_refusal_stays_failed(self):
         rows = [Record("locations", "LOC1", {"id": "LOC1"}, scope={"site": "LOC1"})]
         rows.extend(
-            Record(dataset, "one", {"id": "one"})
+            Record(dataset, "one", {"id": "one", "created_at": self.now.isoformat()})
             for dataset in square.DATASETS if dataset != "locations"
         )
         silent = ("customers", "orders", "payments", "payouts", "subscriptions")
@@ -1317,7 +1317,7 @@ class DatasetCoverageTests(TestCase):
     def test_latest_dataset_failure_overrides_recent_success(self):
         self._stage("github", self._records(github.DATASETS), age=60)
         self._stage("github", [Record("repository", "one", state="failed", error_class="HTTP_403"),
-                               Record("repository", "two", {"ok": True})])
+                               Record("repository", "two", {"ok": True, "updated_at": self.now.isoformat()})])
         row = _github()
         self.assertEqual(row["dataset_status"], _badge("api", "API", "Partial", "warning"))
         self.assertEqual(row["dataset_issues"], ["repository (failed: HTTP_403)"])
@@ -1408,7 +1408,7 @@ class DatasetCoverageTests(TestCase):
             stamps.append(kwargs["now"])
             return Outcome([
                 Record(
-                    dataset, "one", {"ok": True, "cut": kwargs["now"].isoformat()},
+                    dataset, "one", {"ok": True, "cut": kwargs["now"].isoformat(), **github_fixture_dates(kwargs["now"])},
                     scope={"account": "junglestem"},
                 )
                 for dataset in github.DATASETS
@@ -1507,7 +1507,10 @@ class QuickBooksShapeHealthTests(TestCase):
 
     def _fresh_catalog(self, *, skip=()):
         return [
-            Record(dataset, "one", {"ok": True}, scope=QUICKBOOKS_SCOPE)
+            Record(dataset, "one", {
+                "ok": True, "TxnDate": self.now.date().isoformat(), "AsOfDate": self.now.date().isoformat(),
+                "MetaData": {"LastUpdatedTime": self.now.isoformat()},
+            }, scope=QUICKBOOKS_SCOPE)
             for dataset in quickbooks.DATASETS if dataset not in skip
         ]
 
@@ -1559,7 +1562,7 @@ class QuickBooksShapeHealthTests(TestCase):
         self.assertEqual(row["dataset_status"]["value"], "Connected")
         self.assertEqual(row["dataset_issues"], ["fixedasset (shape)"])
         self._stage_quickbooks([
-            Record("fixedasset", "fa-1", {"Id": "fa-1"}, scope=QUICKBOOKS_SCOPE),
+            Record("fixedasset", "fa-1", {"Id": "fa-1", "MetaData": {"LastUpdatedTime": self.now.isoformat()}}, scope=QUICKBOOKS_SCOPE),
         ])
         row = self._quickbooks()
         self.assertEqual(row["dataset_issues"], [])

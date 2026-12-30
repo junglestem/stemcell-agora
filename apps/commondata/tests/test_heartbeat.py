@@ -29,7 +29,7 @@ from apps.commondata.partner_integrations import change_partner, set_max_threads
 from apps.commondata.tests.test_collector_pollers import run
 from apps.tenancy import services as tenancy
 from apps.tenancy.setting_seeds import SYSTEM_HEARTBEAT_V1
-from config.testkit import RealCommitTestCase, World
+from config.testkit import RealCommitTestCase, World, github_fixture_dates
 
 
 class HeartbeatLadderTests(SimpleTestCase):
@@ -264,7 +264,7 @@ class HeartbeatSchedulerTests(TestCase):
             calls["n"] += 1
             observed = kwargs["now"] + timedelta(microseconds=calls["n"])
             return Outcome([
-                Record(dataset, "pve", {"name": "pve", "n": calls["n"]}, observed_at=observed)
+                Record(dataset, "pve", {"starttime": 1797292800, "name": "pve", "n": calls["n"]}, observed_at=observed)
                 for dataset in proxmox.DATASETS
             ])
 
@@ -305,7 +305,7 @@ class HeartbeatSchedulerTests(TestCase):
             state["n"] += 1
             observed = kwargs["now"] + timedelta(microseconds=state["n"])
             return Outcome([
-                Record(dataset, "pve", {"name": "pve", "n": state["n"]}, observed_at=observed)
+                Record(dataset, "pve", {"starttime": 1797292800, "name": "pve", "n": state["n"]}, observed_at=observed)
                 for dataset in proxmox.DATASETS
             ])
 
@@ -398,7 +398,7 @@ class HeartbeatSchedulerTests(TestCase):
 
     def test_complete_ditto_captures_tune_and_changes_reset_the_run(self):
         self._only()
-        payload = {"name": "pve", "status": "down"}
+        payload = {"name": "pve", "status": "down", "starttime": 1797292800}
 
         def poll(credentials, settings, **kwargs):
             return Outcome([
@@ -611,7 +611,7 @@ class HeartbeatSchedulerTests(TestCase):
                 self.assertEqual(cursor.fetchone()[0], 1)
 
             def settled(credentials, settings, **kwargs):
-                return Outcome([Record(dataset, "pve", {"name": "pve"}) for dataset in proxmox.DATASETS])
+                return Outcome([Record(dataset, "pve", {"starttime": 1797292800, "name": "pve"}) for dataset in proxmox.DATASETS])
 
             dispatch_due(
                 connection, now=due, environ={}, pause=lambda seconds: None,
@@ -701,7 +701,7 @@ class HeartbeatSchedulerTests(TestCase):
                 actor=self.world.olive, node=self.world.north, key="proxmox", action="save",
                 data={"department": "operations", "cadence_seconds": "60"},
             )
-            return Outcome([Record(dataset, "pve", {"name": "pve"}) for dataset in proxmox.DATASETS])
+            return Outcome([Record(dataset, "pve", {"starttime": 1797292800, "name": "pve"}) for dataset in proxmox.DATASETS])
 
         cycle(connection, now=self.now, environ={}, registry={"proxmox": SimpleNamespace(poll=poll)})
         self.assertEqual(self._cadence()[0:2], ("manual", 60))
@@ -824,7 +824,7 @@ class HeartbeatSchedulerTests(TestCase):
                 scope = {"account": "junglestem"} if key == "github" else None
                 datasets = github.DATASETS if key == "github" else proxmox.DATASETS
                 return Outcome([
-                    Record(dataset, "item", {"name": "item"}, scope=scope) for dataset in datasets
+                    Record(dataset, "item", {"name": "item", "starttime": 1797292800, **github_fixture_dates(kwargs["now"])}, scope=scope) for dataset in datasets
                 ])
             return poll
 
@@ -978,7 +978,7 @@ class HeartbeatSchedulerTests(TestCase):
 
         def poll(credentials, settings, **kwargs):
             seen.append((kwargs["now"], clock()))
-            return Outcome([Record(dataset, "pve", {"name": "pve"}) for dataset in proxmox.DATASETS])
+            return Outcome([Record(dataset, "pve", {"starttime": 1797292800, "name": "pve"}) for dataset in proxmox.DATASETS])
 
         dispatch_due(
             connection, now=wake, environ={}, wall=clock, pause=pause,
@@ -1240,7 +1240,7 @@ class HeartbeatSchedulerTests(TestCase):
 
         def poll(credentials, settings, **kwargs):
             calls.append(kwargs["now"])
-            return Outcome([Record(dataset, "pve", {"name": "pve"}) for dataset in proxmox.DATASETS])
+            return Outcome([Record(dataset, "pve", {"starttime": 1797292800, "name": "pve"}) for dataset in proxmox.DATASETS])
 
         dispatch_due(
             _Crossing(connection, clock), now=cut, environ={}, wall=clock, pause=lambda seconds: None,
@@ -1379,7 +1379,7 @@ class HeartbeatSchedulerTests(TestCase):
                 scope = {"account": "junglestem"} if key == "github" else None
                 datasets = github.DATASETS if key == "github" else proxmox.DATASETS
                 return Outcome([
-                    Record(dataset, "item", {"name": "item"}, scope=scope) for dataset in datasets
+                    Record(dataset, "item", {"name": "item", "starttime": 1797292800, **github_fixture_dates(kwargs["now"])}, scope=scope) for dataset in datasets
                 ])
             return poll
 
@@ -1429,7 +1429,7 @@ class HeartbeatSchedulerTests(TestCase):
                 armed.append(cursor.fetchone()[0])
             calls.append(kwargs["now"])
             return Outcome([
-                Record(dataset, "pve", {"name": "pve"}) for dataset in proxmox.DATASETS
+                Record(dataset, "pve", {"starttime": 1797292800, "name": "pve"}) for dataset in proxmox.DATASETS
             ])
 
         dispatch_due(
@@ -1533,7 +1533,7 @@ class HeartbeatSchedulerTests(TestCase):
         def poll(credentials, settings, **kwargs):
             calls.append(kwargs["now"])
             return Outcome([
-                Record(dataset, "pve", {"name": "pve"}) for dataset in proxmox.DATASETS
+                Record(dataset, "pve", {"starttime": 1797292800, "name": "pve"}) for dataset in proxmox.DATASETS
             ])
 
         clock = ElapsedClock(wake, source=lambda: 0.0)
@@ -1582,7 +1582,7 @@ class HeartbeatSchedulerTests(TestCase):
             # A new observation each time, so a later lateness case is not an unchanged-capture back-off.
             observed = kwargs["now"] + timedelta(microseconds=seq["n"])
             return Outcome([
-                Record(dataset, "pve", {"name": "pve", "n": seq["n"]}, observed_at=observed)
+                Record(dataset, "pve", {"starttime": 1797292800, "name": "pve", "n": seq["n"]}, observed_at=observed)
                 for dataset in proxmox.DATASETS
             ])
 
@@ -1709,14 +1709,14 @@ class HeartbeatSchedulerTests(TestCase):
             entered.append(("github", kwargs["now"], clock()))
             mono["at"] = 0.999990
             return Outcome([
-                Record(dataset, "item", {"name": "item"}, scope={"account": "junglestem"})
+                Record(dataset, "item", {"name": "item", "starttime": 1797292800, **github_fixture_dates(kwargs["now"])}, scope={"account": "junglestem"})
                 for dataset in github.DATASETS
             ])
 
         def proxmox_poll(credentials, settings, **kwargs):
             entered.append(("proxmox", kwargs["now"], clock()))
             return Outcome([
-                Record(dataset, "pve", {"name": "pve"}) for dataset in proxmox.DATASETS
+                Record(dataset, "pve", {"starttime": 1797292800, "name": "pve"}) for dataset in proxmox.DATASETS
             ])
 
         real_signature = collector_schedule.inspect.signature
@@ -1897,7 +1897,7 @@ class HeartbeatSchedulerTests(TestCase):
 
         def continued(credentials, settings, **kwargs):
             return Outcome(
-                [Record(dataset, "pve", {"name": "pve"}) for dataset in proxmox.DATASETS],
+                [Record(dataset, "pve", {"starttime": 1797292800, "name": "pve"}) for dataset in proxmox.DATASETS],
                 resume_after=60,
             )
 
@@ -1964,7 +1964,8 @@ class HeartbeatSchedulerTests(TestCase):
                 scope = {"account": "junglestem"} if key == "github" else None
                 return Outcome([
                     Record(
-                        dataset, "item", {"name": "item", "seq": self._watch_seq},
+                        dataset, "item", {"name": "item", "seq": self._watch_seq, "starttime": 1797292800,
+                                          **github_fixture_dates(kwargs["now"])},
                         observed_at=observed, scope=scope,
                     )
                     for dataset in datasets[key]
@@ -2044,7 +2045,7 @@ class HeartbeatSchedulerTests(TestCase):
             # A later auto poll can fall on a manual poll's timestamp. It is still a new observation.
             observed = kwargs["now"] + timedelta(microseconds=len(seen))
             return Outcome([
-                Record(dataset, "pve", {"name": "pve", "seq": len(seen)}, observed_at=observed)
+                Record(dataset, "pve", {"starttime": 1797292800, "name": "pve", "seq": len(seen)}, observed_at=observed)
                 for dataset in proxmox.DATASETS
             ])
 

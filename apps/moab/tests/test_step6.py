@@ -113,7 +113,7 @@ class JungleSTEMPortTests(TestCase):
                 "123:20261216",
                 {"property_id": "123", "dimensions": {"date": "20261216"},
                  "metrics": {"sessions": 42, "totalUsers": 31}},
-                [{"property_id": "123", "date": "20261216", "sessions": 42, "users": 31}],
+                [{"property_id": "123", "date": "2026-12-16", "sessions": 42, "users": 31}],
             ),
             ("analytics", "top_page"): (
                 "123:/pricing:0",

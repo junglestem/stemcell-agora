@@ -1,6 +1,7 @@
 """Query schemas for the deployment's staged integration records."""
 import json
 import logging
+from datetime import date
 from functools import partial
 from math import isfinite
 
@@ -25,10 +26,10 @@ def _quickbooks_projections():
 
     wide = "id:Id updated:MetaData.LastUpdatedTime"
     book = {
-        "invoice": ("invoice", "id:Id number:DocNumber date:TxnDate due_date:DueDate customer:CustomerRef.name total:n:TotalAmt balance:n:Balance currency:CurrencyRef.value"),
-        "payment": ("payment", "id:Id date:TxnDate customer:CustomerRef.name total:n:TotalAmt currency:CurrencyRef.value"),
+        "invoice": ("invoice", "id:Id number:DocNumber date:d:TxnDate due_date:d:DueDate customer:CustomerRef.name total:n:TotalAmt balance:n:Balance currency:CurrencyRef.value"),
+        "payment": ("payment", "id:Id date:d:TxnDate customer:CustomerRef.name total:n:TotalAmt currency:CurrencyRef.value"),
         "account": ("account", "id:Id name:Name type:AccountType active:b:Active balance:n:CurrentBalance currency:CurrencyRef.value"),
-        "exchangerate": ("exchangerate", "source:SourceCurrencyCode target:TargetCurrencyCode as_of:AsOfDate rate:n:Rate updated:MetaData.LastUpdatedTime"),
+        "exchangerate": ("exchangerate", "source:SourceCurrencyCode target:TargetCurrencyCode as_of:d:AsOfDate rate:n:Rate updated:MetaData.LastUpdatedTime"),
     }
     for dataset in sorted(collector_datasets()["quickbooks"]):
         book.setdefault(dataset, (dataset, wide))
@@ -38,7 +39,7 @@ def _quickbooks_projections():
 PROJECTIONS = {
     "analytics": {
         "event": ("event", "property_id name:dimensions.eventName count:i:metrics.eventCount users:i:metrics.totalUsers"),
-        "daily_traffic": ("daily_traffic", "property_id date:dimensions.date sessions:i:metrics.sessions users:i:metrics.totalUsers"),
+        "daily_traffic": ("daily_traffic", "property_id date:d:dimensions.date sessions:i:metrics.sessions users:i:metrics.totalUsers"),
         "top_page": ("top_page", "property_id page:dimensions.pagePath views:i:metrics.screenPageViews users:i:metrics.totalUsers"),
         "traffic_source": ("traffic_source", "property_id source:dimensions.sessionSource medium:dimensions.sessionMedium sessions:i:metrics.sessions users:i:metrics.totalUsers"),
         "host_name": ("host_name", "property_id host:dimensions.hostName sessions:i:metrics.sessions"),
@@ -69,7 +70,7 @@ PROJECTIONS = {
         "component": ("component", "name"),
         "discovery_info": ("discovery_info", "location_name version base_url"),
         "calendar": ("calendar", "entity_id name"),
-        "calendar_event": ("calendar_event", "calendar_entity_id summary start_at:start.dateTime end_at:end.dateTime start_date:start.date end_date:end.date"),
+        "calendar_event": ("calendar_event", "calendar_entity_id summary start_at:start.dateTime end_at:end.dateTime start_date:d:start.date end_date:d:end.date"),
         "history": ("history", "entity_id state last_changed last_updated name:attributes.friendly_name"),
         "logbook": ("logbook", "entity_id name state message when domain"),
     },
@@ -77,9 +78,9 @@ PROJECTIONS = {
         "item": ("item", "item_id institution_id consent_expiration_time update_type error_code:error.error_code"),
         "account": ("account", "account_id name type subtype current:n:balances.current available:n:balances.available currency:balances.iso_currency_code"),
         "balance": ("balance", "account_id name type subtype current:n:balances.current available:n:balances.available limit:n:balances.limit currency:balances.iso_currency_code last_updated:balances.last_updated_datetime"),
-        "transaction": ("transaction", "transaction_id account_id name date amount:n pending:b currency:iso_currency_code"),
+        "transaction": ("transaction", "transaction_id account_id name date:d amount:n pending:b currency:iso_currency_code"),
         "removed_transaction": ("removed_transaction", "transaction_id account_id"),
-        "liability": ("liability", "account_id minimum_payment_amount:n next_monthly_payment:n next_payment_amount:n next_payment_due_date last_payment_amount:n last_payment_date last_statement_balance:n last_statement_issue_date interest_rate_percentage:n interest_rate:n:interest_rate.percentage is_overdue:b"),
+        "liability": ("liability", "account_id minimum_payment_amount:n next_monthly_payment:n next_payment_amount:n next_payment_due_date:d last_payment_amount:n last_payment_date:d last_statement_balance:n last_statement_issue_date:d interest_rate_percentage:n interest_rate:n:interest_rate.percentage is_overdue:b"),
         "liability_apr": ("liability_apr", "apr_percentage:n apr_type balance_subject_to_apr:n interest_charge_amount:n"),
     },
     "porkbun": {
@@ -123,8 +124,8 @@ PROJECTIONS = {
         "bank_account": ("bank_accounts", "id bank_name account_type currency country status creditable:b debitable:b"),
         "payment": ("payments", "id status location_id created_at amount_minor:i:amount_money.amount currency:amount_money.currency"),
         "order": ("orders", "id state location_id created_at total_minor:i:total_money.amount currency:total_money.currency"),
-        "subscription": ("subscriptions", "id status location_id start_date"),
-        "payout": ("payouts", "id status location_id arrival_date amount_minor:i:amount_money.amount currency:amount_money.currency"),
+        "subscription": ("subscriptions", "id status location_id start_date:d"),
+        "payout": ("payouts", "id status location_id arrival_date:d amount_minor:i:amount_money.amount currency:amount_money.currency"),
     },
     "unifi_home": {
         "site": ("site", "id name"),
@@ -272,7 +273,7 @@ SCHEMA_NOTES = {
 SCHEMA_NOTES["plaid_demo"] = SCHEMA_NOTES["plaid"]
 SCHEMA_NOTES["quickbooks_demo"] = SCHEMA_NOTES["quickbooks"]
 
-TYPES = {"i": "integer", "n": "decimal", "b": "boolean", "s": "string"}
+TYPES = {"i": "integer", "n": "decimal", "b": "boolean", "s": "string", "d": "date"}
 
 
 def _fields(spec):
@@ -289,6 +290,14 @@ def _value(payload, path, kind, *, projected=False):
         payload = payload.get(part) if isinstance(payload, dict) else None
     if kind == "string":
         return str(payload) if type(payload) in (str, int, float) else None
+    if kind == "date":
+        if not isinstance(payload, str):
+            return None
+        try:
+            # GA4 stages dates in compact YYYYMMDD form.
+            return date.fromisoformat(payload).isoformat()
+        except ValueError:
+            return None
     if kind == "boolean":
         return payload if type(payload) is bool else None
     if type(payload) not in (str, int, float):

@@ -1,6 +1,4 @@
 {% extends "console/base.html" %}
-{% load static %}
-{% block head %}<script src="{% static 'console/integration-health.js' %}" defer></script>{% endblock %}
 {% block title %}Integration health · {{ tenant.name }}{% endblock %}
 {% block breadcrumb %}{% endblock %}
 {% block content %}{% include "console/_health_section.html" %}{% endblock %}

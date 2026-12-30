@@ -73,14 +73,18 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             sidebar.get_by_text("Health & Events").click()
             health_link = sidebar.get_by_role("link", name="Integration health")
             home = sidebar.get_by_role("link", name="Home")
-            filter_control = page.locator("#health-integration-filter")
+            section = page.locator("[data-shell-section]")
+
+            def expect_health_cards():
+                expect(section.locator("article#github")).to_be_visible()
+                expect(section.locator("article#websites")).to_be_visible()
+                expect(section.locator("select")).to_have_count(0)
+
             requests = []
             page.on("request", lambda request: requests.append(request.url))
             health_link.click()
-            expect(filter_control).to_be_visible()
+            expect_health_cards()
             self.assertEqual(requests.count(health), 1)
-            filter_control.select_option("github")
-            expect(page.locator("#websites")).to_be_hidden()
 
             home.click()
             expect(page).to_have_url(self.live_server_url + "/")
@@ -92,8 +96,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             page.route(refresh, lambda route: blocked.append(route))
             paint_start = page.evaluate("performance.now()")
             health_link.click()
-            expect(filter_control).to_have_value("github")
-            expect(page.locator("#websites")).to_be_hidden()
+            expect_health_cards()
             paint_ms, html_bytes = page.evaluate("""start => [
                 performance.now() - start,
                 new TextEncoder().encode(document.querySelector('[data-shell-section]').outerHTML).length
@@ -110,7 +113,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 blocked[0].continue_()
             self.assertEqual(requests.count(refresh), 1)
             page.unroute(refresh)
-            expect(filter_control).to_have_value("github")
+            expect_health_cards()
             page.evaluate("""() => {
                 Object.defineProperty(document, "hasFocus", {configurable: true, value: () => false});
                 window.dispatchEvent(new Event("blur"));
@@ -123,22 +126,21 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 window.dispatchEvent(new Event("focus"));
             }""")
 
-            filter_control.select_option("websites")
             page.go_back()
             expect(page).to_have_url(self.live_server_url + "/")
             page.go_back()
-            expect(filter_control).to_have_value("github")
+            expect_health_cards()
             page.go_forward()
             expect(page).to_have_url(self.live_server_url + "/")
             page.go_forward()
-            expect(filter_control).to_have_value("websites")
+            expect_health_cards()
 
             query_url = health + "?test=other-route"
             health_link.evaluate("(link, url) => link.href = url", query_url)
             with page.expect_request(query_url):
                 health_link.click()
             expect(page).to_have_url(query_url)
-            expect(filter_control).to_have_value("")
+            expect_health_cards()
             health_link.evaluate("(link, url) => link.href = url", health)
 
             slow_url = health + "?test=slow"
@@ -158,13 +160,12 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             health_link.evaluate("(link, url) => link.href = url", health)
             health_link.click()
             expect(page).to_have_url(health)
-            expect(filter_control).to_have_value("websites")
+            expect_health_cards()
 
             page.reload()
-            expect(filter_control).to_have_value("")
+            expect_health_cards()
             self.assertIsNone(page.evaluate("window.pilotDocument"))
 
-            filter_control.select_option("github")
             home.click()
             expect(page).to_have_url(self.live_server_url + "/")
             page.context.clear_cookies(name=settings.SESSION_COOKIE_NAME)
@@ -175,7 +176,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             login.get_by_label("Password").fill(PASSWORD)
             login.get_by_role("button", name="Sign in").click()
             expect(page).to_have_url(health)
-            expect(filter_control).to_have_value("")
+            expect_health_cards()
             browser.close()
 
     def test_health_figures_and_badges_in_light_and_dark(self):

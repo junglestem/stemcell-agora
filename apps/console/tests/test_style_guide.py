@@ -17,16 +17,30 @@ class StyleGuideTests(TestCase):
             (world.acme_root, "agora.tenant_admin"),
         )
 
+    def test_sidebar_places_the_style_guide_in_get_help_for_owners_only(self):
+        url = reverse("style_guide")
+        for user, expected in ((self.owner, 1), (self.admin, 0)):
+            with self.subTest(user=user.email):
+                self.client.force_login(user)
+                response = self.client.get(reverse("console:home"))
+                self.assertEqual(response.status_code, 200)
+                page = html.fromstring(response.content)
+                nav = page.xpath('//nav[@aria-label="Primary"]')[0]
+                for section, count in (("Configure", 0), ("Get Help", expected)):
+                    group = nav.xpath('.//details[summary[@title=$title]]', title=section)
+                    self.assertEqual(len(group), 1)
+                    self.assertEqual(len(group[0].xpath('.//a[@href=$url]', url=url)), count)
+                if not expected:
+                    self.assertNotContains(response, url)
+
     def test_guide_requires_the_tenant_owner(self):
         url = reverse("style_guide")
         self.assertEqual(self.client.get(url).status_code, 302)
 
         self.client.force_login(self.admin)
         self.assertEqual(self.client.get(url).status_code, 404)
-        self.assertNotContains(self.client.get(reverse("console:home")), url)
 
         self.client.force_login(self.owner)
-        self.assertContains(self.client.get(reverse("console:home")), url)
         response = self.client.get(url)
         for tone in ("info", "positive", "warning", "negative", "neutral", "prominent"):
             self.assertContains(response, f"callout--{tone}")

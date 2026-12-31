@@ -19,14 +19,18 @@ EXCLUSIONS = {
     ("analytics", "property"): (
         "Failure marker for a property poll that did not report. There is no settled payload to project."
     ),
-    ("unifi_home", "stat_dpi"): (
-        "The bare GET, which is the documented read, stages an empty object. There is no scalar to project."
-    ),
-    ("unifi_home", "stat_sitedpi"): (
-        "Category and application totals need a POST with type by_cat or by_app. "
-        "The bare GET stages an empty object, so there is no scalar to project."
-    ),
 }
+
+
+def withholds_empty_object(payload):
+    """True when a payload is still an empty object and has no scalar to project.
+
+    stat_dpi and stat_sitedpi left the exclusion list when their typed reads
+    started staging detail rows. The poller does not settle ``{}`` for those
+    reads: an empty object becomes an empty observation. This predicate is the
+    guard that a fixture still staging ``{}`` stays withheld.
+    """
+    return payload == {}
 
 
 def exposure_problems():

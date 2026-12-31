@@ -109,9 +109,8 @@ def _quickbooks_projections():
     return book
 
 
-# ap, gw, and site report GETs stage {o, oid, site}. The byte series needs a typed POST
-# this collector does not send. user reports have no staged rows and keep the series fields.
-_UNIFI_REPORT_ROLLUP = "object:o object_id:oid site"
+# Typed POST /stat/report/<interval>.<scope> stages this series. The attrs are
+# time, bytes, tx_bytes, and rx_bytes.
 _UNIFI_REPORT_SERIES = "time:i bytes:n tx_bytes:n rx_bytes:n"
 
 
@@ -241,6 +240,8 @@ PROJECTIONS = {
         "known_rogue_access_point": ("rest_rogueknown", "id:_id ssid"),
         "current_channel": ("stat_current-channel", "code name"),
         "country_code": ("stat_ccode", "code name"),
+        "traffic_category": ("stat_dpi", "category:cat application:app tx_bytes:n rx_bytes:n"),
+        "site_traffic_category": ("stat_sitedpi", "category:cat application:app tx_bytes:n rx_bytes:n"),
         "dashboard_status": ("stat_dashboard", "time:i"),
         "speed_test": ("stat_report_archive.speedtest", "time:i download:n:xput_download upload:n:xput_upload latency:n"),
         "firewall_rule": ("rest_firewallrule", "id:_id name enabled:b action"),
@@ -265,7 +266,7 @@ PROJECTIONS = {
         **{
             f"{period}_{entity}_report": (
                 f"stat_report_{dataset_period}.{suffix}",
-                _UNIFI_REPORT_SERIES if suffix == "user" else _UNIFI_REPORT_ROLLUP,
+                _UNIFI_REPORT_SERIES,
             )
             for period, dataset_period in (("five_minute", "5minutes"), ("hourly", "hourly"), ("daily", "daily"), ("monthly", "monthly"))
             for entity, suffix in (("site", "site"), ("access_point", "ap"), ("client", "user"), ("gateway", "gw"))
@@ -358,8 +359,9 @@ SCHEMA_NOTES = {
         "current_channel is the site country's allowed-channel table (code and name). The channels_* "
         "lists stay on the payload. dashboard_status carries the sample time. firmware_update is the "
         "controller update check: latest version, download link, and whether the controller can be upgraded.",
-        "Access-point, gateway, and site report rows are the rollup identity the classic GET stages: "
-        "object, object id, and site. They do not carry the byte series.",
+        "Access-point, gateway, site, and client report rows carry the byte series: time, bytes, "
+        "tx_bytes, and rx_bytes. Traffic category rows (stat_dpi and stat_sitedpi) carry category, "
+        "application, tx_bytes, and rx_bytes from the typed by_app read.",
     ),
     "quickbooks": (
         "invoice, payment, and account keep their bookkeeping fields. "

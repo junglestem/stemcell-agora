@@ -128,7 +128,7 @@ def dictionary_sections(integrations):
                 "qualifier": entity.currency_field,
                 "fields": [
                     {"label": field.name, "kind": field.type, "related": field.ref,
-                     "description": field.description, "values": field.values}
+                     "description": field.description, "values": field.values, "origin": field.origin}
                     for field in entity.fields
                 ],
             })

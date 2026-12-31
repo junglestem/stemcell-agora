@@ -25,7 +25,10 @@
         <tbody>
         {% for field in entry.fields %}
           <tr>
-            <th scope="row"><code>{{ field.label }}</code></th>
+            <th scope="row">
+              <code>{{ field.label }}</code>
+              {% if field.origin %}{% include "core/provenance_tag.html" with origin=field.origin only %}{% endif %}
+            </th>
             <td><code>{{ field.kind }}</code>{% if field.values %}<ul>{% for value in field.values %}<li><code>{{ value }}</code></li>{% endfor %}</ul>{% endif %}</td>
             <td>{% if field.related %}<code>{{ field.related }}</code>{% else %}—{% endif %}</td>
             {% if entry.table %}<td>{{ field.null|yesno:"Yes,No" }}</td>{% endif %}

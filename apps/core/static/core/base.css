@@ -825,3 +825,16 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
 
 .help-reference-links a:active, .help-target:active { background: var(--sel-bg); }
 .dictionary-index { overflow-wrap: anywhere; }
+
+.provenance-tag {
+  --radius-provenance-tag: var(--r-0);
+  display: inline-block;
+  padding: .05rem .35rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-provenance-tag);
+  font-size: var(--type-12);
+  line-height: var(--leading-12);
+  font-weight: normal;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

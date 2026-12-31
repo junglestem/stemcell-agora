@@ -54,6 +54,16 @@
   <p>Table status chips use uppercase text. See the status column in <a href="#lists">Lists and tables</a>.</p>
 </section>
 
+<section id="provenance-tags" aria-labelledby="provenance-tags-heading">
+  <h2 id="provenance-tags-heading">Provenance tags</h2>
+  <p>Place a small, square-cornered tag beside a projection-constructed field in the Data Dictionary. Show the declared construction kind and its detail. Source fields carry no tag. Use status chips for status.</p>
+  <ul>
+    {% for origin in provenance_examples %}
+      <li>{% include "core/provenance_tag.html" with origin=origin only %}</li>
+    {% endfor %}
+  </ul>
+</section>
+
 <section id="actions" aria-labelledby="actions-heading">
   <h2 id="actions-heading">Buttons and actions</h2>
   <p>Use primary for the main action, a bordered button with a soft blue-grey gradient for a secondary action, ghost for dismissal, and quiet text for a low-emphasis link.</p>

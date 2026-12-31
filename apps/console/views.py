@@ -460,6 +460,13 @@ def style_guide(request):
             collector_api_badge(enabled=True, failures=0, last_success=raised_at),
             collector_api_badge(enabled=True, failures=1, last_success=None),
         ],
+        provenance_examples=[
+            {"kind": "renamed", "detail": "MetaData.LastUpdatedTime"},
+            {"kind": "derived", "detail": "Days from DueDate to the current UTC date"},
+            {"kind": "lookup", "detail": "teams.name"},
+            {"kind": "fallback", "detail": "headline → subject → empty string"},
+            {"kind": "bookkeeping", "detail": "Original staged source record"},
+        ],
         beat_badges=[beat_badge("auto", system_beat_seconds()), beat_badge("manual", 60)],
         events=[events[int(second_page)]],
         table=table,

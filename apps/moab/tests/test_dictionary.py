@@ -204,6 +204,11 @@ class WikiTests(TestCase):
                                origin=Origin(OriginKind.LOOKUP, "teams.name")),
             integrations.Field("title", "string", "Title description",
                                origin=Origin(OriginKind.FALLBACK, "headline → subject → empty string")),
+            integrations.Field("updated_at", "string", "Last update time",
+                               origin=Origin(OriginKind.RENAMED, "MetaData.LastUpdatedTime")),
+            integrations.Field("source_record", "string", "Staged source record",
+                               origin=Origin(OriginKind.BOOKKEEPING, "Original staged source record")),
+            integrations.Field("id", "string", "Source identifier"),
         ), dataset="fixture_dataset")
         self.client.force_login(self.owner)
         with patch.dict(integrations._registered):
@@ -212,11 +217,29 @@ class WikiTests(TestCase):
             projections = self.client.get(self.pages["Projections"])
             self.assertContains(projections, "<code>fixture_dataset</code>")
             for field in entity.fields:
-                self.assertContains(projections, f"<td>{field.origin.kind}</td>")
-                self.assertContains(projections, f"<td>{field.origin.detail}</td>")
+                if field.origin:
+                    self.assertContains(projections, f"<td>{field.origin.kind}</td>")
+                    detail = field.origin.detail
+                    if field.origin.kind == OriginKind.RENAMED:
+                        detail = f"<code>{detail}</code>"
+                    self.assertContains(projections, f"<td>{detail}</td>")
             dictionary = self.client.get(self.pages["Data Dictionary"])
             self.assertContains(dictionary, "<h3><code>tenancy.OrgNode</code></h3>")
             self.assertContains(dictionary, "Technical score description")
+
+            page = html.fromstring(dictionary.content)
+            rows = page.xpath('//table[@aria-label="fixture_projection fields"]//th[@scope="row"]')
+            displayed = {
+                row.findtext("code"): [
+                    (tag.findtext("strong"), tag.find("strong").tail.strip())
+                    for tag in row.xpath('./span[@class="provenance-tag"]')
+                ]
+                for row in rows
+            }
+            self.assertEqual(displayed, {
+                field.name: [(field.origin.kind, field.origin.detail)] if field.origin else []
+                for field in entity.fields
+            })
 
     def test_edges_and_declaration_refresh(self):
         source = integrations.Entity("sample_source", "Technical source", (

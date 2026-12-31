@@ -66,7 +66,7 @@
     "mode"
   ],
   "empty_behavior": "With no points in the window, renders 'no points in this window yet' and, when history exists but starts later than the window, when it begins.",
-  "stale_behavior": "A series whose newest point is older than twice its cadence renders as stale, with its newest point's age.",
+  "stale_behavior": "Each rendered fact shows its observation age and mode.",
   "examples": [
     "root = Stack([c])\nc = AreaChart(\"Main site response time\", \"devops.junglestem-com.http.latency\", \"day\")"
   ]

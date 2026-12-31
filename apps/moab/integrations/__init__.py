@@ -23,7 +23,7 @@ __all__ = ["DOCUMENT", "Entity", "EntityRead", "Field", "INTEGRATION", "Integrat
 @dataclass(frozen=True)
 class EntityRead:
     """What an adapter returns for one entity: its staged rows (as the poller wrote them) and where they came from: {ref, system, mode, state, observed_at, age_seconds,
-    cadence_seconds, stale, error}, or None when nothing is staged yet."""
+    cadence_seconds, error}, or None when nothing is staged yet."""
 
     rows: list[dict]
     source: dict | None

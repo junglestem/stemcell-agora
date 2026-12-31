@@ -246,7 +246,7 @@ def _source(entity, now, oldest, staged):
         "ref": f"devops.websites.{entity}", "system": "websites", "mode": "polled", "state": "settled",
         "outcome": "matched", "error": "",
         "observed_at": oldest.isoformat(), "staged_at": staged.isoformat(), "age_seconds": age,
-        "cadence_seconds": CADENCE_SECONDS, "stale": bool(CADENCE_SECONDS) and age > 2 * CADENCE_SECONDS,
+        "cadence_seconds": CADENCE_SECONDS,
     }
 
 

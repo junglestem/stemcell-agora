@@ -83,7 +83,7 @@
     "mode"
   ],
   "empty_behavior": "A query that matched nothing renders a count of zero and no amounts; one with nothing staged yet renders 'no data yet'. A trend needs at least two dates; with fewer it is left off.",
-  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "stale_behavior": "Each rendered fact shows its observation age and mode.",
   "examples": [
     "root = Stack([s])\ns = StatTile(\"Total outstanding\", \"overdue\", \"sum\", \"balance\")",
     "root = Stack([s])\ns = StatTile(\"Invoices overdue\", \"overdue\", \"count\", null, \"due_date\")"

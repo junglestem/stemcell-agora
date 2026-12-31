@@ -69,7 +69,7 @@
     "mode"
   ],
   "empty_behavior": "Draws its buttons whatever the widgets hold; a period with no rows is the widgets' own 'no matching rows'.",
-  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "stale_behavior": "Each rendered fact shows its observation age and mode.",
   "examples": [
     "root = Dashboard([bar, section])\nbar = FilterBar([period])\nsection = Section(\"Overdue\", [row])\nrow = Row([card])\ncard = Card(\"Invoices\", [table], \"full\")\ntable = Table(\"overdue\", [number])\nnumber = Column(\"number\")\nperiod = PeriodPicker(\"overdue\", \"due_date\")"
   ]

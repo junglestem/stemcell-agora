@@ -82,7 +82,7 @@
     "mode"
   ],
   "empty_behavior": "A column whose values are all missing draws dashes, never zeros.",
-  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "stale_behavior": "Each rendered fact shows its observation age and mode.",
   "examples": [
     "root = Dashboard([section])\nsection = Section(\"Overdue\", [row])\nrow = Row([card])\ncard = Card(\"Overdue invoices\", [table], \"full\")\ntable = Table(\"overdue\", [balance])\nbalance = Column(\"balance\", \"Owed\", \"bar\", \"compact\", \"sum\")"
   ]

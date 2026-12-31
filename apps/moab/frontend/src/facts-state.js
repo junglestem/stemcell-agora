@@ -1,6 +1,6 @@
 // Client-side fact state. Each fact remembers WHEN THE BROWSER RECEIVED IT (`_receivedAt`), so its displayed age is
 // server age + time since receipt, per fact. There is no shared clock: a check-now response touches only the facts it
-// returns, and an untouched fact keeps aging (and keeps its stale badge) whatever else is refreshed.
+// returns, and an untouched fact keeps aging whatever else is refreshed.
 
 export function withReceipt(facts, now) {
   return Object.fromEntries(Object.entries(facts || {}).map(([key, fact]) => [key, { ...fact, _receivedAt: now }]));

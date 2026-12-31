@@ -101,7 +101,7 @@
     "mode"
   ],
   "empty_behavior": "A query that matched nothing shows a count of zero and no amounts; one with nothing staged yet shows 'no data yet'. A trend needs at least two dates; with fewer it is left off.",
-  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "stale_behavior": "Each rendered fact shows its observation age and mode.",
   "examples": [
     "root = Dashboard([section])\nsection = Section(\"Overdue\", [strip, row])\nrow = Row([card])\ncard = Card(\"Invoices\", [table], \"full\")\ntable = Table(\"overdue\", [number])\nnumber = Column(\"number\")\nstrip = Kpis([total, trendy])\ntrendy = Kpi(\"Invoices overdue\", \"overdue\", \"count\", null, null, \"Counted per due date\", spark)\nspark = Trend(\"due_date\")\ntotal = Kpi(\"Total outstanding\", \"overdue\", \"sum\", \"balance\", \"compact\")"
   ]

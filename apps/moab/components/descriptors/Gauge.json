@@ -83,7 +83,7 @@
     "mode"
   ],
   "empty_behavior": "With no value fact yet staged, renders a dash and 'no data yet'. A bound that has no fact yet is left off the dial and said to be missing.",
-  "stale_behavior": "A value or bound older than twice its cadence renders as stale, with its last value and age.",
+  "stale_behavior": "Each rendered fact shows its observation age and mode.",
   "examples": [
     "root = Stack([g])\ng = Gauge(\"Main site latency\", \"devops.junglestem-com.http.latency\", \"devops.vault.http.latency\", \"lower_is_better\")"
   ]

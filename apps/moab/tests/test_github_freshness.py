@@ -20,12 +20,16 @@ class GitHubFreshnessTests(SimpleTestCase):
         self.stored = self.enterContext(patch.object(staged, "_stored"))
 
     def test_quiet_pull_uses_latest_stage_for_freshness(self):
-        self.assert_pull_age(240, stale=False)
+        self.assert_pull_age(240)
 
-    def test_pull_is_stale_when_verification_lapses(self):
-        self.assert_pull_age(601, stale=True)
+    def test_pull_past_twice_its_cadence_carries_only_source_facts(self):
+        source = self.assert_pull_age(601)
+        self.assertEqual(set(source), {
+            "ref", "system", "mode", "state", "outcome", "error",
+            "observed_at", "staged_at", "age_seconds", "cadence_seconds",
+        })
 
-    def assert_pull_age(self, age, *, stale):
+    def assert_pull_age(self, age):
         verified = self.now - timedelta(seconds=age)
         self.stored.return_value = [
             ("jstem-devops#42", self.now - timedelta(days=400), self.now - timedelta(days=30),
@@ -36,7 +40,9 @@ class GitHubFreshnessTests(SimpleTestCase):
         self.assertEqual(source["observed_at"], verified.isoformat())
         self.assertEqual(source["age_seconds"], age)
         self.assertEqual(source["mode"], "polled")
-        self.assertIs(source["stale"], stale)
+        self.assertEqual(source["cadence_seconds"], 300)
+        self.assertNotIn("stale", source)
+        return source
 
     def test_count_cards_read_the_staged_metric_for_the_requested_repo(self):
         for entity, field, value in (("open_count", "number", 1), ("merges", "count", 7)):
@@ -72,4 +78,7 @@ class GitHubFreshnessTests(SimpleTestCase):
         self.assertTrue(answer.ok, answer.refusal)
         self.stored.assert_called_once_with("github", entity, self.scope, [field])
         self.assertEqual(answer.datasets["prs"]["rows"], [{field: value}])
-        self.assertFalse(answer.datasets["prs"]["source"]["stale"])
+        source = answer.datasets["prs"]["source"]
+        self.assertEqual(source["age_seconds"], 0)
+        self.assertEqual(source["mode"], "polled")
+        self.assertNotIn("stale", source)

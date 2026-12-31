@@ -91,7 +91,7 @@
     "mode"
   ],
   "empty_behavior": "A query that matched nothing shows 'no matching rows'; fewer than two dates shows the figures as a list.",
-  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "stale_behavior": "Each rendered fact shows its observation age and mode.",
   "examples": [
     "root = Dashboard([section])\nsection = Section(\"Overdue\", [row])\nrow = Row([card])\ncard = Card(\"Balance by due date\", [chart], \"full\")\nchart = TimeSeries(\"overdue\", \"due_date\", [owed], \"area\")\nowed = Series(\"Balance\", \"sum\", \"balance\")"
   ]

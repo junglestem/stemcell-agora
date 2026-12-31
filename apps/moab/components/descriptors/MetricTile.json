@@ -73,7 +73,7 @@
     "mode"
   ],
   "empty_behavior": "With no fact yet staged, renders a dash and 'no data yet'. A trend with no points in its window is left off the tile, with 'no trend points in this window yet'.",
-  "stale_behavior": "A fact older than twice its cadence renders as stale, with its last value and age; so does the trend's series.",
+  "stale_behavior": "Each rendered fact shows its observation age and mode.",
   "examples": [
     "root = Stack([m])\nm = MetricTile(\"Main site latency\", \"devops.junglestem-com.http.latency\")",
     "root = Stack([m])\nm = MetricTile(\"Main site latency\", \"devops.junglestem-com.http.latency\", \"devops.junglestem-com.http.latency\", \"day\")"

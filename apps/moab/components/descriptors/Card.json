@@ -68,7 +68,7 @@
     }
   ],
   "empty_behavior": "A card whose visual has no data shows the visual's own empty state and keeps its place on the grid.",
-  "stale_behavior": "Carries no data of its own: the widgets it holds show their own freshness.",
+  "stale_behavior": "The widgets that render facts show their observation age and mode.",
   "examples": [
     "root = Dashboard([section])\nsection = Section(\"Overdue\", [row])\nrow = Row([card])\ncard = Card(\"Outstanding by age\", [bars], \"full\", \"Sum of balance\")\nbars = Bars(\"overdue\", \"bucket\", [balance])\nbalance = Series(\"Balance\", \"sum\", \"balance\")"
   ]

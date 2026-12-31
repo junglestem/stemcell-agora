@@ -73,7 +73,7 @@
     "mode"
   ],
   "empty_behavior": "A series with no values is left out of the chart and says so.",
-  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "stale_behavior": "Each rendered fact shows its observation age and mode.",
   "examples": [
     "root = Dashboard([section])\nsection = Section(\"Overdue\", [row])\nrow = Row([card])\ncard = Card(\"Invoices by due date\", [chart], \"full\")\nchart = TimeSeries(\"overdue\", \"due_date\", [count])\ncount = Series(\"Invoices\", \"count\")"
   ]

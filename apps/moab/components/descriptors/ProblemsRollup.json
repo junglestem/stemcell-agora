@@ -84,7 +84,7 @@
     "mode"
   ],
   "empty_behavior": "With no problems in the window and a record that covers it, renders 'no problems recorded in this window'. With a record that begins later, a stale collector or none collected, says that instead and never reads as quiet.",
-  "stale_behavior": "A log whose collector last settled more than twice its cadence ago renders as stale, with that age, and an ongoing problem is marked as not recently confirmed. A card left open past the limit of the alert read it was served with downgrades the headline and every row to undetermined (the pack's words) and says why.",
+  "stale_behavior": "The log shows its observation age and mode. A card left open past the limit of the alert read it was served with downgrades the headline and every row to undetermined (the pack's words) and says why. Coverage notes describe the collector’s last report or the bounds of its record when the requested window cannot be confirmed.",
   "examples": [
     "root = Stack([c])\nc = ProblemsRollup(\"Problems today\", \"prism.estate.problems.rollup\", \"today\", \"recorded\", \"recent\")"
   ]

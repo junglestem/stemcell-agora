@@ -92,7 +92,7 @@
     "mode"
   ],
   "empty_behavior": "A query that matched nothing shows 'no matching rows'; one with nothing staged yet shows 'no data yet'.",
-  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "stale_behavior": "Each rendered fact shows its observation age and mode.",
   "examples": [
     "root = Dashboard([section])\nsection = Section(\"Overdue\", [row])\nrow = Row([card])\ncard = Card(\"Who owes the most\", [ranking], \"full\")\nranking = Leaderboard(\"overdue\", \"client_name\", \"sum\", \"balance\", \"compact\")"
   ],

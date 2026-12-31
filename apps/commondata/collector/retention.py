@@ -14,6 +14,19 @@ BATCH_SIZE = 1000
 LOGGER = logging.getLogger("collector.retention")
 
 
+EXPIRED_FACTS = """
+    WITH record_expiry AS (SELECT unnest(%s::bigint[]) AS id),
+    expired_facts AS (
+        SELECT fact.id, fact.endpoint_id, record_expiry.id IS NOT NULL AS record_expired
+        FROM public.facts_fact fact JOIN public.facts_endpoint endpoint ON endpoint.id = fact.endpoint_id
+        LEFT JOIN record_expiry ON record_expiry.id = fact.id
+        WHERE endpoint.integration_key = %s AND endpoint.category = 'source'
+          AND (record_expiry.id IS NOT NULL
+               OR COALESCE(fact.captured_at, LEAST(fact.staged_at, fact.observed_at)) < %s)
+    )
+"""
+
+
 def purge_captures(connection, now):
     from apps.commondata.collector.schedule import POLL_LOCK_NAMESPACE
 
@@ -49,10 +62,10 @@ def purge_captures(connection, now):
     return deleted, retired
 
 
-def _collect_record_expiry(cursor, key, threshold):
+def _record_expired_ids(cursor, key, threshold):
     datasets = [dataset for dataset, paths in RECORD_DATES.get(key, {}).items() if paths]
     if not datasets:
-        return
+        return []
 
     # Stream in change-run order. Each ditto inherits its anchor's date.
     cursor.execute("""
@@ -65,12 +78,12 @@ def _collect_record_expiry(cursor, key, threshold):
     """, (key, datasets))
     previous = None
     expired = False
+    ids = []
     while True:
         cursor.execute("FETCH FORWARD %s FROM collector_record_age", (BATCH_SIZE,))
         rows = cursor.fetchall()
         if not rows:
             break
-        ids = []
         for fact_id, endpoint, source, dataset, marker, payload in rows:
             identity = endpoint, source
             if identity != previous or marker != "ditto":
@@ -80,43 +93,29 @@ def _collect_record_expiry(cursor, key, threshold):
             previous = identity
             if expired:
                 ids.append(fact_id)
-        if ids:
-            cursor.execute("""
-                INSERT INTO pg_temp.collector_expired_fact (id, record_expired)
-                SELECT unnest(%s::bigint[]), true
-            """, (ids,))
     cursor.execute("CLOSE collector_record_age")
+    return ids
 
 
 def _purge_integration(cursor, key, threshold, now):
-    cursor.execute("""
-        CREATE TEMP TABLE collector_expired_fact (id bigint, record_expired boolean) ON COMMIT DROP
-    """)
-    _collect_record_expiry(cursor, key, threshold)
-    cursor.execute("""
-        INSERT INTO pg_temp.collector_expired_fact (id, record_expired)
-        SELECT fact.id, false
-        FROM public.facts_fact fact JOIN public.facts_endpoint endpoint ON endpoint.id = fact.endpoint_id
-        WHERE endpoint.integration_key = %s AND endpoint.category = 'source'
-          AND COALESCE(fact.captured_at, LEAST(fact.staged_at, fact.observed_at)) < %s
-          AND NOT EXISTS (SELECT FROM pg_temp.collector_expired_fact expired WHERE expired.id = fact.id)
-    """, (key, threshold))
-    cursor.execute("""
-        SELECT DISTINCT fact.endpoint_id
-        FROM pg_temp.collector_expired_fact expired JOIN public.facts_fact fact ON fact.id = expired.id
-    """)
+    expiry_params = (_record_expired_ids(cursor, key, threshold), key, threshold)
+    cursor.execute(EXPIRED_FACTS + "SELECT DISTINCT endpoint_id FROM expired_facts", expiry_params)
     endpoints = [endpoint for endpoint, in cursor.fetchall()]
     if not endpoints:
-        cursor.execute("DROP TABLE pg_temp.collector_expired_fact")
         return 0, 0
+
+    # Snapshot candidates before promotion and tombstone writes.
+    cursor.execute(
+        "DECLARE collector_delete_age NO SCROLL CURSOR FOR " + EXPIRED_FACTS + "SELECT id FROM expired_facts",
+        expiry_params,
+    )
 
     # A record-expired anchor takes its entire ditto run with it. For a
     # capture-only expiry, move the payload to the first surviving ditto,
     # preserving its encoded clock fields and the current payload hash.
-    cursor.execute("""
-        WITH expired AS MATERIALIZED (
+    cursor.execute(EXPIRED_FACTS + """, expired AS MATERIALIZED (
             SELECT base.id AS base_id, base.payload, base.clock_fields, replacement.id AS replacement_id
-            FROM pg_temp.collector_expired_fact doomed
+            FROM expired_facts doomed
             JOIN public.facts_fact base ON base.id = doomed.id
             JOIN LATERAL (
                 SELECT ditto.id
@@ -147,31 +146,30 @@ def _purge_integration(cursor, key, threshold, now):
         SET fact_id = promoted.id
         FROM promoted
         WHERE current.fact_id = promoted.base_id
-    """, (threshold,))
+    """, (*expiry_params, threshold))
 
     # The established insert trigger retires the current pointer on a tombstone.
-    cursor.execute("""
+    cursor.execute(EXPIRED_FACTS + """
         INSERT INTO public.facts_fact (endpoint_id, source_record, observed_at, captured_at, state, marker)
         SELECT current.endpoint_id, current.source_record,
                GREATEST(%s, COALESCE(current.last_seen, fact.observed_at) + interval '1 microsecond'),
                %s, 'settled', 'tombstone'
         FROM public.facts_record_current current JOIN public.facts_fact fact ON fact.id = current.fact_id
-        JOIN pg_temp.collector_expired_fact expired ON expired.id = fact.id
-    """, (now, now))
+        JOIN expired_facts expired ON expired.id = fact.id
+    """, (*expiry_params, now, now))
     retired = cursor.rowcount
 
-    cursor.execute("""
+    cursor.execute(EXPIRED_FACTS + """
         UPDATE public.facts_endpoint endpoint
         SET latest_settled_fact_id = (
             SELECT fact.id FROM public.facts_fact fact
             WHERE fact.endpoint_id = endpoint.id
-              AND NOT EXISTS (SELECT FROM pg_temp.collector_expired_fact expired WHERE expired.id = fact.id)
+              AND NOT EXISTS (SELECT FROM expired_facts expired WHERE expired.id = fact.id)
               AND fact.state = 'settled' AND fact.marker <> 'tombstone'
             ORDER BY fact.observed_at DESC, fact.id DESC LIMIT 1
         )
         WHERE endpoint.id = ANY(%s)
-    """, (endpoints,))
-    cursor.execute("DECLARE collector_delete_age NO SCROLL CURSOR FOR SELECT id FROM pg_temp.collector_expired_fact")
+    """, (*expiry_params, endpoints))
     deleted = 0
     while True:
         cursor.execute("FETCH FORWARD %s FROM collector_delete_age", (BATCH_SIZE,))
@@ -181,6 +179,5 @@ def _purge_integration(cursor, key, threshold, now):
         cursor.execute("DELETE FROM public.facts_fact WHERE id = ANY(%s)", (ids,))
         deleted += cursor.rowcount
     cursor.execute("CLOSE collector_delete_age")
-    cursor.execute("DROP TABLE pg_temp.collector_expired_fact")
     retain_compression_window(cursor, key)
     return deleted, retired

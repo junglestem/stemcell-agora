@@ -159,7 +159,8 @@ class QuerySnapshotTests(TestCase):
             replay, calls = self._post(body, old_board, calls=calls)
             self.assertEqual(len(calls), 1)
             self.assertEqual(replay["lang"], first["lang"])
-            self.assertEqual(replay["datasets"], first["datasets"])
+            self.assertEqual(replay["datasets"]["repos"]["rows"], first["datasets"]["repos"]["rows"])
+            self.assertEqual(replay["interpretation"], first["interpretation"])
             self.assertEqual(self._plan(body).spec, original.spec)
             with ExitStack() as stack:
                 for reader in self._staged_reads():

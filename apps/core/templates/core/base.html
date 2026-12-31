@@ -9,6 +9,7 @@
   {% if door_favicon.apple %}<link rel="apple-touch-icon" href="{% static door_favicon.apple %}">{% endif %}
   <script src="{% static 'core/theme.js' %}"></script>
   {% block csrf_meta %}{% if chrome_user and shell_current %}<meta name="csrf-token" content="{{ csrf_token }}">{% endif %}{% endblock %}
+  <script src="{% static 'core/stage-presentation.js' %}" defer></script>
   <meta name="abos-page-head">
   {% block head %}{% endblock %}
   <link rel="stylesheet" href="{% static 'core/base.css' %}" data-shell-base-style>

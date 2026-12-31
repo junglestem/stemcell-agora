@@ -6,12 +6,28 @@ ROW = 16
 HEADER = 32
 PAD = 16
 PORT = 24
-LANE = 16
+LANE = 8
+COLUMNS = 2
 
 
 def layout_schema_diagram(sections, edges):
-    """Stack app containers and route edges through lanes to the right of the boxes."""
+    """Place models in registry order and route through row and column gutters."""
+    entries = [entry for section in sections for entry in section["entries"]]
+    fields = {field["key"]: field for entry in entries for field in entry["fields"]}
     port_counts = Counter(key[1] for edge in edges for key in edge[:2])
+
+    # The 12px monospace identifiers advance less than 8px per character.
+    name_width = max((len(field["name"]) for field in fields.values()), default=0) * 8
+    type_width = max((len(field["kind"]) for field in fields.values()), default=0) * 8
+    marker_offset = 3 * PAD + name_width + type_width
+    box_width = max(marker_offset + 56, max((len(entry["label"]) for entry in entries), default=0) * 10 + 2 * PAD)
+    label_width = max((len(edge[2]) for edge in edges), default=0) * 8
+    gutter = PORT + label_width + PAD + max(port_counts.values(), default=0) * LANE
+    columns = min(COLUMNS, max((len(section["entries"]) for section in sections), default=1)) or 1
+    box_x = 2 * PAD
+    group_width = columns * (box_width + gutter) + 2 * PAD
+    lanes_x = PAD + group_width
+
     nodes = {}
     groups = []
     y = PAD
@@ -19,29 +35,45 @@ def layout_schema_diagram(sections, edges):
         group_top = y
         y += HEADER
         group_nodes = []
-        for entry in section["entries"]:
-            field_rows = [
-                {
-                    **field,
-                    "y": y + HEADER + index * ROW + 12,
-                    "marker": " ".join(mark for mark, enabled in (
-                        ("PK", field["primary_key"]),
-                        ("FK", field["kind"] in ("ForeignKey", "OneToOneField")),
-                    ) if enabled),
+        entries = section["entries"]
+        for offset in range(0, len(entries), columns):
+            row = []
+            for column, entry in enumerate(entries[offset:offset + columns]):
+                x = box_x + column * (box_width + gutter)
+                label = entry["label"]
+                field_rows = [
+                    {
+                        **field,
+                        "y": y + HEADER + index * ROW + 12,
+                        "marker": " ".join(mark for mark, enabled in (
+                            ("PK", field["primary_key"]),
+                            ("FK", field["kind"] in ("ForeignKey", "OneToOneField")),
+                        ) if enabled),
+                    }
+                    for index, field in enumerate(entry["fields"])
+                ]
+                node = {
+                    "label": label,
+                    "x": x,
+                    "y": y,
+                    "header_y": y + 22,
+                    "height": HEADER + max(len(field_rows) * ROW + PAD, port_counts[label] * PORT),
+                    "field_x": x + PAD,
+                    "type_x": x + 2 * PAD + name_width,
+                    "marker_x": x + marker_offset,
+                    "fields": field_rows,
                 }
-                for index, field in enumerate(entry["fields"])
-            ]
-            height = HEADER + max(len(field_rows) * ROW + PAD, port_counts[entry["label"]] * PORT)
-            node = {
-                "label": entry["label"],
-                "y": y,
-                "header_y": y + 22,
-                "height": height,
-                "fields": field_rows,
-            }
-            nodes[node["label"]] = node
-            group_nodes.append(node)
-            y += height + PAD
+                nodes[label] = node
+                row.append(node)
+
+            # Each terminal gets its own turn below the tallest box in its row.
+            y += max(node["height"] for node in row) + PAD
+            for node in row:
+                node["channel_y"] = y
+                y += port_counts[node["label"]] * LANE
+            y += PAD
+            group_nodes.extend(row)
+
         groups.append({
             "label": section["label"],
             "y": group_top,
@@ -51,31 +83,24 @@ def layout_schema_diagram(sections, edges):
         })
         y += PAD
 
-    fields = [field for node in nodes.values() for field in node["fields"]]
-    # The 12px monospace identifiers advance less than 8px per character.
-    name_width = max([len(field["name"]) for field in fields], default=0) * 8
-    type_width = max([len(field["kind"]) for field in fields], default=0) * 8
-    box_x = 2 * PAD
-    field_x = box_x + PAD
-    type_x = field_x + name_width + PAD
-    marker_x = type_x + type_width + PAD
-    box_width = max(marker_x + 56 - box_x, max(map(len, nodes)) * 10 + 2 * PAD)
-    right = box_x + box_width
-    label_x = right + PORT
-    lanes_x = label_x + max((len(edge[2]) for edge in edges), default=0) * 8 + PAD
-    field_by_key = {field["key"]: field for field in fields}
     used_ports = Counter()
     lanes = []
     connections = []
-
     for source, target, kind, _ in edges:
-        ys = []
+        terminals = []
         for key in (source, target):
             label = key[1]
-            ys.append(nodes[label]["y"] + HEADER + PORT // 2 + PORT * used_ports[label])
+            node = nodes[label]
+            port = used_ports[label]
             used_ports[label] += 1
-        start, end = ys
-        low, high = sorted(ys)
+            right = node["x"] + box_width
+            port_y = node["y"] + HEADER + PORT // 2 + PORT * port
+            turn_x = right + PORT + label_width + PAD + port * LANE
+            channel_y = node["channel_y"] + port * LANE
+            terminals.append((right, port_y, turn_x, channel_y))
+
+        (sx, sy, source_turn, source_channel), (tx, ty, target_turn, target_channel) = terminals
+        low, high = sorted((source_channel, target_channel))
         for index, intervals in enumerate(lanes):
             if all(high < first or low > last for first, last in intervals):
                 break
@@ -83,31 +108,30 @@ def layout_schema_diagram(sections, edges):
             index = len(lanes)
             lanes.append([])
         lanes[index].append((low, high))
-        lane_x = lanes_x + index * LANE
-        field = field_by_key[source]
-        many_to_many = kind == "ManyToManyField"
+        lane_x = lanes_x + PAD + index * LANE
+        field = fields[source]
         connections.append({
             "source": ".".join(source[1:]),
             "target": ".".join(target[1:]),
             "kind": kind,
-            "path": f"M {right} {start} H {lane_x} V {end} H {right}",
-            "label_y": start - 4,
+            "path": (
+                f"M {sx} {sy} H {source_turn} V {source_channel} H {lane_x}"
+                f" V {target_channel} H {target_turn} V {ty} H {tx}"
+            ),
+            "label_x": sx + PORT,
+            "label_y": sy - 4,
             "start": "zero-one" if field["unique"] else "zero-many",
-            "end": "zero-many" if many_to_many else "zero-one" if field["null"] else "one",
+            "end": "zero-many" if kind == "ManyToManyField" else "zero-one" if field["null"] else "one",
         })
 
     return {
         "groups": groups,
         "edges": connections,
-        "width": lanes_x + len(lanes) * LANE,
+        "width": lanes_x + 2 * PAD + len(lanes) * LANE,
         "height": y,
         "group_x": PAD,
-        "group_width": box_width + 2 * PAD,
+        "group_width": group_width,
         "box_x": box_x,
         "box_width": box_width,
         "header_height": HEADER,
-        "field_x": field_x,
-        "type_x": type_x,
-        "marker_x": marker_x,
-        "label_x": label_x,
     }

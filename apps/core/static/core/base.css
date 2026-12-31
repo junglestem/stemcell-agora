@@ -909,7 +909,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
 .schema-diagram {
   overflow: auto;
   max-block-size: 70vh;
-  margin-block: var(--space-16);
   border: 1px solid var(--field-line);
   border-radius: var(--radius-card);
   background: var(--panel);
@@ -941,4 +940,37 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   stroke: var(--panel);
   stroke-width: var(--space-4);
   stroke-linejoin: round;
+}
+
+.schema-stage {
+  position: relative;
+  margin-block: var(--space-16);
+}
+.schema-stage-controls:not([hidden]) {
+  display: flex;
+  justify-content: flex-end;
+  background: var(--panel);
+}
+.schema-stage:is(:fullscreen, .board-stage-present) {
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  background: var(--panel);
+}
+.schema-stage:is(:fullscreen, .board-stage-present) .schema-diagram {
+  flex: 1;
+  max-block-size: none;
+  border-radius: 0;
+}
+.app-frame .schema-stage .schema-stage-close,
+.app-frame .schema-stage:is(:fullscreen, .board-stage-present) .board-expand {
+  display: none;
+}
+.app-frame .schema-stage:is(:fullscreen, .board-stage-present) .schema-stage-close {
+  display: inline-grid;
 }

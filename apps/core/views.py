@@ -1,7 +1,7 @@
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.db import DatabaseError, connections
-from django.http import Http404, HttpResponsePermanentRedirect, JsonResponse
+from django.http import FileResponse, Http404, HttpResponsePermanentRedirect, JsonResponse
 from django.shortcuts import render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
@@ -10,6 +10,7 @@ from django.views.decorators.http import require_safe
 from config.route_compat import redirect_to
 
 from . import guides
+from .floorplan import FLOORPLAN_EXPORT, floorplan_provenance
 
 
 def healthz(request, **kwargs):
@@ -35,7 +36,15 @@ def app_help_view(request, **kwargs):
 def wiki_index(request, *, owner_check, integration_catalog):
     if integration_catalog is None or not owner_check(request.user):
         raise Http404
-    return render(request, "core/wiki.html")
+    return render(request, "core/wiki.html", {"floorplan": floorplan_provenance()})
+
+
+@never_cache
+@require_safe
+def wiki_floorplan(request, *, owner_check, integration_catalog):
+    if integration_catalog is None or not owner_check(request.user):
+        raise Http404
+    return FileResponse(FLOORPLAN_EXPORT.open("rb"), content_type="text/html; charset=utf-8")
 
 
 @never_cache

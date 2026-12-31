@@ -9,7 +9,10 @@
 <ul class="help-reference-links">
   <li><a href="{% url 'core:schema_dictionary' %}">Data Dictionary</a></li>
   <li><a href="{% url 'core:schema_maps' %}">Schema</a></li>
-  <li><span class="muted" role="link" aria-disabled="true">Floorplan</span></li>
+  <li>
+    <a href="{% url 'core:wiki_floorplan' %}">Floorplan</a>
+    <span class="muted">Updated <time datetime="{{ floorplan.generated_at }}" data-local="iso-seconds" title="{{ floorplan.generated_at }}">{{ floorplan.generated_at|slice:":10" }} {{ floorplan.generated_at|slice:"11:19" }}</time> · <code>{{ floorplan.commit|slice:":7" }}</code></span>
+  </li>
   <li><a href="{% url 'component_library' %}">Component Library</a></li>
   <li><a href="{% url 'dashboard_examples' %}">Dashboard Examples</a></li>
   <li><a href="{% url 'style_guide' %}">Style Guide</a></li>

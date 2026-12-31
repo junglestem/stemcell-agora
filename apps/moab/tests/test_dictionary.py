@@ -20,6 +20,7 @@ class WikiTests(TestCase):
         "Dashboard Examples": "/help/wiki/dashboard-examples/",
         "Style Guide": "/help/wiki/style-guide/",
     }
+    floorplan_url = "/help/wiki/floorplan/"
     legacy_routes = (
         "/help/data-dictionary/", "/help/schema-maps/", "/help/schema/",
         "/help/component-library/", "/help/dashboard-examples/", "/configure/style-guide/",
@@ -63,20 +64,45 @@ class WikiTests(TestCase):
         index = self.client.get("/help/wiki/")
         self.assertContains(index, "<h1>Wiki Index</h1>")
         page = html.fromstring(index.content)
-        stamp, = page.xpath('//main//time[@data-local="iso-seconds"]')
+        stamp, = page.xpath('//main/p/time[@data-local="iso-seconds"]')
         updated = datetime.fromisoformat(stamp.get("datetime"))
         self.assertEqual(stamp.getparent().text_content(), updated.strftime("Updated %Y-%m-%d %H:%M:%S"))
         self.assertContains(self.client.get("/help/wiki/"), html.tostring(stamp, encoding="unicode"))
-        self.assertContains(index, 'aria-disabled="true">Floorplan</span>')
         for title, url in self.pages.items():
             self.assertContains(index, f'<a href="{url}">{title}</a>')
             self.assertContains(self.client.get(url), f"<h1>{title}</h1>")
         self.assertRedirects(self.client.get("/help/schema/"), self.pages["Data Dictionary"],
                              status_code=301, fetch_redirect_response=False)
 
+    def test_floorplan_serves_standalone_export_with_provenance_in_index(self):
+        self.client.force_login(self.owner)
+        response = self.client.get(self.floorplan_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "text/html; charset=utf-8")
+        self.assertIn("no-store", response["Cache-Control"])
+        artifact = b"".join(response.streaming_content)
+        self.assertTrue(artifact.startswith(b"<!doctype html>"))
+        self.assertIn(b'data-floorplan-policy="export"', artifact)
+        self.assertIn(b"window.FLOORPLAN = ", artifact)
+
+        index = html.fromstring(self.client.get("/help/wiki/").content)
+        line, = index.xpath(f'//li[a[@href="{self.floorplan_url}"]]')
+        stamp, = line.xpath('.//time[@data-local="iso-seconds"]')
+        generated_at = stamp.get("datetime")
+        self.assertIn(f'"generatedAt":"{generated_at}"'.encode(), artifact)
+        self.assertTrue(line.xpath(".//span")[0].text_content().startswith(
+            datetime.fromisoformat(generated_at).strftime("Updated %Y-%m-%d %H:%M:%S") + " · "
+        ))
+        commit, = line.xpath(".//code/text()")
+        self.assertRegex(commit, r"^[0-9a-f]{7}$")
+        self.assertIn(f'"head":"{commit}'.encode(), artifact)
+
+    def test_anonymous_cannot_open_floorplan(self):
+        self.assertEqual(self.client.get(self.floorplan_url).status_code, 404)
+
     def assert_wiki_hidden(self):
         self.assert_help_menu(self.client.get("/help/user-guide/"))
-        for url in ("/help/wiki/", *self.pages.values(), *self.legacy_routes):
+        for url in ("/help/wiki/", self.floorplan_url, *self.pages.values(), *self.legacy_routes):
             with self.subTest(url=url):
                 self.assertEqual(self.client.get(url, HTTP_HX_REQUEST="true").status_code, 404)
 

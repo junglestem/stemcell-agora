@@ -236,4 +236,10 @@
   <p>Use the square red provenance tag for a document’s last source update. Use the same value beside its Wiki Index link. Omit the stamp when provenance is unavailable.</p>
   {% include "core/updated_stamp.html" with stamp=updated_stamp_example only %}
 </section>
+<section id="entity-relationship-diagrams" aria-labelledby="entity-relationship-diagrams-heading">
+  <h2 id="entity-relationship-diagrams-heading">Entity-relationship diagrams</h2>
+  <p>Group models within dashed, labeled application boundaries. Tint each group’s model header bands with the theme’s series colors on the panel surface. List field names, types, and PK and FK markers inside each model box.</p>
+  <p>Connect declared relations with crow’s-foot terminals. A circle marks zero, a bar marks one, and a fork marks many. Put the relation type beside its declaring end. Keep the equivalent text relationships directly below the diagram.</p>
+  <p><a href="{% url 'core:schema_maps' %}">View the ABOS Schema diagram</a>.</p>
+</section>
 {% endblock %}

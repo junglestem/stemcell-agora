@@ -9,7 +9,9 @@ from django.core.management.base import CommandError
 from django.test import SimpleTestCase
 
 from apps.commondata.collector.pollers import REGISTRY, github
-from apps.moab.semantics import ossie
+from apps.moab import integrations
+from apps.moab.read_models import staged
+from apps.moab.semantics import ossie, wiki_pack
 from apps.moab.semantics.ossie import INTEGRATIONS, OssieError, catalog, coverage_problems, emit, loads
 
 GITHUB = INTEGRATIONS / "github"
@@ -55,6 +57,39 @@ def _alignment_vendor(alignment):
 
 
 class OssieEmitterTests(SimpleTestCase):
+    def test_prepared_packs_supply_every_registered_field_description(self):
+        demos = {"quickbooks": "quickbooks_demo", "plaid": "plaid_demo"}
+        for key in ossie.prepared_packs():
+            compiled = {
+                (entity["name"], field["name"]): field["description"]
+                for entity in loads(emit(key))["datasets"]
+                for field in entity["fields"]
+            }
+            for schema_key in (key, demos[key]) if key in demos else (key,):
+                with self.subTest(integration=schema_key):
+                    described = {
+                        (entity["name"], field["name"]): field["description"]
+                        for entity in integrations.get(schema_key).schema.describe()["entities"]
+                        for field in entity["fields"]
+                    }
+                    self.assertEqual(described, compiled)
+                    for (entity, name), description in described.items():
+                        self.assertNotEqual(description, name.replace("_", " ").capitalize(),
+                                            f"{schema_key}.{entity}.{name}")
+
+    def test_registration_rejects_a_pack_missing_a_field_definition(self):
+        pack = self._pack()
+        page = pack / "wiki" / "repository.md"
+        page.write_text(page.read_text().split("### private", 1)[0].rstrip() + "\n")
+        surface = {"github": staged.CATALOG_SURFACES["github"]}
+        with (
+            patch.object(wiki_pack, "INTEGRATIONS", pack.parent),
+            patch.object(staged, "CATALOG_SURFACES", surface),
+            patch.dict(integrations._registered),
+        ):
+            with self.assertRaisesRegex(OssieError, r"github: repository\.md: field private is missing"):
+                staged.register()
+
     def test_github_export_parses_and_maps_onto_the_read_catalog(self):
         text = emit("github")
         document = loads(text)

@@ -196,6 +196,23 @@ class WikiTests(TestCase):
         self.assertContains(response, "<td>bookkeeping</td>")
         self.assertContains(response, "<td><code>MetaData.LastUpdatedTime</code></td>")
 
+    def test_dictionary_renders_quickbooks_invoice_due_date_definition(self):
+        expected = "`DueDate` supplies this projection. Date payment is due on the invoice."
+        schema = integrations.get("quickbooks").schema.describe()
+        invoice = next(entity for entity in schema["entities"] if entity["name"] == "invoice")
+        due_date = next(field for field in invoice["fields"] if field["name"] == "due_date")
+        self.assertEqual(due_date["description"], expected)
+
+        self.client.force_login(self.owner)
+        response = self.client.get(self.pages["Data Dictionary"])
+        self.assertEqual(response.status_code, 200)
+        descriptions = html.fromstring(response.content).xpath(
+            '//section[h2="QuickBooks"]//table[@aria-label="invoice fields"]'
+            '//tr[th/code="due_date"]/td[last()]/text()'
+        )
+        # The deployment Dictionary lists both QuickBooks keys under the same display name.
+        self.assertEqual(descriptions, [expected, expected])
+
     def test_projection_fixture_and_technical_dictionary_description(self):
         entity = integrations.Entity("fixture_projection", "Fixture projection", (
             integrations.Field("score", "integer", "Technical score description",

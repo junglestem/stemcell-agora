@@ -41,3 +41,4 @@ Synonyms: page views, screen page views
 The integer `metrics.totalUsers` for this page path.
 
 Preferred label: Total users
+Synonyms: user count, distinct visitors

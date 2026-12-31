@@ -1,4 +1,5 @@
 from dataclasses import replace
+from datetime import datetime
 from unittest.mock import Mock, patch
 
 from django.db import DatabaseError, connection
@@ -61,6 +62,11 @@ class WikiTests(TestCase):
         self.assert_help_menu(self.client.get("/help/user-guide/"), wiki=True)
         index = self.client.get("/help/wiki/")
         self.assertContains(index, "<h1>Wiki Index</h1>")
+        page = html.fromstring(index.content)
+        stamp, = page.xpath('//main//time[@data-local="iso-seconds"]')
+        updated = datetime.fromisoformat(stamp.get("datetime"))
+        self.assertEqual(stamp.getparent().text_content(), updated.strftime("Updated %Y-%m-%d %H:%M:%S"))
+        self.assertContains(self.client.get("/help/wiki/"), html.tostring(stamp, encoding="unicode"))
         self.assertContains(index, 'aria-disabled="true">Floorplan</span>')
         for title, url in self.pages.items():
             self.assertContains(index, f'<a href="{url}">{title}</a>')

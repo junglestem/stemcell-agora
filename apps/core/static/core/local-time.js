@@ -2,14 +2,23 @@
 (function () {
   const calendar = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
   const clock = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const preciseClock = new Intl.DateTimeFormat("en", {
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+  });
   const dateOnly = /^\d{4}-\d{2}-\d{2}$/;
   const timestamp = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/;
 
-  function format(value) {
+  function format(value, style) {
     const isDate = dateOnly.test(value);
     if (!isDate && !timestamp.test(value)) return value;
     const instant = new Date(value.replace(" ", "T"));
-    return Number.isNaN(instant.getTime()) ? value : (isDate ? calendar : clock).format(instant);
+    if (Number.isNaN(instant.getTime())) return value;
+    if (style === "iso-seconds" && !isDate) {
+      const parts = Object.fromEntries(preciseClock.formatToParts(instant).map(({ type, value }) => [type, value]));
+      return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
+    }
+    return (isDate ? calendar : clock).format(instant);
   }
 
   function localize(root) {
@@ -18,7 +27,7 @@
     if (root.matches?.(selector)) elements.unshift(root);
     for (const el of elements) {
       const value = el.getAttribute("datetime") ?? el.dataset.local ?? el.dataset.localTitle;
-      const text = format(value);
+      const text = format(value, el.dataset.local);
       if (text === value) continue;
       if (el.hasAttribute("data-local-title")) {
         el.title += " · " + el.dataset.localTitleLabel + " " + text;

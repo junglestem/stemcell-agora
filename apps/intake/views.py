@@ -451,13 +451,21 @@ def _julia_authorized(request) -> bool:
 @csrf_exempt
 @require_POST
 def julia(request):
-    if len(request.body) > 65536:
+    try:
+        if len(request.body) > 1_048_576:
+            raise RequestDataTooBig
+    except RequestDataTooBig:
         return shield(JsonResponse({"ok": False}, status=413), noindex=True)
     if not _julia_authorized(request):
         return _julia_denied()
+    tool_call_id = None
     try:
-        services.enforce("julia", client_ip(request), settings.INTAKE_JULIA_MAX, settings.INTAKE_JULIA_WINDOW)
-        payload, envelope_call_id = _julia_payload(request)
+        try:
+            payload, envelope_call_id, tool_call_id = _julia_payload(request)
+        finally:
+            services.enforce("julia", client_ip(request), settings.INTAKE_JULIA_MAX, settings.INTAKE_JULIA_WINDOW)
+        if payload is None:
+            raise services.IntakeError("That request is not valid.", 400)
         record, created = services.create_julia(
             call_id=envelope_call_id or payload.get("call_id", ""),
             email=payload.get("email") or payload.get("contact_email") or "",
@@ -466,13 +474,22 @@ def julia(request):
             phone=payload.get("phone") or payload.get("contact_phone") or "",
         )
     except services.IntakeError as exc:
+        response = _julia_result(tool_call_id, error=exc.message)
         if exc.status == 429:
-            response = JsonResponse({"ok": False}, status=429)
             response["Retry-After"] = str(exc.retry_after or settings.INTAKE_JULIA_WINDOW)
-            return shield(response, noindex=True)
-        return shield(JsonResponse({"ok": False, "error": exc.message}, status=exc.status), noindex=True)
+        return response
     # The token stays in the email. This body is what Julia reads back on the call.
-    return shield(JsonResponse({"ok": True, "emailed": True, "duplicate": not created}), noindex=True)
+    if created:
+        result = f"The intake form email was sent to {record.contact_email}."
+    else:
+        result = "The intake form email was already sent for this call; the caller already has their link."
+    return _julia_result(tool_call_id, result=result)
+
+
+def _julia_result(tool_call_id, **entry):
+    if isinstance(tool_call_id, str) and tool_call_id:
+        entry["toolCallId"] = tool_call_id
+    return shield(JsonResponse({"results": [entry]}), noindex=True)
 
 
 def _calendly_authorized(body, header):
@@ -509,10 +526,10 @@ def calendly(request):
 def _julia_payload(request):
     ctype = (request.content_type or "").split(";", 1)[0].strip().lower()
     if ctype != "application/json":
-        return request.POST, None
+        return request.POST, None, None
     try:
         data = json.loads(request.body.decode() or "{}")
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         raise services.IntakeError("That request is not valid.", 400)
     if not isinstance(data, dict):
         raise services.IntakeError("That request is not valid.", 400)
@@ -527,21 +544,23 @@ def _julia_payload(request):
 
     tool_calls = envelope.get("toolCallList", envelope.get("toolCalls"))
     if tool_calls is None:
-        return envelope, call_id
+        return envelope, call_id, None
+    tool_call_id = None
     if isinstance(tool_calls, list):
         for tool_call in tool_calls:
             function = tool_call.get("function") if isinstance(tool_call, dict) else None
             if not isinstance(function, dict) or function.get("name") not in (None, "start_client_intake"):
                 continue
+            tool_call_id = tool_call.get("id")
             arguments = function.get("arguments")
             if isinstance(arguments, str):
                 try:
                     arguments = json.loads(arguments)
-                except json.JSONDecodeError:
+                except (json.JSONDecodeError, RecursionError):
                     break
             if isinstance(arguments, dict):
-                return arguments, call_id
-    raise services.IntakeError("That request is not valid.", 400)
+                return arguments, call_id, tool_call_id
+    return None, call_id, tool_call_id
 
 
 def _admin_page(request, *, error="", status=200):

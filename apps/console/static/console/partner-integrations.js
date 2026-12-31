@@ -9,6 +9,7 @@ function maskCredential(form) {
 }
 
 const boundCredentials = new WeakSet();
+const credentialReads = new Map();
 
 function bindCredential(form) {
     if (boundCredentials.has(form)) return;
@@ -19,9 +20,17 @@ function bindCredential(form) {
     const output = form.querySelector("output");
 
     async function readCredential() {
-        const response = await fetch(form.getAttribute("action"), {method: "POST", body: new FormData(form)});
-        if (!response.ok) throw new Error("Credential unavailable");
-        return (await response.json()).value;
+        const controller = new AbortController();
+        credentialReads.set(controller, form);
+        try {
+            const response = await fetch(form.getAttribute("action"), {
+                method: "POST", body: new FormData(form), signal: controller.signal,
+            });
+            if (!response.ok) throw new Error("Credential unavailable");
+            return (await response.json()).value;
+        } finally {
+            credentialReads.delete(controller);
+        }
     }
 
     form.addEventListener("submit", async event => {
@@ -33,7 +42,9 @@ function bindCredential(form) {
         }
         reveal.disabled = true;
         try {
-            field.value = await readCredential();
+            const value = await readCredential();
+            if (!form.isConnected) return;
+            field.value = value;
             field.type = "text";
             reveal.title = "Hide";
             reveal.setAttribute("aria-label", "Hide");
@@ -49,6 +60,7 @@ function bindCredential(form) {
         copy.disabled = true;
         try {
             const value = await readCredential();
+            if (!form.isConnected) return;
             await navigator.clipboard.writeText(value);
             output.textContent = "Copied.";
         } catch {
@@ -97,6 +109,12 @@ document.addEventListener("shell-detail:mounted", event => {
 });
 document.addEventListener("htmx:load", event => {
     event.detail.elt.querySelectorAll("[data-reveal]").forEach(bindCredential);
+});
+document.addEventListener("abos:section-unmount", ({target}) => {
+    for (const [controller, form] of credentialReads) {
+        if (target.contains(form)) controller.abort();
+    }
+    target.querySelectorAll("[data-reveal]").forEach(maskCredential);
 });
 window.addEventListener("pagehide", () => {
     document.querySelectorAll("[data-reveal]").forEach(maskCredential);

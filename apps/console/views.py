@@ -1338,7 +1338,7 @@ def _partner_card_context(request):
 
 @login_required
 @never_cache
-@vary_on_headers("HX-Request")
+@vary_on_headers("HX-Request", "X-ABOS-Section")
 @require_http_methods(["GET", "HEAD", "POST"])
 def partner_integrations(request):
     _partner_owner(request)
@@ -1378,14 +1378,19 @@ def partner_integrations(request):
             })
         if not error:
             return redirect("console:partner_integrations")
-    return render(request, "console/partner_integrations.html", {
+    context = {
+        "section_title": f"Integrations · {request.tenant.name}",
         **_partner_card_context(request), **scheduler_settings(),
         "snapshot_schedule": snapshot_schedule_settings(),
         "snapshot_error": error if action == "set_snapshot_schedule" else "",
         "beat_error": error if action == "set_system_beat" else "",
         "threads_error": error if action == "set_max_threads" else "",
         "order_error": error if action == "set_run_order" else "",
-    }, status=400 if error else 200)
+    }
+    response = render_section(request, "console/partner_integrations.html",
+                              "console/_partner_integrations_section.html", context)
+    response.status_code = 400 if error else 200
+    return response
 
 
 @login_required
@@ -1394,7 +1399,9 @@ def partner_integrations(request):
 def partner_integrations_refresh(request):
     """The integration cards. The page polls this; a navigation load stays on partner_integrations."""
     _partner_owner(request)
-    return render(request, "console/partner_integration_cards.html", _partner_card_context(request))
+    response = render(request, "console/partner_integration_cards.html", _partner_card_context(request))
+    response["X-ABOS-Section-Scope"] = section_scope(request)
+    return response
 
 
 @login_required
@@ -1490,9 +1497,11 @@ def partner_integration_detail(request, key):
             **cards, "save_fragment": "console/_model_tune.html",
             "row": row, "tune_error": error, "oob_badge": True,
         }, status=400 if error and action == "auto_tune" else 200)
-    return render(request, "console/partner_integration_detail.html", {
+    response = render(request, "console/partner_integration_detail.html", {
         **cards, "row": row, "departments": departments, "error": error, "refresh_beat": system_beat_seconds(),
     }, status=400 if error else 200)
+    response["X-ABOS-Section-Scope"] = section_scope(request)
+    return response
 
 
 def _partner_detail(request, key, *, selected):
@@ -1511,10 +1520,12 @@ def partner_integration_status(request, key):
     """Live badges, tune state, and scores. The detail page polls this."""
     _partner_owner(request)
     row, departments = _partner_detail(request, key, selected=key)
-    return render(request, "console/_partner_live.html", {
+    response = render(request, "console/_partner_live.html", {
         "row": row, "departments": departments, "error": "",
         "refresh_beat": system_beat_seconds(), "poll": True,
     })
+    response["X-ABOS-Section-Scope"] = section_scope(request)
+    return response
 
 
 @login_required
@@ -1527,9 +1538,11 @@ def partner_integration_tune(request, key):
     cards = {}
     if request.headers.get("X-Shell-Detail") == "true" and not row["tune_polling"]:
         cards = _partner_saved_card(request, key)
-    return render(request, "console/_partner_save_result.html", {
+    response = render(request, "console/_partner_save_result.html", {
         **cards, "save_fragment": "console/_model_tune.html", "row": row, "tune_error": "", "oob_badge": True,
     })
+    response["X-ABOS-Section-Scope"] = section_scope(request)
+    return response
 
 
 @login_required

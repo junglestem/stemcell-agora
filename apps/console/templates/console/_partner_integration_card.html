@@ -1,4 +1,4 @@
-<tr class="partner-integration-card" id="{{ row.key }}"{% if swap_card %} hx-swap-oob="outerHTML" data-detail-saved-row="{{ next_card_key }}"{% endif %}{% if row.enabled and not guide_example %} data-run-card @dragover="over" @drop="drop"{% endif %}>
+<tr class="partner-integration-card" id="{{ row.key }}"{% if swap_card %} hx-swap-oob="outerHTML" data-detail-saved-row="{{ next_card_key }}"{% endif %}{% if row.enabled and not guide_example %} data-section-live-attributes="data-run-card @dragover @drop" data-run-card @dragover="over" @drop="drop"{% endif %}>
   <td>
     {% if row.enabled and not guide_example %}
       <input type="hidden" name="run_order" value="{{ row.key }}" form="collector-run-order-form">
@@ -27,7 +27,7 @@
           </form>
         {% endif %}
       {% endwith %}
-      <span class="partner-integration-grip">
+      <span class="partner-integration-grip" data-section-private>
         {% if row.enabled %}{% include "console/_collector_run_handle.html" with name=row.name guide_example=guide_example only %}{% endif %}
       </span>
     </div>

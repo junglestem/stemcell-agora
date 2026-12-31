@@ -5,7 +5,9 @@ from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
+from django.views.decorators.vary import vary_on_headers
 
+from apps.console import services as console
 from apps.core.stat_table import count_label, sort_state
 
 from . import registry, services
@@ -114,7 +116,7 @@ def _page(request, **extra):
     routes, route_table = (), None
     if extra.get("panel") == "routing" or extra.get("legacy_commands"):
         routes, route_table = _route_table(request, services.list_routes(user, request), targets, thresholds)
-    response = render(request, "canopy/home.html", {
+    context = {
         "canopy_navigation": True,
         "registry_navigation": registry.navigation(),
         "gateways": services.list_gateways(user, request),
@@ -132,7 +134,10 @@ def _page(request, **extra):
         "commands": services.list_commands(user, request) if extra["legacy_commands"] else (),
         "locations": services.actor_locations(user, request),
         **extra,
-    })
+    }
+    if request.method == "GET" and not extra["legacy_commands"] and extra["panel"] in {"thresholds", "targets", "routing"}:
+        return console.render_section(request, "canopy/home.html", "canopy/_home_section.html", context)
+    response = render(request, "canopy/home.html", context)
     if extra.get("issued_secret"):
         response["Cache-Control"] = "no-store"
     return response
@@ -150,6 +155,8 @@ def _object(raw, error):
 
 @login_required
 @require_http_methods(["GET"])
+@never_cache
+@vary_on_headers("HX-Request", "X-ABOS-Section")
 def home(request, panel=None, legacy_commands=False):
     closed_page = _closed(request)
     if closed_page:

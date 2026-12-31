@@ -7,49 +7,5 @@
 <script src="{% static 'console/collector-run-order.js' %}" defer></script>
 <script src="{% static 'core/vendor/alpinejs.min.js' %}" defer></script>
 {% endblock %}
-{% block content %}
-<h1>Integrations</h1>
-<section aria-label="Collector scheduler" class="collector-scheduler-settings">
-  <form class="row" method="post" action="{% url 'console:partner_integrations' %}"
-        hx-post="{% url 'console:partner_integrations' %}" hx-trigger="change, submit" hx-swap="none" hx-sync="this:queue last">
-    {% csrf_token %}
-    <input type="hidden" name="action" value="set_system_beat">
-    <label>System beat (seconds)
-      <input id="system-beat-seconds" type="number" name="system_beat_seconds" min="1" max="3600" step="1" required value="{{ beat_seconds }}">
-    </label>
-    <p class="errorlist" id="beat-error" role="alert"{% if not beat_error %} hidden{% endif %}>{{ beat_error }}</p>
-  </form>
-  <form class="row" method="post" action="{% url 'console:partner_integrations' %}"
-        hx-post="{% url 'console:partner_integrations' %}" hx-trigger="change, submit" hx-swap="none" hx-sync="this:queue last">
-    {% csrf_token %}
-    <input type="hidden" name="action" value="set_max_threads">
-    <label>Max threads
-      <input id="collector-max-threads" type="number" name="max_threads" min="1" max="2147483647" step="1" required value="{{ max_threads }}">
-    </label>
-    <p class="errorlist" id="threads-error" role="alert"{% if not threads_error %} hidden{% endif %}>{{ threads_error }}</p>
-  </form>
-  <form id="snapshot-schedule" method="post" action="{% url 'console:partner_integrations' %}"
-        hx-post="{% url 'console:partner_integrations' %}" hx-trigger="change, submit" hx-swap="none" hx-sync="this:queue last">
-    {% csrf_token %}
-    <input type="hidden" name="action" value="set_snapshot_schedule">
-    <fieldset>
-      <legend>Capture health snapshot</legend>
-      <label class="shell-checkbox">
-        <input type="checkbox" name="snapshot_daily"{% if snapshot_schedule.daily %} checked{% endif %}> Daily
-      </label>
-      {% for day, label, checked in snapshot_schedule.days %}
-      {% include "core/checkbox.html" with name="snapshot_days" value=day checked=checked disabled=snapshot_schedule.daily label=label only %}
-      {% endfor %}
-      <label class="row">Time ({{ snapshot_schedule.zone }})
-        <input type="time" name="snapshot_time" required value="{{ snapshot_schedule.time }}">
-      </label>
-      {% include "console/_snapshot_schedule_feedback.html" %}
-    </fieldset>
-  </form>
-</section>
-{% include "console/_partner_integration_poll.html" %}
-<div id="partner-integration-cards">
-  {% include "console/partner_integration_cards.html" %}
-</div>
-{% include "console/_partner_sidecar.html" only %}
-{% endblock %}
+{% block breadcrumb %}{% if not section_scope %}{{ block.super }}{% endif %}{% endblock %}
+{% block content %}{% include "console/_partner_integrations_section.html" %}{% endblock %}

@@ -102,34 +102,34 @@ def shell(request):
             "create_device_type", "update_device_type", "legacy_create_device_type", "legacy_update_device_type",
         }
         monitor.append(group("Endpoint events", [
-            link("Twins", "canopy_registry", "twins", icon="twins", active=section == "twins" or named in {
+            link("Twins", "canopy_registry", "twins", section_query=True, icon="twins", active=section == "twins" or named in {
                 "create_twin", "update_twin", "legacy_create_twin", "legacy_update_twin",
             }),
-            link("Gateways", "admin_gateways_view", icon="radio", active=section == "gateways" or named in {
+            link("Gateways", "admin_gateways_view", section_query=True, icon="radio", active=section == "gateways" or named in {
                 "create_gateway", "legacy_create_gateway", "legacy_admin_gateways_view",
                 "observe_gateway_edit", "observe_gateway_delete",
             }),
             link("Tags", "console:tags"),
-            link("Sensors", "canopy_registry", "sensors", icon="cpu", active=section == "sensors" or named in {
+            link("Sensors", "canopy_registry", "sensors", section_query=True, icon="cpu", active=section == "sensors" or named in {
                 "create_sensor", "rebind_sensor", "legacy_create_sensor", "legacy_rebind_sensor",
             }),
-            link("Devices", "canopy_registry", "devices", icon="cpu", active=devices_active),
+            link("Devices", "canopy_registry", "devices", section_query=True, icon="cpu", active=devices_active),
         ], "observe"))
     primary.append(group("Monitor & Manage", monitor, "monitor"))
 
     health = []
     if canopy_visible:
-        health.append(link("Thresholds", "canopy_thresholds", icon="slider", active=named in {
+        health.append(link("Thresholds", "canopy_thresholds", section_query=True, icon="slider", active=named in {
             "canopy_thresholds", "set_threshold", "legacy_set_threshold",
         }))
     if canopy_visible or ctx.get("can_see_sites"):
         health.append(link("Business events", "notifications:events", icon="flag", section_query=True))
     if canopy_visible:
         health.append(group("Notifications", [
-            link("Targets", "canopy_targets", icon="target", active=named in {
+            link("Targets", "canopy_targets", section_query=True, icon="target", active=named in {
                 "canopy_targets", "create_notification_target", "legacy_create_notification_target",
             }),
-            link("Routing", "canopy_routing", icon="route", active=named in {
+            link("Routing", "canopy_routing", section_query=True, icon="route", active=named in {
                 "canopy_routing", "route_threshold", "legacy_route_threshold",
             }),
         ], "bell"))
@@ -164,7 +164,7 @@ def shell(request):
     if automations:
         configure.append(group("Automations", automations, "route"))
     if tier == "tenant_owner":
-        configure.append(link("Integrations", "console:partner_integrations"))
+        configure.append({**link("Integrations", "console:partner_integrations"), "section_route": True})
         configure.append(link("Models", "console:composer_models"))
         if django_apps.is_installed("apps.intake"):
             configure.append(link(

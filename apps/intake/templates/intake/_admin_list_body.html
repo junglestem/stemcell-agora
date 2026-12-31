@@ -1,4 +1,7 @@
 {% load core_tags %}
+{% if refresh_button %}
+<div class="list-actions" id="intake-list-actions" hx-swap-oob="true">{% include "intake/_admin_start_button.html" %}</div>
+{% endif %}
 <form id="start-intake" method="post" action="{% url 'intake:admin_start' %}" data-section-private hidden>{% csrf_token %}</form>
 <nav class="list-tabs" aria-label="Client intakes">
   <a href="{% url 'intake:admin_list' %}?tab=open"{% if tab != "archived" %} aria-current="page"{% endif %}>Open</a>

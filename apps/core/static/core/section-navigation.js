@@ -19,7 +19,7 @@
     return assets;
   }
   let legacyStyles = legacy ? pageAssets(document).filter(node => node.matches('link[rel="stylesheet"]')) : [];
-  const legacyScripts = new Map([...document.scripts].filter(script => script.src)
+  const loadedScripts = new Map([...document.scripts].filter(script => script.src)
     .map(script => [script.src, Promise.resolve()]));
   // Measure serialized payloads in UTF-8. A large section remains usable as a cold route.
   const byteLimit = 512 * 1024;
@@ -33,7 +33,7 @@
   let bytes = 0;
   let epoch = 0;
   let pendingPage;
-  const legacyRequests = new Set();
+  const sectionRequests = new Set();
   let behaviorToken = 0;
   let stopped = false;
   let expiryTimer;
@@ -115,6 +115,9 @@
     if (!current?.hasAttribute("data-section-cache")) return;
     const clone = current.cloneNode(true);
     syncControl(current, clone);
+    const detail = current.querySelector("#shell-detail:is([open], [data-section-detail-pending])");
+    const detailUrl = detail?.dataset.sectionDetailUrl ||
+      current.querySelector("[data-section-hydrator]")?.dataset.detailUrl;
     // Only opted-in markup and marked selections are snapshot data.
     // Private islands and mutating endpoints must be repopulated by an authorized refresh.
     // JSON islands are data, not code: keep their text and drop the script so a restore cannot run it.
@@ -127,7 +130,9 @@
       node.replaceWith(data);
     });
     clone.querySelectorAll(
-      "[data-section-private], script, iframe, [contenteditable], " +
+      "[data-section-private], [data-section-hydrator], script, iframe, [contenteditable], " +
+      (current.hasAttribute("data-section-hydrate") ?
+        'form:not([method="get"]), [form], [data-shell-detail][method="get"], #shell-detail, ' : "") +
       "[hx-post], [hx-put], [hx-patch], [hx-delete], [data-hx-post], [data-hx-put], [data-hx-patch], [data-hx-delete]",
     ).forEach(node => node.remove());
     clone.querySelectorAll(".htmx-request, .htmx-added, .htmx-settling").forEach(node => {
@@ -137,11 +142,18 @@
     const selected = [...current.querySelectorAll(selection)]
       .filter(control => !control.closest("[data-section-private], form"))
       .map(control => [control.id, control.value]);
+    clone.querySelectorAll("[data-section-live-attributes]").forEach(node => {
+      for (const name of node.dataset.sectionLiveAttributes.split(" ")) node.removeAttribute(name);
+      node.removeAttribute("data-section-live-attributes");
+    });
+    clone.querySelectorAll(".is-dragging, .drop-before, .drop-after").forEach(node => {
+      node.classList.remove("is-dragging", "drop-before", "drop-after");
+    });
     const html = clone.outerHTML;
-    const size = encoder.encode(html).length + encoder.encode(JSON.stringify([active, selected])).length;
+    const size = encoder.encode(html).length + encoder.encode(JSON.stringify([active, selected, detailUrl])).length;
     drop(active.key);
     if (size > byteLimit) return;
-    snapshots.set(active.key, {route: active.route, html, selected, bytes: size});
+    snapshots.set(active.key, {route: active.route, html, selected, detailUrl, bytes: size});
     bytes += size;
     while (snapshots.size > 8 || bytes > byteLimit) drop(snapshots.keys().next().value);
   }
@@ -153,9 +165,9 @@
     });
   }
 
-  function abortLegacyRequests() {
-    for (const xhr of legacyRequests) xhr.abort();
-    legacyRequests.clear();
+  function abortSectionRequests() {
+    for (const xhr of sectionRequests) xhr.abort();
+    sectionRequests.clear();
   }
 
   function stop() {
@@ -163,11 +175,12 @@
     clearTimeout(expiryTimer);
     epoch++;
     pendingPage?.abort();
-    abortLegacyRequests();
+    abortSectionRequests();
     snapshots.clear();
     bytes = 0;
     htmx.trigger(outlet, "htmx:abort");
     stopPollers();
+    section()?.dispatchEvent(new Event("abos:section-unmount", {bubbles: true}));
   }
 
   function fullPage(url, replace = false) {
@@ -208,19 +221,17 @@
     document.head.append(script);
   });
 
-  async function loadLegacyScripts(assets, entry) {
-    for (const script of assets.filter(node => node.matches("script[src]"))) {
+  async function loadScriptsOnce(assets, entry) {
+    for (const url of assets) {
       if (stopped || entry !== active) return;
-      const [url] = staticUrls(script.getAttribute("src"));
-      if (!url) continue;
       const absolute = new URL(url, location.origin).href;
-      if (!legacyScripts.has(absolute)) {
-        legacyScripts.set(absolute, injectScript(url).catch(error => {
-          legacyScripts.delete(absolute);
+      if (!loadedScripts.has(absolute)) {
+        loadedScripts.set(absolute, injectScript(url).catch(error => {
+          loadedScripts.delete(absolute);
           throw error;
         }));
       }
-      await legacyScripts.get(absolute);
+      await loadedScripts.get(absolute);
     }
   }
 
@@ -242,6 +253,21 @@
     node.dispatchEvent(new Event("abos:section-release", {bubbles: true}));
   }
 
+  function installHydrator(next, detailUrl) {
+    const driver = document.createElement("div");
+    driver.hidden = true;
+    driver.setAttribute("data-section-wait", "");
+    driver.setAttribute("data-section-hydrator", "");
+    driver.setAttribute("hx-get", next.dataset.sectionHydrate);
+    driver.setAttribute("hx-trigger", "abos:refocus");
+    driver.setAttribute("hx-headers", '{"X-ABOS-Section": "true"}');
+    if (detailUrl) driver.dataset.detailUrl = detailUrl;
+    if (next.dataset.sectionHydrateInclude) {
+      driver.setAttribute("hx-include", next.dataset.sectionHydrateInclude);
+    }
+    next.append(driver);
+  }
+
   function mount(next, destination, key, restore, page = null) {
     if (!restore) setDeadline(page ? next.dataset.shellTtl : next.dataset.sectionTtl);
     const previous = section();
@@ -249,7 +275,7 @@
     release(previous);
     previous?.dispatchEvent(new Event("abos:section-unmount", {bubbles: true}));
     stopPollers();
-    abortLegacyRequests();
+    abortSectionRequests();
     legacyStyles.forEach(style => style.remove());
     legacyStyles = [];
     legacy = Boolean(page);
@@ -270,6 +296,7 @@
     }
     if (restore) {
       next.querySelectorAll(pollers).forEach(source => source.setAttribute("data-section-wait", ""));
+      if (next.dataset.sectionHydrate) installHydrator(next, restore.detailUrl);
     }
     outlet.className = page ? next.className : "page";
     delete outlet.dataset.appliedSectionClass;
@@ -311,6 +338,10 @@
 
     const mounted = section();
     const behavior = loadBehavior(mounted);
+    const scripts = loadScriptsOnce(staticUrls(mounted.dataset.sectionOnce), active);
+    scripts.catch(() => {
+      if (mounted.isConnected) fullPage(location.href, true);
+    });
     if (restore) {
       // Give the restored shape a paint before starting the catch-up. A section
       // with behavior scripts rebinds first, so the catch-up lands on the new nodes.
@@ -323,9 +354,47 @@
           mounted.dispatchEvent(new Event("abos:section-painted", {bubbles: true}));
         }
       }, 0));
-      if (staticUrls(mounted?.dataset.sectionScripts).length) behavior.then(paint, paint);
+      if (mounted.dataset.sectionOnce) Promise.all([scripts, behavior]).then(paint, () => {});
+      else if (staticUrls(mounted?.dataset.sectionScripts).length) behavior.then(paint, paint);
       else paint();
     }
+  }
+
+  function parseSection(html) {
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    return template.content.firstElementChild;
+  }
+
+  function hydrateSection(xhr, driver, redirect) {
+    const previous = section();
+    const next = xhr.status === 200 && !redirect ? parseSection(xhr.responseText) : null;
+    if (!next?.hasAttribute("data-shell-section") || next.dataset.sectionScope !== scope) {
+      fullPage(redirect || location.href, true);
+      return;
+    }
+    // The fresh list restores live controls. The existing sidecar binder reads
+    // the selected record separately, with its normal authorization checks.
+    for (const detail of previous.querySelectorAll("details[data-section-shape][id]")) {
+      next.querySelector(`#${CSS.escape(detail.id)}`)?.toggleAttribute("open", detail.open);
+    }
+    const focused = document.activeElement;
+    const focusId = previous.contains(focused) ? focused.id : "";
+    const headingFocused = previous.contains(focused) && focused.matches("h1");
+    setDeadline(next.dataset.sectionTtl);
+    previous.dispatchEvent(new Event("abos:section-unmount", {bubbles: true}));
+    stopPollers();
+    htmx.swap(outlet, next.outerHTML, {swapStyle: "innerHTML", settleDelay: 0});
+    if (headingFocused) {
+      const heading = section().querySelector("h1");
+      heading.tabIndex = -1;
+      heading.focus({preventScroll: true});
+    } else if (focusId) {
+      section().querySelector(`#${CSS.escape(focusId)}`)?.focus({preventScroll: true});
+    }
+    section().dispatchEvent(new CustomEvent("abos:section-mount", {
+      bubbles: true, detail: {restoreDetailUrl: driver.dataset.detailUrl},
+    }));
   }
 
   function navigate(url, fromHistory = false, entryKey = null) {
@@ -341,17 +410,12 @@
     const displayedEntry = !currentKey || currentKey === active.key;
     if (target === active.route && route(location) === active.route && displayedEntry) return;
 
-    const parse = html => {
-      const template = document.createElement("template");
-      template.innerHTML = html;
-      return template.content.firstElementChild;
-    };
     const cached = fromHistory
       ? snapshots.get(entryKey)
       : [...snapshots.values()].reverse().find(value => value.route === target);
     const key = fromHistory ? entryKey ?? crypto.randomUUID() : null;
     if (cached?.route === target) {
-      mount(parse(cached.html), url, key, cached);
+      mount(parseSection(cached.html), url, key, cached);
       return;
     }
 
@@ -367,7 +431,9 @@
         const main = page.querySelector(".app-signed-in > main#main");
         if (!main || main.dataset.shellScope !== scope) throw new Error(target);
         mount(main, url, key, null, page);
-        await loadLegacyScripts(pageAssets(page), active);
+        const scripts = pageAssets(page).filter(node => node.matches("script[src]"))
+          .flatMap(script => staticUrls(script.getAttribute("src")));
+        await loadScriptsOnce(scripts, active);
       }).catch(() => {
         if (generation === epoch) fullPage(url.href, fromHistory);
       });
@@ -380,7 +446,7 @@
       handler: (_, {xhr}) => {
         if (generation !== epoch) return;
         const redirect = xhr.getResponseHeader("HX-Redirect");
-        const next = xhr.status === 200 && !redirect ? parse(xhr.responseText) : null;
+        const next = xhr.status === 200 && !redirect ? parseSection(xhr.responseText) : null;
         if (!next?.hasAttribute("data-shell-section") || next.dataset.sectionScope !== scope) {
           fullPage(redirect || url.href, fromHistory);
           return;
@@ -442,14 +508,19 @@
   });
 
   document.addEventListener("htmx:beforeSend", ({detail: {elt, xhr}}) => {
-    if (!legacy || elt === outlet || !outlet.contains(elt)) return;
-    legacyRequests.add(xhr);
-    xhr.addEventListener("loadend", () => legacyRequests.delete(xhr), {once: true});
+    if (elt === outlet || !outlet.contains(elt)) return;
+    sectionRequests.add(xhr);
+    xhr.addEventListener("loadend", () => sectionRequests.delete(xhr), {once: true});
   });
   document.addEventListener("htmx:beforeOnLoad", event => {
     const {xhr, elt} = event.detail;
     if (elt === outlet || !section()?.contains(elt)) return;
     const redirect = xhr.getResponseHeader("HX-Redirect");
+    if (elt.hasAttribute("data-section-hydrator")) {
+      event.preventDefault();
+      hydrateSection(xhr, elt, redirect);
+      return;
+    }
     if (redirect || xhr.status === 401 || (!legacy && [403, 404].includes(xhr.status)) ||
         (!legacy && xhr.status === 200 && elt.matches(pollers) && xhr.getResponseHeader("X-ABOS-Section-Scope") !== scope)) {
       event.preventDefault();

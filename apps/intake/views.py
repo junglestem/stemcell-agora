@@ -584,7 +584,7 @@ def _admin_page(request, *, error="", status=200):
         return render(request, "intake/admin_list.html", context, status=status)
 
     if request.headers.get("HX-Request") == "true" and request.headers.get("HX-Target") == "intake-list-body":
-        response = render(request, "intake/_admin_list_body.html", context)
+        response = render(request, "intake/_admin_list_body.html", {**context, "refresh_button": True})
         response.headers["X-ABOS-Section-Scope"] = console.section_scope(request)
         return response
 

@@ -1,4 +1,31 @@
 (() => {
+  const undoSelector = ".abos-undo-toast";
+  const undoTimers = new WeakSet();
+
+  function armUndo(toast) {
+    if (undoTimers.has(toast)) return;
+    undoTimers.add(toast);
+    window.setTimeout(() => toast.remove(), 3000);
+  }
+
+  document.querySelectorAll(undoSelector).forEach(armUndo);
+  // Fragment swaps and sidecar saves can insert or move a toast after page load.
+  new MutationObserver((mutations) => {
+    for (const mutation of mutations) {
+      for (const node of mutation.addedNodes) {
+        if (!(node instanceof Element)) continue;
+        if (node.matches(undoSelector)) armUndo(node);
+        node.querySelectorAll(undoSelector).forEach(armUndo);
+      }
+    }
+  }).observe(document.body, { childList: true, subtree: true });
+
+  document.addEventListener("click", (event) => {
+    for (const toast of document.querySelectorAll(undoSelector)) {
+      if (!toast.contains(event.target)) toast.remove();
+    }
+  }, true);
+
   const dialog = document.getElementById("abos-delete-dialog");
   const confirmed = new WeakSet();
 

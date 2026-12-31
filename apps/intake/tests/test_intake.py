@@ -2148,7 +2148,21 @@ class IntakeDeleteBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 remove.click()
                 confirm = page.get_by_role("dialog", name="Delete intake for Partial Co?")
                 expect(confirm).to_contain_text("Permanently delete the intake for Partial Co and all its data?")
-                confirm.get_by_role("button", name="Delete intake", exact=True).click()
+                cancel = confirm.get_by_role("button", name="Cancel", exact=True)
+                delete = confirm.get_by_role("button", name="Delete intake", exact=True)
+                expect(page.locator("#abos-delete-dialog:modal")).to_be_visible()
+                expect(cancel).to_be_focused()
+                page.keyboard.press("Tab")
+                expect(delete).to_be_focused()
+                remove.evaluate("button => button.focus()")
+                expect(delete).to_be_focused()
+                page.mouse.click(5, 5)
+                expect(confirm).to_be_visible()
+                cancel.click()
+                expect(confirm).to_be_hidden()
+                expect(remove).to_be_visible()
+                remove.click()
+                delete.click()
                 expect(page.get_by_role("button", name="Delete Partial Co")).to_have_count(0)
                 expect(page.get_by_text("Partial Co")).to_have_count(0)
                 if evidence:
@@ -2158,6 +2172,39 @@ class IntakeDeleteBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
         self.assertEqual(prompts, [])
         self.assertFalse(ClientRecord.objects.filter(pk=record.pk).exists())
+
+
+@skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome exercise the wizard Undo box")
+@override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
+class IntakeUndoBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    def test_remove_question_undo_and_dismissal_after_htmx_swap(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        record = ClientRecord.objects.create(source=ClientRecord.OWNER, token=secrets.token_urlsafe(32))
+        integration = record.integrations.create(write_in_name="Example", label_snapshot="Example")
+        question = integration.questions.create(prompt="Which orders are open?")
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            page.goto(f"{self.live_server_url}/client-intake/r/{record.token}/?step=questions")
+            remove = page.get_by_role("button", name="Remove question", exact=True)
+            toast = page.locator("#intake-undo .abos-undo-toast")
+
+            remove.click()
+            expect(remove).to_have_count(0)
+            toast.get_by_role("button", name="Undo", exact=True).click()
+            expect(page.get_by_role("textbox", name="Question", exact=True)).to_have_value(question.prompt)
+            expect(toast).to_have_count(0)
+
+            remove.click()
+            expect(toast).to_be_visible()
+            page.locator("#intake-questions > legend").click()
+            expect(toast).to_have_count(0, timeout=750)
+            expect(remove).to_have_count(0)
+            browser.close()
+
+        self.assertFalse(integration.questions.exists())
 
 
 @skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome exercise the queued segment click")

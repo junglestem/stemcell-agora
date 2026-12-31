@@ -68,7 +68,7 @@ export function useDataset(alias) {
   const age = displayAge(source.age_seconds, dataset._receivedAt, now);
   const attempt = source.attempt || null;
   const attemptAge = attempt ? displayAge(attempt.age_seconds, dataset._receivedAt, now) : null;
-  const fact = { ref: source.ref, mode: source.mode, observed_at: source.observed_at, no_value: Boolean(source.no_value), attempt };
+  const fact = { ref: source.ref, mode: source.mode, observed_at: source.observed_at, no_value: Boolean(source.no_value), attempt, statement: source.statement || "" };
   return { dataset, f: { ref: source.ref, fact, age, attemptAge, label } };
 }
 
@@ -173,6 +173,9 @@ export function Provenance({ f }) {
   ) : null;
   if (fact.no_value) {
     return <span className="moab-prov">{from}no settled value yet {attemptLine}</span>;
+  }
+  if (fact.statement) {
+    return <span className="moab-prov moab-muted" title={`${fact.ref} · ${fact.statement}`}>{from}{fact.statement}</span>;
   }
   const upload = fact.mode === "document";
   const verb = fact.mode === "probed" ? "checked" : upload ? "uploaded" : "observed";
@@ -768,6 +771,9 @@ function ScatterPanel({ panel, xName, yName, title }) {
 
 // An unavailable source names its cause and does not also say the table is empty.
 function datasetGap(dataset, f) {
+  if (dataset && dataset.source && dataset.source.date_bounded === false && dataset.source.statement) {
+    return <span className="moab-muted">{dataset.source.statement}</span>;
+  }
   if (f && f.unavailable) return <span className="moab-muted">{f.unavailable}</span>;
   if (!dataset || !f.fact) return noData;
   return null;

@@ -10,7 +10,10 @@ integration instead of calling again inside the window.
 import json
 import math
 import os
+import signal
+import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
@@ -45,12 +48,13 @@ def _pair(timeout):
 
 
 class Http:
-    def __init__(self, transport=None, timeout=30, min_interval=0, sleep=None, clock=None):
+    def __init__(self, transport=None, timeout=30, min_interval=0, sleep=None, clock=None, *, deadline=None):
         self.transport = transport
         self.timeout = timeout
         self.min_interval = min_interval or 0
         self.sleep = sleep or time.sleep
         self.clock = clock or time.monotonic
+        self.deadline = deadline
         self._last = None
 
     def request(self, method, url, **kwargs):
@@ -59,21 +63,38 @@ class Http:
         verify = kwargs.get("verify", True)
         if verify is False or (isinstance(verify, str) and not os.path.isfile(verify)):
             raise PollError("insecure_target")
-        kwargs["timeout"] = _pair(kwargs.get("timeout", self.timeout))
+        send = _live if self.transport is None else self.transport
         kwargs.setdefault("allow_redirects", False)
         self._pace()
         try:
             with outbound(url):
-                if self.transport is not None:
-                    response = self.transport(method, url, **kwargs)
+                if self.deadline is None:
+                    kwargs["timeout"] = _pair(kwargs.get("timeout", self.timeout))
+                    response = send(method, url, **kwargs)
                 else:
-                    response = _live(method, url, **kwargs)
+                    response = self._request_before_deadline(send, method, url, kwargs)
         except (PollError, BudgetExhausted):
             raise
         except Exception:
             raise PollError("network") from None
         if getattr(response, "status_code", None) == 429:
             raise status_error(response)
+        return response
+
+    def _remaining(self):
+        remaining = self.deadline - self.clock()
+        if remaining <= 0:
+            raise BudgetExhausted("source")
+        return remaining
+
+    def _request_before_deadline(self, send, method, url, kwargs):
+        remaining = self._remaining()
+        kwargs["timeout"] = _pair(remaining)
+        try:
+            with _source_request_timer(remaining):
+                response = send(method, url, **kwargs)
+        finally:
+            self._remaining()
         return response
 
     def _pace(self):
@@ -87,6 +108,26 @@ class Http:
                 self.sleep(gap)
                 now = self.clock()
         self._last = now
+
+
+@contextmanager
+def _source_request_timer(remaining):
+    # The deployed sync Gunicorn worker serves requests on its main thread.
+    # Socket inactivity timeouts alone cannot bound DNS or a trickling response.
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def expire(signum, frame):
+        raise BudgetExhausted("source")
+
+    previous = signal.signal(signal.SIGALRM, expire)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, remaining)
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def _live(method, url, **kwargs):

@@ -416,10 +416,8 @@ class ComposerModelBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                         "name": session.key, "value": session.value, "url": self.live_server_url,
                     }])
                     page.goto(self.live_server_url + reverse("console:partner_integrations"))
-                    expect(page.locator(f'#plaid [aria-label$="| {CANDIDATES[0].label}"]')).to_be_visible()
-                    expect(page.locator(f'#homeassistant [aria-label$="| {CANDIDATES[1].label}"]')).to_be_visible()
-                    page.locator("#edit-github").click()
-                    sidecar = page.locator("dialog.shell-detail")
+                    expect(page.locator("#plaid").get_by_role("cell", name=CANDIDATES[0].label)).to_be_visible()
+                    expect(page.locator("#homeassistant").get_by_role("cell", name=CANDIDATES[1].label)).to_be_visible()
                     page.goto(self.live_server_url + reverse("console:composer_models"))
                     expect(page.get_by_role("button", name=f"Remove {NEW_LABEL}")).to_be_visible()
                     page.get_by_role("button", name=f"Remove {NEW_LABEL}").click()

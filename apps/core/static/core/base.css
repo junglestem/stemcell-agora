@@ -841,20 +841,66 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
 
 .provenance-tag--updated {
   display: inline-grid;
-  place-content: center;
-  justify-items: start;
-  gap: .15rem;
-  inline-size: 7.75rem;
-  min-block-size: 7.75rem;
+  grid-template:
+    "first middle last" 1fr
+    "first timestamp last" auto
+    "first commit last" 1fr
+    / auto 1fr auto;
+  align-items: center;
+  min-block-size: 4.75rem;
   box-sizing: border-box;
-  padding: .4rem;
-  border: 2px solid currentColor;
+  padding: .15rem .25rem;
+  border: 3px solid currentColor;
   color: var(--danger);
   background: var(--panel);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.provenance-tag--updated strong {
-  text-transform: uppercase;
-  letter-spacing: .12em;
+.updated-stamp-first,
+.updated-stamp-middle,
+.updated-stamp-last {
+  font-family: Arial, sans-serif;
+  font-weight: 900;
+  line-height: .85;
+  -webkit-text-fill-color: transparent;
+  -webkit-text-stroke: 1px currentColor;
+}
+
+.updated-stamp-first { grid-area: first; }
+.updated-stamp-last { grid-area: last; }
+
+.updated-stamp-first,
+.updated-stamp-last {
+  font-size: 5rem;
+}
+
+.updated-stamp-middle {
+  grid-area: middle;
+  justify-self: stretch;
+  align-self: end;
+  text-align: center;
+  font-size: 2rem;
+  letter-spacing: .06em;
+}
+
+.provenance-tag--updated time {
+  grid-area: timestamp;
+  justify-self: center;
+  font-size: var(--type-14);
+  font-weight: 700;
+}
+
+.updated-stamp-commit {
+  grid-area: commit;
+  justify-self: start;
+  align-self: end;
+}
+
+.updated-stamp-commit::after {
+  content: "";
+  display: inline-block;
+  inline-size: 1.5rem;
+  margin-inline-start: .25rem;
+  border-block-end: 1px solid currentColor;
 }

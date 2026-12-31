@@ -157,8 +157,12 @@ def _check(reply: dict, integration, scope: Scope, *, compose: bool = True, allo
 
 def _fields_of(entity: Entity, names) -> list[dict]:
     return [
-        {"name": n, "type": entity.field(n).type, "description": entity.field(n).description, **({"values": list(entity.field(n).values)} if entity.field(n).values else {})}
-        for n in names
+        {
+            "name": field.name, "type": field.type, "description": field.description,
+            **({"values": list(field.values)} if field.values else {}),
+            **({"omit_null_group": True} if field.omit_null_group else {}),
+        }
+        for field in map(entity.field, names)
     ]
 
 

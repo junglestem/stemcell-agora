@@ -20,6 +20,7 @@ class Field:
     ref: str = ""  # "entity.field" this field points at, when it names a record of another entity
     plain_label: str = ""
     plain_description: str = ""
+    omit_null_group: bool = False
 
     def __post_init__(self):
         if not NAME.match(self.name):

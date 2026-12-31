@@ -26,7 +26,7 @@ from apps.moab.components import descriptors, lang
 from apps.moab.components.composition import violations
 from apps.moab.composer_client import Completion
 from apps.moab.integrations import Integration
-from apps.moab.integrations.generation import Generation, _check, _execute, _generate, payload
+from apps.moab.integrations.generation import Generation, _check, _execute, _fields_of, _generate, payload
 from apps.moab.integrations.prompt import ASSIST_DIVIDER, LITERAL_POLICY, assisted
 from apps.moab.integrations.schema import Entity, Field, Schema
 from apps.moab.models import QueryPlan
@@ -462,6 +462,10 @@ class AskReadTests(TestCase):
         ]
         key = "quickbooks_demo"
         for entity in ("invoice", "bill"):
+            for source in ("quickbooks", key):
+                fields = _fields_of(integrations.get(source).schema.entity(entity), ("aging_bucket", "balance"))
+                self.assertTrue(fields[0]["omit_null_group"])
+                self.assertNotIn("omit_null_group", fields[1])
             records = []
             for index, (days, balance, _) in enumerate(cases):
                 due_date = (now.date() - timedelta(days=days)).isoformat() if days is not None else None

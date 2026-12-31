@@ -734,6 +734,11 @@ def register():
         for entity, (_, spec) in surface.items():
             note = plain.get(entity, {})
             projected = tuple(field for field, _ in _fields(spec))
+            if key in _QUICKBOOKS_KEYS and entity in {"invoice", "bill"}:
+                projected = tuple(
+                    replace(field, omit_null_group=True) if field.name == "aging_bucket" else field
+                    for field in projected
+                )
             entities.append(integrations.Entity(
                 entity, f"{name} {entity.replace('_', ' ')} records staged by the collector.",
                 (integrations.Field("source_record", "string", "Collector record identifier."),

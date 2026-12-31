@@ -89,6 +89,8 @@ const order = (field, a, b) => {
   return b.scaled - a.scaled > 0n ? 1 : b.scaled - a.scaled < 0n ? -1 : 0; // otherwise the biggest bar first
 };
 
+const omitFromGroup = (row, field) => field.omit_null_group && row[field.name] == null;
+
 // Bars for a BarChart: one panel per currency when the sum is of an amount that has one, else a single panel. Each bar: { label, value (text), scaled, share (0..1 of the panel's largest) }.
 export function bars(dataset, categoryName, kind, valueName) {
   const category = (dataset.fields || []).find((f) => f.name === categoryName);
@@ -98,6 +100,7 @@ export function bars(dataset, categoryName, kind, valueName) {
   const split = kind === "sum" && valueField.type === "decimal" && dataset.currency_field;
   const panels = new Map();
   for (const row of dataset.rows || []) {
+    if (omitFromGroup(row, category)) continue;
     const label = row[categoryName] === null || row[categoryName] === undefined ? "none" : cell(row[categoryName], category, row, "");
     const currency = split ? row[dataset.currency_field] || "" : "";
     let amount = 1n * TEN;
@@ -168,6 +171,7 @@ export function stacks(dataset, categoryName, stackName, kind, valueName) {
   const label = (row, name, field) => (row[name] === null || row[name] === undefined ? "none" : cell(row[name], field, row, ""));
   const panels = new Map();
   for (const row of dataset.rows || []) {
+    if (omitFromGroup(row, category) || omitFromGroup(row, stack)) continue;
     const currency = split ? row[dataset.currency_field] || "" : "";
     let amount = 1n * TEN;
     if (kind === "sum") {
@@ -366,6 +370,7 @@ export function grouped(dataset, categoryName, specList) {
   return panelRows(dataset, specs).map(([currency, rows]) => {
     const labels = new Map();
     for (const row of rows) {
+      if (omitFromGroup(row, category)) continue;
       const label = row[categoryName] === null || row[categoryName] === undefined ? "none" : cell(row[categoryName], category, row, "");
       labels.set(label, [...(labels.get(label) || []), row]);
     }

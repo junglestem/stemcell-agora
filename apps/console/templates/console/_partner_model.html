@@ -1,0 +1,21 @@
+{% if oob_badge %}
+  {% include "core/labeled_value_badge.html" with badge=row.api model=row.model badge_id="partner-api-badge" oob="outerHTML" only %}
+{% endif %}
+<section id="partner-model" class="stack">
+  {% if model_error %}<p class="errorlist" role="alert">{{ model_error }}</p>{% endif %}
+  <form method="post" action="{% url 'console:partner_integration_detail' row.key %}" class="stack"
+        hx-post="{% url 'console:partner_integration_detail' row.key %}"
+        hx-trigger="change, submit" hx-validate="true" hx-target="#partner-model"
+        hx-swap="outerHTML" hx-sync="#partner-model:replace">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="set_model">
+    <label>Model
+      <select required name="model">
+        {% if not row.model_id %}<option value="" selected>Select a model</option>{% endif %}
+        {% for choice in row.model_choices %}
+        <option value="{{ choice.id }}"{% if choice.id == row.model_id %} selected{% endif %}>{{ choice.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </form>
+</section>

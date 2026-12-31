@@ -26,10 +26,10 @@ SONNET = "anthropic/claude-sonnet-4.6"
 MUSE = "meta/muse-wonder"
 
 
-def _store_tuned_model(*rows, enabled=()):
+def _store_model_override(*rows, enabled=()):
     """Paint the model stored on the integration record.
 
-    A fresh seed leaves tuned_model and model_override empty, so every card
+    A fresh seed leaves model_override empty, so every card
     would resolve the same global default.
     """
     enabled = set(enabled)
@@ -38,7 +38,7 @@ def _store_tuned_model(*rows, enabled=()):
             cursor.execute(
                 """
                 UPDATE collector_integration
-                SET tuned_model = %s, tune_state = 'tuned', model_override = NULL,
+                SET model_override = %s,
                     enabled = CASE WHEN %s THEN true ELSE enabled END
                 WHERE integration_key = %s
                 """,
@@ -472,7 +472,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
         world = World()
         call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
-        _store_tuned_model(("github", SONNET), enabled={"github"})
+        _store_model_override(("github", SONNET), enabled={"github"})
         self.client.force_login(world.olive)
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
 
@@ -535,7 +535,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
         world = World()
         call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
-        _store_tuned_model(("websites", SONNET))
+        _store_model_override(("websites", SONNET))
         self.client.force_login(world.olive)
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
 
@@ -826,7 +826,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
         world = World()
         call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
-        _store_tuned_model(
+        _store_model_override(
             ("github", SONNET), ("homeassistant", MUSE),
             enabled={"github", "homeassistant"},
         )

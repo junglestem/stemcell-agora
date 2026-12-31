@@ -58,7 +58,6 @@ def release_plan(environ):
     Web deploys pin ``RELEASE_SHA``. Cron deploys cannot pin a commit, so the
     plan leaves their payload empty and the caller checks the built commit.
     The migration job applies schema as ``agora_migrate`` before web starts.
-    The web process runs a tune. This deployment has no bakeoff cron.
     """
     commit = environ.get("RELEASE_SHA", "")
     if not re.fullmatch(r"[a-f0-9]{40}", commit):

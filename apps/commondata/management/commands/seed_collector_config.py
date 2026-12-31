@@ -160,7 +160,4 @@ class Command(BaseCommand):
                 """, (key, cadence_mode, org_node_id, domain, list(credentials), Jsonb(document),
                       Jsonb(bind_scope(key, document))))
                 created += cursor.rowcount
-        # Dec 22 selections are applied once, by migration 0019, to rows that
-        # already existed. A row this command inserts stays untuned so the first
-        # enable queues a bakeoff.
         self.stdout.write(f"Created {created} disabled collector integrations")

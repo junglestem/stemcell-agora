@@ -1,11 +1,24 @@
 from django.db import migrations
 
-from apps.moab.services import backfill_initial_tunes
+INITIAL_TUNED = {
+    "anthropic/claude-sonnet-4.6": (
+        "github", "godaddy", "plaid", "grafana", "proxmox", "quickbooks", "unifi_home", "websites",
+    ),
+    "meta/muse-wonder": ("homeassistant", "porkbun", "render"),
+}
 
 
 def forwards(apps, schema_editor):
     with schema_editor.connection.cursor() as cursor:
-        backfill_initial_tunes(cursor)
+        for model, keys in INITIAL_TUNED.items():
+            cursor.execute("""
+                UPDATE public.collector_integration
+                SET tuned_model = %s, tune_state = 'tuned', tuned_at = now()
+                WHERE integration_key = ANY(%s)
+                  AND model_override IS NULL
+                  AND tuned_model IS NULL
+                  AND tune_state = 'never'
+            """, (model, list(keys)))
 
 
 class Migration(migrations.Migration):

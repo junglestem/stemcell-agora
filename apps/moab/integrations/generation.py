@@ -85,13 +85,7 @@ def _over_cap(selected: list) -> bool:
 
 
 def _note_usage(usage: dict, completion) -> None:
-    """Add one completion to this generation's own usage.
-
-    Cost stays on this record. A bakeoff reads it from the generation it
-    asked for, so another completion on the same process is not part of the
-    candidate's total. A completion that does not report cost makes the total
-    unknown rather than estimated.
-    """
+    """Add one completion to this generation's own usage."""
     reported = completion.cost_usd
     known = usage["cost_known"] and isinstance(reported, (int, float)) and not isinstance(reported, bool)
     usage["calls"] += 1
@@ -292,7 +286,7 @@ def _apply_template(template: dict, scope: Scope) -> Generation:
     return result
 
 
-def generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "", policy: str | None = None, template: dict | None = None, explicit: bool = False, model: str | None = None, budgeted: bool = False) -> Generation:
+def generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "", policy: str | None = None, template: dict | None = None, explicit: bool = False, budgeted: bool = False) -> Generation:
     """`key` is the one integration's key, or the list of keys the viewer has selected (#285). One key is the single-integration path exactly as it always was; two or more answer across
     all of them, each query naming the integration it reads. A failure while reading is a source-unavailable answer, not an uncaught error.
 
@@ -306,7 +300,7 @@ def generate(question: str, key, scope: Scope, *, correction: str = "", previous
                 generated = _apply_template(template, scope)
             generated.budget_degraded = budget is not None and budget.degraded
             return generated
-        return _generate(question, key, scope, correction=correction, previous=previous, directive=frame.directive, assisted=frame.source == "assist", model=model, budgeted=budgeted)
+        return _generate(question, key, scope, correction=correction, previous=previous, directive=frame.directive, assisted=frame.source == "assist", budgeted=budgeted)
     except QueryBudgetExceeded:
         raise
     except Exception as exc:
@@ -314,7 +308,7 @@ def generate(question: str, key, scope: Scope, *, correction: str = "", previous
         return refuse(None, f"The source could not be read ({type(exc).__name__}).", outcome="unavailable")
 
 
-def _generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "", directive: str | None = None, assisted: bool = False, model: str | None = None, budgeted: bool = False) -> Generation:
+def _generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "", directive: str | None = None, assisted: bool = False, budgeted: bool = False) -> Generation:
     selected = _selected(key, scope)
     if selected is None:
         # The same answer whether it does not exist or is not the viewer's: a viewer cannot learn what is registered outside their scope.
@@ -328,8 +322,7 @@ def _generate(question: str, key, scope: Scope, *, correction: str = "", previou
     question = question.strip()[:MAX_QUESTION]
     if not question:
         return refuse(integration, "Ask a question about " + ("these integrations' data." if many else "this integration's data."), integrations=selected)
-    # A bakeoff passes the candidate it is measuring. Every other ask uses the stored selection.
-    model = model or composer.model_for_integration(None if many else integration.key)
+    model = composer.model_for_integration(None if many else integration.key)
     if not composer.configured(model):
         return refuse(integration, "The composer is not configured on this deployment, so a dashboard cannot be generated.", integrations=selected, outcome="unavailable")
     manifest = registry.manifest_for(scope, surface="integration")

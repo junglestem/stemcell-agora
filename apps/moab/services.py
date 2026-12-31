@@ -14,10 +14,8 @@ from .documents.services import (
 )
 from .model_registry import (
     CANDIDATES,
-    TUNE_LABELS,
     ModelRegistryError,
     add_model,
-    backfill_initial_tunes,
     choices,
     model_surface,
     registered_specs,
@@ -99,20 +97,6 @@ def dataset_badges():
 def source_links(user):
     keys = scope_for(user).integration_keys & {item.key for item in integrations.catalog()}
     return list(integration_names(key for key in INTEGRATION_NAMES if key in keys).items())
-
-
-def reason_text(code):
-    """The sidecar sentence for a bakeoff that did not apply a winner."""
-    from .model_bakeoff import reason_text as bakeoff_reason
-
-    return bakeoff_reason(code)
-
-
-def run_queued(connection, log=None):
-    """One due integration bakeoff. The model-bakeoff cron is the caller."""
-    from .model_bakeoff import run_queued as bakeoff_run
-
-    return bakeoff_run(connection, log=log)
 
 
 def deployment_dictionary_catalog():

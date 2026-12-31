@@ -10,13 +10,17 @@
 {% wiki_stamp "projections" as stamp %}
 {% if stamp %}<p class="muted">{% include "core/updated_stamp.html" with stamp=stamp only %}</p>{% endif %}
 {% if unavailable %}{% include "core/callout.html" with tone="warning" body="Integration information is temporarily unavailable. Reload the page to try again." only %}{% endif %}
-{% for section in sections %}
+{% for group in sections %}
+{% if group.sections %}
+<section>
+  <h2>{{ group.label }}</h2>
+{% for section in group.sections %}
 <section id="{{ section.key }}">
-  <h2>{{ section.label }} <code>{{ section.key }}</code></h2>
+  <h3>{{ section.label }} <code>{{ section.key }}</code></h3>
   {% for note in section.notes %}<p>{{ note }}</p>{% endfor %}
   {% for entry in section.entries %}
   <section id="{{ section.key }}-{{ entry.label }}">
-    <h3><code>{{ entry.label }}</code></h3>
+    <h4><code>{{ entry.label }}</code></h4>
     <p>{{ entry.description }} Dataset <code>{{ entry.dataset }}</code>.</p>
     <div class="list-card"><div class="list-table">
       <table aria-label="{{ entry.label }} field origins">
@@ -40,5 +44,8 @@
   </section>
   {% endfor %}
 </section>
+{% endfor %}
+</section>
+{% endif %}
 {% endfor %}
 {% endblock %}

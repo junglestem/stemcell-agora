@@ -11,12 +11,19 @@
 {% if stamp %}<p class="muted">{% include "core/updated_stamp.html" with stamp=stamp only %}</p>{% endif %}
 <p class="muted">How information in this deployment is organized and related.</p>
 {% if unavailable %}{% include "core/callout.html" with tone="warning" body="Integration information is temporarily unavailable. Reload the page to try again." only %}{% endif %}
-{% for section in sections %}
+{% for group in sections %}
+{% if group.sections %}
 <section>
-  <h2>{{ section.label }}</h2>
+  <h2>{{ group.label }}</h2>
+{% for section in group.sections %}
+<section>
+  <h3>{{ section.label }}</h3>
   {% if section.description %}<p>{{ section.description }}</p>{% endif %}
   {% include "core/guide_definitions.html" with entries=section.entries only %}
 </section>
+{% endfor %}
+</section>
+{% endif %}
 {% empty %}
   {% include "core/empty_state.html" with icon="book" heading="No information listed" body="Information appears here when available." only %}
 {% endfor %}

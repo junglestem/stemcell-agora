@@ -109,6 +109,16 @@ def steps_from_bpmn(xml_text):
     return ordered
 
 
+def _catalog_groups(abos_sections, integration_sections):
+    return [
+        {"label": "Agora Business Operating System (ABOS)", "sections": abos_sections},
+        {
+            "label": "Application Integrations",
+            "sections": sorted(integration_sections, key=lambda section: section["label"].casefold()),
+        },
+    ]
+
+
 def dictionary_sections(integrations):
     """Project the two data families into the same grouped index."""
     product = [
@@ -118,7 +128,7 @@ def dictionary_sections(integrations):
         }
         for entry in schema_dictionary(documentation=True)
     ]
-    sections = [{"label": "ABOS data", "entries": product}]
+    sections = []
     for integration in integrations:
         entries = []
         for entity in integration.schema.entities:
@@ -133,19 +143,20 @@ def dictionary_sections(integrations):
                 ],
             })
         sections.append({
+            "key": integration.key,
             "label": integration.display_name,
             "description": integration.description,
             "notes": integration.schema.notes,
             "entries": entries,
             "relationships": integration.schema.relationships,
         })
-    return sections
+    return _catalog_groups([{"entries": product}], sections)
 
 
 def projection_sections(integrations):
     """The published read-model shape, including paths and explicit origins."""
     sections = []
-    for integration in sorted(integrations, key=lambda item: item.display_name.casefold()):
+    for integration in integrations:
         entries = []
         for entity in sorted(integration.schema.entities, key=lambda item: item.name):
             if not entity.dataset:
@@ -156,14 +167,13 @@ def projection_sections(integrations):
                 "description": entity.description,
                 "fields": entity.fields,
             })
-        if entries:
-            sections.append({
-                "key": integration.key,
-                "label": integration.display_name,
-                "entries": entries,
-                "notes": integration.schema.notes,
-            })
-    return sections
+        sections.append({
+            "key": integration.key,
+            "label": integration.display_name,
+            "entries": entries,
+            "notes": integration.schema.notes if entries else (),
+        })
+    return _catalog_groups([], sections)
 
 
 def schema_sections(integrations):
@@ -184,13 +194,14 @@ def schema_sections(integrations):
                 if field["target_field"]:
                     target += (field["target_field"],)
                 edges.append((key, target, field["kind"], field["description"]))
-    sections = []
+    abos_sections = []
     for app_label in dict.fromkeys(key[1].split(".", 1)[0] for key in models):
         entries = {key: entry for key, entry in models.items() if key[1].startswith(app_label + ".")}
-        sections.append({
+        abos_sections.append({
             "label": apps.get_app_config(app_label).verbose_name,
             "entries": _schema_entries(entries, endpoints, edges),
         })
+    sections = []
     for integration in integrations:
         prefix = ("integration", integration.key)
         entries = {}
@@ -209,13 +220,13 @@ def schema_sections(integrations):
                 (*prefix, *relation.source.split(".")), (*prefix, *relation.target.split(".")),
                 "Declared relationship" if "." in relation.target else "Derivation", relation.description,
             ))
-        if entries:
-            sections.append({
-                "label": integration.display_name,
-                "description": integration.description,
-                "entries": _schema_entries(entries, endpoints, edges),
-            })
-    return sections
+        sections.append({
+            "key": integration.key,
+            "label": integration.display_name,
+            "description": integration.description if entries else "",
+            "entries": _schema_entries(entries, endpoints, edges),
+        })
+    return _catalog_groups(abos_sections, sections)
 
 
 def _schema_entries(entries, endpoints, edges):

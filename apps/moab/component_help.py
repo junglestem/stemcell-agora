@@ -18,16 +18,13 @@ def component_library(request):
     if not can_view_wiki(request.user):
         raise Http404
     registry = descriptors.read_registry()
-    groups = {surface: [] for surface in (*descriptors.SURFACES, "board")}
-    for component in sorted(registry["components"], key=lambda item: item["name"]):
-        surfaces = component.get("surfaces", ["composer"])
-        component["surfaces"] = surfaces
-        for group in ("board",) if component.get("layer") == "board" else surfaces:
-            groups[group].append(component)
+    components = sorted(registry["components"], key=lambda item: item["name"].casefold())
+    for component in components:
+        component.setdefault("surfaces", ["composer"])
     return render(request, "moab/component_library.html", {
         "version": registry["version"],
         "count": len(registry["components"]),
-        "groups": groups,
+        "components": components,
     })
 
 
@@ -38,4 +35,5 @@ def dashboard_examples(request):
     """Worked prompts for an exact dashboard, rendered for this request and not stored."""
     if not can_view_wiki(request.user):
         raise Http404
-    return render(request, "moab/dashboard_examples.html", {"examples": help_examples.EXAMPLES})
+    examples = sorted(help_examples.EXAMPLES, key=lambda example: example["goal"].casefold())
+    return render(request, "moab/dashboard_examples.html", {"examples": examples})

@@ -19,96 +19,6 @@
 <p>Measure ABOS components against these live examples in the default theme, in light and dark.</p>
 <p>The Analytics composer row follows this guide. Other Analytics components use a separate library.</p>
 
-{% include "console/_guide_typography.html" %}
-
-<section id="credential-cards" aria-labelledby="credential-cards-heading">
-  <h2 id="credential-cards-heading">Credential cards</h2>
-  <p>Use the same wide field for setup and stored status. A single-value vault field commits on change through HTMX — there is no Apply or Save button on that form.</p>
-  <p>Show a masked value once loaded. Where supported, place Reveal and Copy glyphs inside the field and Rotate at the top right. QuickBooks OAuth tokens show masked status only.</p>
-  <p><strong>Deliberate exception:</strong> a complete QuickBooks configuration submit keeps a visible <strong>Enable</strong> button. An atomic multi-field configuration submit is a deliberate act; enablement must never kick off merely from pasting text into a field, so per-field commit does not apply on that path.</p>
-  <p>The examples use sample fields. Reveal, Copy, and Rotate are available on integration vault cards.</p>
-  <div class="stack">
-    {% include "console/_partner_credential.html" with credential=guide_vault_setup row=guide_enabled_row guide_example=True only %}
-    {% include "console/_partner_credential.html" with credential=guide_setup row=guide_setup_row guide_example=True only %}
-    {% include "console/_partner_credential.html" with credential=guide_loaded guide_example=True only %}
-    {% include "console/_partner_credential.html" with credential=guide_oauth guide_example=True only %}
-  </div>
-</section>
-
-<section id="callouts" aria-labelledby="callouts-heading">
-  <h2 id="callouts-heading">Callouts</h2>
-  <p>Choose the tone by what the notice means. The gradient travels from pale to deep within that tone. Keep field errors with their fields.</p>
-  {% include "core/callout.html" with tone="info" headline="Information" body="Use information to explain what is happening or what to expect." action_url="#actions" action_label="View actions" only %}
-  {% include "core/callout.html" with tone="positive" headline="Success" body="Use positive for work that completed successfully." only %}
-  {% include "core/callout.html" with tone="warning" headline="Warning" body="Use warning when something needs attention before it becomes a problem." only %}
-  {% include "core/callout.html" with tone="negative" headline="Failure" body="Use negative when an operation failed or a service is broken." only %}
-  {% include "core/callout.html" with tone="neutral" headline="Context" body="Use neutral for background context without a verdict." only %}
-  {% include "core/callout.html" with tone="prominent" headline="Important notice" body="Use prominent when a notice needs emphasis without implying success or failure." only %}
-</section>
-
-<section id="statuses" aria-labelledby="statuses-heading">
-  <h2 id="statuses-heading">Badges and status pairs</h2>
-  <p>Use a chip to report a state. API Connected reports a healthy connection and API Broken reports a failed connection.</p>
-  <div class="row">
-    {% for badge in api_badges %}
-      {% include "core/labeled_value_badge.html" with badge=badge only %}
-    {% endfor %}
-  </div>
-  <p>Table status chips use uppercase text. See the status column in <a href="#lists">Lists and tables</a>.</p>
-</section>
-
-<section id="provenance-tags" aria-labelledby="provenance-tags-heading">
-  <h2 id="provenance-tags-heading">Provenance tags</h2>
-  <p>Place a small, square-cornered tag beside a projection-constructed field in the Data Dictionary. Show the declared construction kind and its detail. Source fields carry no tag. Use status chips for status.</p>
-  <ul>
-    {% for origin in provenance_examples %}
-      <li>{% include "core/provenance_tag.html" with origin=origin only %}</li>
-    {% endfor %}
-  </ul>
-</section>
-
-<section id="updated-stamps" aria-labelledby="updated-stamps-heading">
-  <h2 id="updated-stamps-heading">Updated stamps</h2>
-  <p>Use the square red provenance tag for a document’s last source update. Use the same value beside its Wiki Index link. Omit the stamp when provenance is unavailable.</p>
-  {% include "core/updated_stamp.html" with stamp=updated_stamp_example only %}
-</section>
-
-<section id="actions" aria-labelledby="actions-heading">
-  <h2 id="actions-heading">Buttons and actions</h2>
-  <p>Use primary for the main action, a bordered button with a soft blue-grey gradient for a secondary action, ghost for dismissal, and quiet text for a low-emphasis link.</p>
-  <div class="row">
-    <form method="get" action="#lists">
-      {% include "core/primary_submit.html" with label="View lists and tables" only %}
-    </form>
-    <form method="get" action="#callouts">
-      {% include "core/ghost_submit.html" with label="View callouts" only %}
-    </form>
-    <form method="get" action="#card-headings">
-      <button type="submit">View card headings</button>
-    </form>
-    {% include "core/quiet_link.html" with action_url="#statuses" action_label="View status pairs" only %}
-  </div>
-</section>
-
-<section id="fields" aria-labelledby="fields-heading">
-  <h2 id="fields-heading">Form fields and selections</h2>
-  <p>Single-line text fields fill their form column. Use a 526 px maximum for standard stacked forms, a 46 px minimum field height, 16 px text on a 23 px line, and no vertical padding. Keep the label visible above the field. List search follows the in-card toolbar pattern.</p>
-  <p>Tab to a field to see its focus ring. Apply a select choice as soon as it changes. Use checks for independent choices and switches for binary settings.</p>
-  <div class="stack">
-    {% include "console/_fields.html" with form=example_fields only %}
-  </div>
-  {% include "core/stat_strip.html" with table=example_range only %}
-  {% include "core/stat_strip.html" with table=disabled_range only %}
-  <fieldset>
-    <legend>Checkboxes</legend>
-    {% include "core/checkbox.html" with name="optional" label="Optional" only %}
-    {% include "core/checkbox.html" with name="selected" label="Selected" checked=True only %}
-    {% include "core/checkbox.html" with name="unavailable" label="Unavailable" disabled=True only %}
-  </fieldset>
-  {% include "core/switch.html" with id="example-switch-on" label="Enabled" checked=True only %}
-  {% include "core/switch.html" with id="example-switch-off" label="Enabled" only %}
-</section>
-
 <section id="composer" aria-labelledby="composer-heading">
   <h2 id="composer-heading">Analytics composer</h2>
   <ul>
@@ -132,12 +42,113 @@
   </div>
 </section>
 
+<section id="statuses" aria-labelledby="statuses-heading">
+  <h2 id="statuses-heading">Badges and status pairs</h2>
+  <p>Use a chip to report a state. API Connected reports a healthy connection and API Broken reports a failed connection.</p>
+  <div class="row">
+    {% for badge in api_badges %}
+      {% include "core/labeled_value_badge.html" with badge=badge only %}
+    {% endfor %}
+  </div>
+  <p>Table status chips use uppercase text. See the status column in <a href="#lists">Lists and tables</a>.</p>
+</section>
+
+<section id="actions" aria-labelledby="actions-heading">
+  <h2 id="actions-heading">Buttons and actions</h2>
+  <p>Use primary for the main action, a bordered button with a soft blue-grey gradient for a secondary action, ghost for dismissal, and quiet text for a low-emphasis link.</p>
+  <div class="row">
+    <form method="get" action="#lists">
+      {% include "core/primary_submit.html" with label="View lists and tables" only %}
+    </form>
+    <form method="get" action="#callouts">
+      {% include "core/ghost_submit.html" with label="View callouts" only %}
+    </form>
+    <form method="get" action="#card-headings">
+      <button type="submit">View card headings</button>
+    </form>
+    {% include "core/quiet_link.html" with action_url="#statuses" action_label="View status pairs" only %}
+  </div>
+</section>
+
+<section id="callouts" aria-labelledby="callouts-heading">
+  <h2 id="callouts-heading">Callouts</h2>
+  <p>Choose the tone by what the notice means. The gradient travels from pale to deep within that tone. Keep field errors with their fields.</p>
+  {% include "core/callout.html" with tone="info" headline="Information" body="Use information to explain what is happening or what to expect." action_url="#actions" action_label="View actions" only %}
+  {% include "core/callout.html" with tone="positive" headline="Success" body="Use positive for work that completed successfully." only %}
+  {% include "core/callout.html" with tone="warning" headline="Warning" body="Use warning when something needs attention before it becomes a problem." only %}
+  {% include "core/callout.html" with tone="negative" headline="Failure" body="Use negative when an operation failed or a service is broken." only %}
+  {% include "core/callout.html" with tone="neutral" headline="Context" body="Use neutral for background context without a verdict." only %}
+  {% include "core/callout.html" with tone="prominent" headline="Important notice" body="Use prominent when a notice needs emphasis without implying success or failure." only %}
+</section>
+
 <section id="card-headings" aria-labelledby="card-headings-heading">
   <h2 id="card-headings-heading">Card headings</h2>
   <p>Center the decorative glyph in a 38 px rounded tile beside the title. Use a subtle blue-to-lavender fill in the default light theme.</p>
   <div class="list-card">
     {% include "core/card_glyph_heading.html" with icon="lock" label="Access token" only %}
   </div>
+</section>
+
+<section id="copy-field" class="intake-page" aria-labelledby="copy-field-heading">
+  <h2 id="copy-field-heading">Copy field</h2>
+  <p>Give reusable links a read-only field and an adjacent copy action.</p>
+  <header>
+    {% include "intake/_copy.html" with url=request.build_absolute_uri only %}
+  </header>
+</section>
+
+<section id="credential-cards" aria-labelledby="credential-cards-heading">
+  <h2 id="credential-cards-heading">Credential cards</h2>
+  <p>Use the same wide field for setup and stored status. A single-value vault field commits on change through HTMX — there is no Apply or Save button on that form.</p>
+  <p>Show a masked value once loaded. Where supported, place Reveal and Copy glyphs inside the field and Rotate at the top right. QuickBooks OAuth tokens show masked status only.</p>
+  <p><strong>Deliberate exception:</strong> a complete QuickBooks configuration submit keeps a visible <strong>Enable</strong> button. An atomic multi-field configuration submit is a deliberate act; enablement must never kick off merely from pasting text into a field, so per-field commit does not apply on that path.</p>
+  <p>The examples use sample fields. Reveal, Copy, and Rotate are available on integration vault cards.</p>
+  <div class="stack">
+    {% include "console/_partner_credential.html" with credential=guide_vault_setup row=guide_enabled_row guide_example=True only %}
+    {% include "console/_partner_credential.html" with credential=guide_setup row=guide_setup_row guide_example=True only %}
+    {% include "console/_partner_credential.html" with credential=guide_loaded guide_example=True only %}
+    {% include "console/_partner_credential.html" with credential=guide_oauth guide_example=True only %}
+  </div>
+</section>
+
+<section id="glyphs" aria-labelledby="glyphs-heading">
+  <h2 id="glyphs-heading">Delete and Remove</h2>
+  <p>Pair Create with Delete and Add with Remove. Use a neutral trashcan for Delete and an x for Remove. Keep both controls free of red.</p>
+  <p>After Remove, offer Undo for 3 seconds. The Undo box closes on its own or immediately when the user clicks outside it. Dismissing the box leaves the removal in effect.</p>
+  <div class="row">
+    <span>Standard {% include "core/delete_button.html" with object_name="standard example" button_type="button" only %}</span>
+    <span>Small {% include "core/delete_button.html" with object_name="small example" button_type="button" small=True only %}</span>
+  </div>
+</section>
+
+<section id="upload" class="intake-page" aria-labelledby="upload-heading">
+  <h2 id="upload-heading">Document and logo upload</h2>
+  <p>Offer both a drop target and a file picker for uploads.</p>
+  <form id="intake-upload" onsubmit="return false">
+    {% include "core/document_upload.html" with accept=".pdf" only %}
+  </form>
+  <div hx-on::before-request="event.preventDefault()">
+    {% include "core/_logo_slot.html" with slot=example_logo upload_url=guide_url remove_url=guide_url company_name="Example company" target="#upload" only %}
+  </div>
+</section>
+
+<section id="fields" aria-labelledby="fields-heading">
+  <h2 id="fields-heading">Form fields and selections</h2>
+  <p>Single-line text fields fill their form column. Use a 526 px maximum for standard stacked forms, a 46 px minimum field height, 16 px text on a 23 px line, and no vertical padding. Keep the label visible above the field. List search follows the in-card toolbar pattern.</p>
+  <p>Tab to a field to see its focus ring. Apply a select choice as soon as it changes. Use checks for independent choices and switches for binary settings.</p>
+  <div class="stack">
+    {% include "console/_fields.html" with form=example_fields only %}
+  </div>
+  {% include "core/stat_strip.html" with table=example_range only %}
+  {% include "core/stat_strip.html" with table=disabled_range only %}
+  <fieldset>
+    <legend>Checkboxes</legend>
+    {% include "core/checkbox.html" with name="optional" label="Optional" only %}
+    {% include "core/checkbox.html" with name="selected" label="Selected" checked=True only %}
+    {% include "core/checkbox.html" with name="unavailable" label="Unavailable" disabled=True only %}
+  </fieldset>
+  {% include "core/switch.html" with id="example-switch-on" label="Enabled" checked=True only %}
+  {% include "core/switch.html" with id="example-switch-off" label="Enabled" only %}
 </section>
 
 <section id="help-references">
@@ -154,13 +165,42 @@
   </ul>
 </section>
 
-<section id="glyphs" aria-labelledby="glyphs-heading">
-  <h2 id="glyphs-heading">Delete and Remove</h2>
-  <p>Pair Create with Delete and Add with Remove. Use a neutral trashcan for Delete and an x for Remove. Keep both controls free of red.</p>
-  <p>After Remove, offer Undo for 3 seconds. The Undo box closes on its own or immediately when the user clicks outside it. Dismissing the box leaves the removal in effect.</p>
+<section id="lists" aria-labelledby="lists-heading">
+  <h2 id="lists-heading">Lists and tables</h2>
+  <p>Use rows for comparable records. Use the handle where rows can be reordered, mark the current page, and explain what belongs in an empty list.</p>
+  <p>Integration rows are 56px at normal zoom. Switches and grips have 40px targets on desktop. Name links have a 24px minimum. All three targets have a 44px minimum on touch layouts.</p>
+  {% include "console/_partner_integration_table.html" with enabled_rows=integration_examples.enabled_rows disabled_rows=integration_examples.disabled_rows guide_example=True %}
+  <div class="list-card">
+    {% include "canopy/_registry_toolbar.html" with title="Example events" list_url="#lists" page_sizes=page_sizes query=guide_query per_page=guide_per_page only %}
+  </div>
+  {% include "core/stat_table.html" %}
+  {% include "core/_stat_results.html" with table=empty_table only %}
+</section>
+
+<section id="progress" aria-labelledby="progress-heading">
+  <h2 id="progress-heading">Progress</h2>
+  <p>Show the current step and the total in a multistep flow.</p>
+  {% include "intake/_progress.html" with wizard_progress=wizard_progress only %}
+</section>
+
+<section id="provenance-tags" aria-labelledby="provenance-tags-heading">
+  <h2 id="provenance-tags-heading">Provenance tags</h2>
+  <p>Place a small, square-cornered tag beside a projection-constructed field in the Data Dictionary. Show the declared construction kind and its detail. Source fields carry no tag. Use status chips for status.</p>
+  <ul>
+    {% for origin in provenance_examples %}
+      <li>{% include "core/provenance_tag.html" with origin=origin only %}</li>
+    {% endfor %}
+  </ul>
+</section>
+
+<section id="shell" aria-labelledby="shell-heading">
+  <h2 id="shell-heading">Shell</h2>
+  <p>The sidebar on this page shows the current destination under Configure. Open or close groups and collapse the sidebar to see its navigation states.</p>
+  <p>A beat chip shows the cadence and its source. Auto follows the system heartbeat. Manual shows a cadence a person set.</p>
   <div class="row">
-    <span>Standard {% include "core/delete_button.html" with object_name="standard example" button_type="button" only %}</span>
-    <span>Small {% include "core/delete_button.html" with object_name="small example" button_type="button" small=True only %}</span>
+    {% for badge in beat_badges %}
+      {% include "core/labeled_value_badge.html" with badge=badge only %}
+    {% endfor %}
   </div>
 </section>
 
@@ -178,62 +218,22 @@
   {% include "console/_partner_sidecar.html" with title=guide_integration_mark.name back_label="Back to style guide" body_template="console/_guide_sidecar_body.html" %}
 </section>
 
+<section id="sign-in" aria-labelledby="sign-in-heading">
+  <h2 id="sign-in-heading">Sign-in card</h2>
+  <p>Use the suite sign-in card for credentials and password recovery. <a href="?example=sign-in">View the live sign-in card</a>.</p>
+</section>
+
 <section id="tabs" aria-labelledby="tabs-heading">
   <h2 id="tabs-heading">Tabs</h2>
   <p>Use tabs to move between views at the same level. Mark the view that is open.</p>
   {% include "canopy/device_catalog.html" with section="devices" only %}
 </section>
 
-<section id="progress" aria-labelledby="progress-heading">
-  <h2 id="progress-heading">Progress</h2>
-  <p>Show the current step and the total in a multistep flow.</p>
-  {% include "intake/_progress.html" with wizard_progress=wizard_progress only %}
-</section>
+{% include "console/_guide_typography.html" %}
 
-<section id="upload" class="intake-page" aria-labelledby="upload-heading">
-  <h2 id="upload-heading">Document and logo upload</h2>
-  <p>Offer both a drop target and a file picker for uploads.</p>
-  <form id="intake-upload" onsubmit="return false">
-    {% include "core/document_upload.html" with accept=".pdf" only %}
-  </form>
-  <div hx-on::before-request="event.preventDefault()">
-    {% include "core/_logo_slot.html" with slot=example_logo upload_url=guide_url remove_url=guide_url company_name="Example company" target="#upload" only %}
-  </div>
-</section>
-
-<section id="lists" aria-labelledby="lists-heading">
-  <h2 id="lists-heading">Lists and tables</h2>
-  <p>Use rows for comparable records. Use the handle where rows can be reordered, mark the current page, and explain what belongs in an empty list.</p>
-  <p>Integration rows are 56px at normal zoom. Switches and grips have 40px targets on desktop. Name links have a 24px minimum. All three targets have a 44px minimum on touch layouts.</p>
-  {% include "console/_partner_integration_table.html" with enabled_rows=integration_examples.enabled_rows disabled_rows=integration_examples.disabled_rows guide_example=True %}
-  <div class="list-card">
-    {% include "canopy/_registry_toolbar.html" with title="Example events" list_url="#lists" page_sizes=page_sizes query=guide_query per_page=guide_per_page only %}
-  </div>
-  {% include "core/stat_table.html" %}
-  {% include "core/_stat_results.html" with table=empty_table only %}
-</section>
-
-<section id="copy-field" class="intake-page" aria-labelledby="copy-field-heading">
-  <h2 id="copy-field-heading">Copy field</h2>
-  <p>Give reusable links a read-only field and an adjacent copy action.</p>
-  <header>
-    {% include "intake/_copy.html" with url=request.build_absolute_uri only %}
-  </header>
-</section>
-
-<section id="sign-in" aria-labelledby="sign-in-heading">
-  <h2 id="sign-in-heading">Sign-in card</h2>
-  <p>Use the suite sign-in card for credentials and password recovery. <a href="?example=sign-in">View the live sign-in card</a>.</p>
-</section>
-
-<section id="shell" aria-labelledby="shell-heading">
-  <h2 id="shell-heading">Shell</h2>
-  <p>The sidebar on this page shows the current destination under Configure. Open or close groups and collapse the sidebar to see its navigation states.</p>
-  <p>A beat chip shows the cadence and its source. Auto follows the system heartbeat. Manual shows a cadence a person set.</p>
-  <div class="row">
-    {% for badge in beat_badges %}
-      {% include "core/labeled_value_badge.html" with badge=badge only %}
-    {% endfor %}
-  </div>
+<section id="updated-stamps" aria-labelledby="updated-stamps-heading">
+  <h2 id="updated-stamps-heading">Updated stamps</h2>
+  <p>Use the square red provenance tag for a document’s last source update. Use the same value beside its Wiki Index link. Omit the stamp when provenance is unavailable.</p>
+  {% include "core/updated_stamp.html" with stamp=updated_stamp_example only %}
 </section>
 {% endblock %}

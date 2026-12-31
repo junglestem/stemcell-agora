@@ -28,10 +28,10 @@ class ComponentHelpTests(TestCase):
         response = self.client.get(url)
         names = {path.stem for path in descriptors.DESCRIPTOR_DIR.glob("[!_]*.json")}
         self.assertContains(response, f"{len(names)} OpenUI components")
-        shown = {item["name"] for group in response.context["groups"].values() for item in group}
-        self.assertEqual(shown, names)
+        shown = [item["name"] for item in response.context["components"]]
+        self.assertEqual(shown, sorted(names, key=str.casefold))
         for name in names:
-            self.assertContains(response, f"<h3>{name}</h3>")
+            self.assertContains(response, f"<h2>{name}</h2>")
 
     def test_descriptor_added_to_fixture_registry_appears_on_next_request(self):
         self.client.force_login(self.owner)
@@ -46,5 +46,5 @@ class ComponentHelpTests(TestCase):
                 (registry / "FixtureNote.json").write_text(json.dumps(fixture))
                 with patch.object(descriptors, "COMPONENTS", (*descriptors.COMPONENTS, "FixtureNote")):
                     response = self.client.get(url)
-                self.assertContains(response, "<h3>FixtureNote</h3>")
+                self.assertContains(response, "<h2>FixtureNote</h2>")
                 self.assertContains(response, fixture["summary"])

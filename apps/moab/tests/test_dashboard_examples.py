@@ -81,10 +81,11 @@ class DashboardExampleTests(TestCase):
         self.client.force_login(self.owner)
         page = self.client.get(reverse("dashboard_examples"))
         blocks = _page_langs(page.content.decode())
-        self.assertEqual(blocks, [example["lang"] for example in help_examples.EXAMPLES])
+        examples = sorted(help_examples.EXAMPLES, key=lambda example: example["goal"].casefold())
+        self.assertEqual(blocks, [example["lang"] for example in examples])
         self.assertEqual(tuple(example["id"] for example in help_examples.EXAMPLES), _COVERAGE)
         schema = integrations.get("websites").schema
-        for example, source in zip(help_examples.EXAMPLES, blocks, strict=True):
+        for example, source in zip(examples, blocks, strict=True):
             self.assertEqual(_problems(example), [], example["id"])
             entity = schema.entity(example["query"]["entity"])
             self.assertIsNotNone(entity, example["id"])

@@ -33,8 +33,11 @@ def verify_collector_startup(env):
     with subprocess.Popen([sys.executable, "manage.py", "run_collector"], env=env,
                           stdout=subprocess.PIPE, text=True) as worker:
         try:
-            if not select([worker.stdout], [], [], 15)[0]:
-                raise AssertionError("Collector did not report startup")
+            # herd-box1 (jstem-devops) can spend half a minute starting one
+            # manage.py process. 15s false-fails that box while this process is
+            # still importing and has not exited.
+            if not select([worker.stdout], [], [], 120)[0]:
+                raise AssertionError("Collector did not report startup within 120s")
             startup = worker.stdout.readline().strip()
             assert startup == f"collector started with {seeded} disabled integrations", startup
             assert worker.poll() is None

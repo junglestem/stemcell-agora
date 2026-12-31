@@ -190,6 +190,24 @@ def collector_datasets():
     return datasets()
 
 
+def quickbooks_record_payload(integration, payload):
+    """Identity-bearing child of a wrapped QuickBooks record.
+
+    The record-date gate unwraps the same way (``admits_record_date``): no
+    top-level Id, and exactly one nested object that carries an Id. Both
+    QuickBooks keys resolve through the poller registry, which is how the gate
+    picks the unwrapper.
+    """
+    if not isinstance(payload, dict) or payload.get("Id") not in (None, ""):
+        return payload
+    from apps.commondata.collector.pollers import REGISTRY
+
+    child = REGISTRY[integration]._wrapper_child(payload)
+    if child is None:
+        return payload
+    return child[1]
+
+
 def collector_emission():
     """What each poller emits, next to the datasets it declares.
 

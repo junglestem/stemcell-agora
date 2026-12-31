@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from django.core import signing
 from django.core.management import call_command
 from django.db import connection
+from django.db.backends.utils import CursorWrapper
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 from psycopg.errors import QueryCanceled
@@ -1626,6 +1627,71 @@ class AskReadTests(TestCase):
         self.assertEqual(datasets["later"]["source"]["outcome"], "unavailable")
         self.assertEqual(pages, ["service", "deploy"])
 
+    def _cancel_staged_page(self, *, cancel_limit=None, limits=None):
+        original = CursorWrapper._execute
+
+        def execute(cursor, sql, params, *args):
+            if "chosen_domain" in str(sql):
+                if limits is not None:
+                    limits.append(params[-1])
+                if cancel_limit is None or params[-1] == cancel_limit:
+                    raise QueryCanceled("canceling statement due to statement timeout")
+            return original(cursor, sql, params, *args)
+
+        return patch.object(CursorWrapper, "_execute", execute)
+
+    def test_degraded_snapshot_ask_does_not_compose_again(self):
+        _stage("render", [Record("deploy", "dep", {"status": "live", "createdAt": timezone.now().isoformat()})])
+        question = "Show deploy status"
+        reply = {
+            "queries": [{"id": "deploys", "entity": "deploy", "select": ["status"]}],
+            "lang": 'root = Stack([d])\nd = DataTable("Deploys", "deploys", ["status"])',
+        }
+        first = self._ask(question, "render", reply)
+        self.assertEqual(first.json()["datasets"]["deploys"]["rows"], [{"status": "live"}])
+        with (
+            self._cancel_staged_page(),
+            patch("apps.moab.query_views.integrations.generate", wraps=integrations.generate) as generate,
+            patch("apps.moab.query_views.read_budget", wraps=query_protection.read_budget) as budget,
+            self.assertLogs("apps.moab.read_models.staged", level="ERROR"),
+        ):
+            response = self._ask(question, "render", reply)
+        generate.assert_not_called()
+        budget.assert_called_once_with()
+        self.assertEqual(response.status_code, 200, response.content)
+        answer = response.json()
+        self.assertIn("from cache", answer["provenance"])
+        self.assertEqual(answer["datasets"]["deploys"]["rows"], [])
+        self.assertEqual(answer["datasets"]["deploys"]["source"]["outcome"], "unavailable")
+
+    def test_degraded_saved_board_ask_does_not_open_second_budget(self):
+        _stage("render", [Record("deploy", "dep", {"status": "live", "createdAt": timezone.now().isoformat()})])
+        reply = {
+            "queries": [{"id": "deploys", "entity": "deploy", "select": ["status"]}],
+            "lang": (
+                'root = Dashboard([section])\n'
+                'section = Section("Deploys", [row])\n'
+                'row = Row([card])\n'
+                'card = Card("Deploys", [table], "full")\n'
+                'table = Table("deploys", [column])\ncolumn = Column("status", "Status")'
+            ),
+        }
+        with (
+            self._cancel_staged_page(),
+            patch("apps.moab.query_views.boards.board_state", return_value=({"status": "live"}, [])),
+            patch("apps.moab.query_views.read_budget", wraps=query_protection.read_budget) as second_budget,
+            patch("apps.moab.integrations.generation.read_budget", wraps=query_protection.read_budget) as first_budget,
+            self.assertLogs("apps.moab.read_models.staged", level="ERROR"),
+        ):
+            response = self._ask("Show deploy count", "render", reply)
+        first_budget.assert_called_once_with()
+        second_budget.assert_not_called()
+        self.assertEqual(response.status_code, 200, response.content)
+        answer = response.json()
+        self.assertEqual(answer["shape"], "board")
+        self.assertEqual(answer["datasets"]["deploys"]["rows"], [])
+        self.assertEqual(answer["datasets"]["deploys"]["source"]["outcome"], "unavailable")
+
     def test_unhandled_budget_expiry_returns_timed_out(self):
         with (
             patch.object(query_protection, "monotonic", side_effect=[100.0, 100.0 + query_protection.QUERY_SECONDS]),
@@ -1641,7 +1707,7 @@ class AskReadTests(TestCase):
         self.assertEqual(response.status_code, 504)
         self.assertEqual(response.json()["state"], "timed_out")
 
-    def test_filtered_ordered_render_read_bounds_the_candidate_page(self):
+    def test_filtered_ordered_render_read_returns_full_match_head(self):
         now = timezone.now().isoformat()
         _stage("render", [
             Record("deploy", f"dep-{index:04d}", {
@@ -1669,10 +1735,40 @@ class AskReadTests(TestCase):
             response = self._ask("Show live deploys in descending ID order", "render", reply)
         self.assertEqual(response.status_code, 200, response.content)
         dataset = response.json()["datasets"]["deploys"]
-        self.assertEqual(pages, [(MAX_LIMIT, MAX_LIMIT)])
-        self.assertEqual(dataset["rows"], [{"id": f"dep-{i:04d}"} for i in (MAX_LIMIT - 2, MAX_LIMIT - 3)])
-        self.assertEqual(dataset["total"], MAX_LIMIT + 1)
+        self.assertEqual(pages, [(MAX_LIMIT, MAX_LIMIT), (MAX_LIMIT + 1, MAX_LIMIT + 1)])
+        self.assertEqual(dataset["rows"], [{"id": f"dep-{i:04d}"} for i in (MAX_LIMIT, MAX_LIMIT - 2)])
+        self.assertEqual(dataset["total"], MAX_LIMIT)
         self.assertTrue(dataset["truncated"])
+
+    def test_filtered_render_read_does_not_report_partial_page_as_matches(self):
+        now = timezone.now().isoformat()
+        _stage("render", [
+            Record("deploy", f"dep-{index:04d}", {"status": "live", "createdAt": now})
+            for index in range(MAX_LIMIT + 1)
+        ])
+        reply = {
+            "queries": [{
+                "id": "deploys", "entity": "deploy", "select": ["status"],
+                "where": [{"field": "status", "op": "eq", "value": "live"}],
+            }],
+            "lang": 'root = Stack([d])\nd = DataTable("Deploys", "deploys", ["status"])',
+        }
+        for cancel_limit, expected in ((MAX_LIMIT, [MAX_LIMIT]), (MAX_LIMIT + 1, [MAX_LIMIT, MAX_LIMIT + 1])):
+            with self.subTest(cancel_limit=cancel_limit):
+                limits = []
+
+                with (
+                    self._cancel_staged_page(cancel_limit=cancel_limit, limits=limits),
+                    self.assertLogs("apps.moab.read_models.staged", level="ERROR"),
+                ):
+                    response = self._ask("Show live deploys", "render", reply)
+                self.assertEqual(response.status_code, 200, response.content)
+                dataset = response.json()["datasets"]["deploys"]
+                self.assertEqual(limits, expected)
+                self.assertEqual(dataset["source"]["outcome"], "unavailable")
+                self.assertEqual(dataset["rows"], [])
+                self.assertEqual(dataset["total"], 0)
+                self.assertFalse(dataset["truncated"])
 
     def test_a_stored_domain_the_usual_label_misses_is_still_read(self):
         with connection.cursor() as cursor:

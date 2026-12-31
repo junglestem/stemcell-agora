@@ -979,10 +979,20 @@ def _project(key, entity, scope, name, dataset, query_spec=None):
         total = None
         staged = max((staged for _, _, staged, _ in records), default=None)
     else:
-        records, total, staged = shared.moab_staged_page(
-            integration=key, dataset=dataset, domain=DOMAINS.get(key, "operations"),
-            grants=scope.fact_grants, fields=projected, limit=limit, **legacy_filter,
+        page = partial(
+            shared.moab_staged_page, integration=key, dataset=dataset,
+            domain=DOMAINS.get(key, "operations"), grants=scope.fact_grants,
+            fields=projected, **legacy_filter,
         )
+        records, total, staged = page(limit=limit)
+        if local_query and total > len(records):
+            # Only extend a completed bounded read, using its count as the next
+            # limit. Both statements use the same deadline on Analytics asks.
+            records, total, staged = page(limit=total)
+            if total > len(records):
+                return integrations.EntityRead([], unavailable(
+                    key, dataset, f"{name} changed while it was being read. Try again shortly.",
+                ))
 
     if not records and legacy_filter:
         # Current facts remain, but none of them are typed detail. That is a
@@ -1005,8 +1015,7 @@ def _project(key, entity, scope, name, dataset, query_spec=None):
         for row in _payload_rows(key, dataset, record, payload, now, rule_airports)
     ]
     if local_query:
-        read = _settled_read(key, dataset, rows, staged, now, None)
-        return replace(read, candidate_total=total) if total > len(records) else read
+        return _settled_read(key, dataset, rows, staged, now, None)
     if limit is not None:
         rows = [{field: row[field] for field in query_spec.select} for row in rows]
     return _settled_read(key, dataset, rows, staged, now, total if limit is not None else None)

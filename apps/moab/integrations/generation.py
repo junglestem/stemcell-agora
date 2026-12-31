@@ -55,6 +55,7 @@ class Generation:
     usage: dict = field(default_factory=dict)
     graduated: bool = False  # the dashboard is the BOARD form of the Stack the view was saved as (#362, WS11): the saved Lang is untouched, the board is derived when it is opened
     outcome: str = ""  # unsupported or unavailable on a refusal; a successful read's outcome is derived in payload
+    budget_degraded: bool = False
     assist_applied: bool = False  # this board came from an assisted ask; a literal ask, a Lang profile, or a failed assisted ask stays false
 
 
@@ -230,16 +231,13 @@ def _execute(queries: list[query.Query], integration, scope: Scope, reads: dict 
             logger.exception("integrations: query failed for %s.%s", owner.key, q.entity)
             datasets[q.id] = _failed_dataset(q, owner, entity, f"{owner.display_name} could not be read ({type(exc).__name__}).")
             continue
-        if read.candidate_total is not None:
-            # The unseen facts were never evaluated, so the exact match count is unknown.
-            total = max(read.candidate_total, total)
         datasets[q.id] = {
             **({"integration": _ref(owner)} if q.integration else {}),  # a question over several sources: each part says whose data it is
             "entity": q.entity,
             "fields": _fields_of(entity, q.select),
             "currency_field": currency,
             "rows": rows, "total": total,
-            "truncated": read.candidate_total is not None or total > len(rows), "source": read.source,
+            "truncated": total > len(rows), "source": read.source,
         }
     return datasets
 
@@ -304,8 +302,10 @@ def generate(question: str, key, scope: Scope, *, correction: str = "", previous
     try:
         frame = generation_frame(question=question, template=template, policy=policy, explicit=explicit)
         if frame.source == "template":
-            with read_budget() if budgeted else nullcontext():
-                return _apply_template(template, scope)
+            with read_budget() if budgeted else nullcontext() as budget:
+                generated = _apply_template(template, scope)
+            generated.budget_degraded = budget is not None and budget.degraded
+            return generated
         return _generate(question, key, scope, correction=correction, previous=previous, directive=frame.directive, assisted=frame.source == "assist", model=model, budgeted=budgeted)
     except QueryBudgetExceeded:
         raise
@@ -384,14 +384,14 @@ def _generate(question: str, key, scope: Scope, *, correction: str = "", previou
             if not problems:
                 queries = query.relativize(queries, selected if many else integration, utcnow().date(), question)
                 try:
-                    with read_budget() if budgeted else nullcontext():
+                    with read_budget() if budgeted else nullcontext() as budget:
                         datasets = _execute(queries, selected if many else integration, scope)
                 except contract.ShapeDrift as exc:
                     return _drifted(exc, integration, selected, usage)
                 return Generation(
                     integration=integration, integrations=selected, ok=True, lang=lang, queries=queries, usage=usage,
                     summary=str(reply.get("interpretation") or "").strip()[:300], datasets=datasets,
-                    assist_applied=assisted,
+                    assist_applied=assisted, budget_degraded=budget is not None and budget.degraded,
                 )
         messages += [{"role": "assistant", "content": completion.text}, {"role": "user", "content": prompt.repair(problems)}]
     logger.info("integrations: no valid dashboard for %s after %d tries: %s", [i.key for i in selected], ATTEMPTS, problems[:3])

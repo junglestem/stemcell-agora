@@ -1,6 +1,7 @@
 """Cross-worker admission and a cumulative PostgreSQL budget for Analytics reads."""
 import hashlib
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from time import monotonic
 
 from django.conf import settings
@@ -28,8 +29,14 @@ def admission(owner, context):
                 cursor.execute("SELECT pg_advisory_unlock(%s)", [key])
 
 
+@dataclass
+class ReadBudgetResult:
+    degraded: bool = False
+
+
 @contextmanager
 def read_budget():
+    result = ReadBudgetResult()
     deadline = monotonic() + QUERY_SECONDS
     failures = []
 
@@ -70,7 +77,7 @@ def read_budget():
             if alias in connections:
                 wrappers.enter_context(connections[alias].execute_wrapper(limit))
         try:
-            yield
+            yield result
         except QueryBudgetExceeded:
             raise
         except Exception as exc:
@@ -81,5 +88,6 @@ def read_budget():
         if failures:
             if any(not failure.degraded for failure in failures):
                 raise QueryBudgetExceeded
+            result.degraded = True
         elif monotonic() >= deadline:
             raise QueryBudgetExceeded

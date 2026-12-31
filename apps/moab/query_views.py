@@ -153,9 +153,10 @@ def _ask(request, body, scope):
         # the key order it was compiled with, rather than the order of this request.
         generated = None
         if stored is not None:
-            with read_budget():
+            with read_budget() as budget:
                 generated = query_snapshot.execute(stored, scope)
-        if generated is None or not query_snapshot.has_rows(generated):
+            generated.budget_degraded = budget.degraded
+        if generated is None or (not generated.budget_degraded and not query_snapshot.has_rows(generated)):
             stored = None
             generated = integrations.generate(
                 question, keys, scope, policy=smart_board.generation_policy(request.user),
@@ -172,11 +173,12 @@ def _ask(request, body, scope):
                 "keys": keys, "queries": [query.describe() for query in generated.queries],
                 "lang": generated.lang, "summary": generated.summary,
             }
-            saved, layout = boards.board_state(scope.owner_sub, _board_identity(spec))
-            if payload.get("shape") == "board" and (saved or layout):
-                with read_budget():
-                    _, state, _ = _render(spec, scope, params=saved, layout=layout)
-                payload = {**state, "usage": payload.get("usage", {})}
+            if not generated.budget_degraded:
+                saved, layout = boards.board_state(scope.owner_sub, _board_identity(spec))
+                if payload.get("shape") == "board" and (saved or layout):
+                    with read_budget():
+                        _, state, _ = _render(spec, scope, params=saved, layout=layout)
+                    payload = {**state, "usage": payload.get("usage", {})}
             payload["feedback_token"] = answer_token(
                 scope, spec, question, body.get("interaction"), from_cache=stored is not None,
             )

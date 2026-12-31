@@ -28,7 +28,6 @@ class EntityRead:
     rows: list[dict]
     source: dict | None
     total: int | None = None  # Query-aware readers report the count before their limit.
-    candidate_total: int | None = None  # Visible fact count when local filtering or expansion used a partial page.
 
 
 # `read(entity, scope)` is the whole of an integration's data access. It takes an entity name, never a query string, and an adapter implements it over its own staged facts

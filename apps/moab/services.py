@@ -115,16 +115,8 @@ def run_queued(connection, log=None):
     return bakeoff_run(connection, log=log)
 
 
-def deployment_dictionary_catalog(actor=None):
-    """Declared schemas for enabled integrations, independent of data readers."""
-    from apps.commondata.services import enabled_deployment_integration_keys
+def deployment_dictionary_catalog():
+    """Return declared schemas for every registered external integration."""
+    from .integrations import INTEGRATION, catalog
 
-    from .integrations import MetadataScope, catalog
-
-    if actor is None:
-        keys = enabled_deployment_integration_keys()
-    else:
-        from .document_views import scope_for
-
-        keys = scope_for(actor, enabled_integrations_only=True).integration_keys
-    return catalog(MetadataScope(keys))
+    return [integration for integration in catalog() if integration.kind == INTEGRATION]

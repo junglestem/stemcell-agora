@@ -1,0 +1,13 @@
+{% extends "core/base.html" %}
+{% block title %}Wiki Index · Agora{% endblock %}
+{% block content %}
+<h1>Wiki Index</h1>
+<ul class="help-reference-links">
+  <li><a href="{% url 'core:schema_dictionary' %}">Data Dictionary</a></li>
+  <li><a href="{% url 'core:schema_maps' %}">Schema</a></li>
+  <li><span class="muted" role="link" aria-disabled="true">Floorplan</span></li>
+  <li><a href="{% url 'component_library' %}">Component Library</a></li>
+  <li><a href="{% url 'dashboard_examples' %}">Dashboard Examples</a></li>
+  <li><a href="{% url 'style_guide' %}">Style Guide</a></li>
+</ul>
+{% endblock %}

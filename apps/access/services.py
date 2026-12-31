@@ -915,3 +915,13 @@ def has_tenant_owner_tier(user):
     """Return the suite's tenant-owner tier for the current deployment."""
     tier, _ = access_resolver().access_for(user.pk)
     return tier == "tenant_owner"
+
+
+def can_view_wiki(user):
+    """The Wiki is reserved for the active owner of the jungleSTEM deployment."""
+    if not user.is_authenticated or not user.is_active:
+        return False
+    tenant = tenancy.deployment_tenant()
+    if tenant is None or tenant.slug != "junglestem":
+        return False
+    return user == deployment_owner()

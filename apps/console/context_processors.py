@@ -186,9 +186,13 @@ def shell(request):
 
     guides = [
         link("User Guide", "core:app_help_view", icon="book"),
-        link("Business Runbooks", "console:runbooks", icon="checklist"),
-        {"label": "Privacy Policy", "url": "https://junglestem.com/privacy-policy/", "icon": "file", "active": False},
+        link("Runbooks", "console:runbooks", icon="checklist"),
+        {"label": "Privacy Policy", "url": "https://junglestem.com/privacy-policy/", "icon": "file", "active": False, "new_tab": True},
     ]
+    if (getattr(request, "urlconf", None) or settings.ROOT_URLCONF) == "config.urls" and access.can_view_wiki(user):
+        wiki = link("Wiki", "core:wiki_index", icon="book")
+        wiki["active"] = current.startswith(wiki["url"])
+        guides.append(wiki)
     bottom.append(group("Get Help", guides, "ask"))
 
     paths = {}

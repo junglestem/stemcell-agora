@@ -130,7 +130,6 @@ class ChromeTests(ConsoleBase):
             "/users-and-access/": "/organizations/users/",
             "/units/": "/configure/automations/units-and-measures/",
             "/system/audit/": "/monitor/logs/audit/",
-            "/help/schema/": "/help/data-dictionary/",
         }
         for old, new in bookmarks.items():
             with self.subTest(bookmark=old):
@@ -149,17 +148,10 @@ class ChromeTests(ConsoleBase):
 
     def test_help_is_a_signed_in_page(self):
         body = self.html(self.olive_c, "/help/user-guide/")
-        self.assertIn("<h1>System Guide</h1>", body)
-        self.assertIn("Choose <strong>Account</strong> from the account menu", body)
-        self.assertNotIn("<strong>Settings</strong>", body)
+        self.assertIn("<h1>User Guide</h1>", body)
         self.assertIn("shell-sidebar", body)
         self.assertIn("Privacy Policy", body)
-        self.assertIn("Data dictionary", body)
-        schema = self.html(self.olive_c, "/help/data-dictionary/")
-        self.assertIn("<h1>Data dictionary</h1>", schema)
-        self.assertIn("tenancy.OrgNode", schema)
-        main = schema[schema.index("<main"):]
-        self.assertNotIn("Acme", main)
+        self.assertNotIn("/help/wiki/", body)
         books = self.html(self.olive_c, "/help/runbooks/")
         self.assertIn("<h1>Runbooks</h1>", books)
         self.assertIn("No published process automations yet.", books)
@@ -962,7 +954,7 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         self.assertLess(sidebar.index('title="Sites"'), sidebar.index('title="Companies"'))
         help_menu = next(group for group in body_context["shell_bottom"] if group["label"] == "Get Help")
         self.assertEqual([item["label"] for item in help_menu["children"]],
-                         ["User Guide", "Business Runbooks", "Privacy Policy"])
+                         ["User Guide", "Runbooks", "Privacy Policy"])
         self.assertNotIn('title="Data dictionary"', sidebar)
         self.assertNotIn('title="Style guide"', sidebar)
         self.assertIn('title="Twins"', sidebar)

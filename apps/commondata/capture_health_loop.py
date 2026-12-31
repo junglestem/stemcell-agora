@@ -68,7 +68,7 @@ def _loop(alias):
 
 
 def start(alias):
-    """Start once per deployed Gunicorn worker when WSGI loads."""
+    """Start once per deployed Gunicorn worker after it forks."""
     if os.environ.get("AGORA_PROCESS_ROLE", "web") != "web" or alias != "agora_app":
         return
     if any(Path(arg).name == "gunicorn" for arg in sys.argv):

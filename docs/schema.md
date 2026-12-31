@@ -1822,6 +1822,14 @@ Integration registry and capture configuration.
 | `department_tenant_id` | uuid, null | Composite FK (org_node_id, department_tenant_id) → `tenancy_orgnode(id, tenant_id)`. Composite FK (department_tenant_id, department_code) → `tenant_department(tenant_id, code)`. |
 | `department_code` | text, null | Composite FK (department_tenant_id, department_code) → `tenant_department(tenant_id, code)`. |
 | `model_override` | text, null | Manual composer model. Unset integrations use `COMPOSER_MODEL`. |
+| `tuned_model` | text, null | Legacy selection retained for rollout compatibility. |
+| `tune_state` | text, DB default `'never'::text` |  |
+| `tuned_at` | timestamptz, null |  |
+| `tune_due_at` | timestamptz, null |  |
+| `bakeoff` | jsonb, null |  |
+| `tune_generation` | bigint, DB default `0` |  |
+| `override_generation` | bigint, DB default `0` |  |
+| `tune_clear_generation` | bigint, DB default `0` |  |
 | `capture_evidence` | jsonb, DB default `'{}'::jsonb` |  |
 | `cadence_mode` | text, DB default `'auto'::text` |  |
 | `aligned_beat_seconds` | integer, DB default `300` |  |
@@ -1830,6 +1838,7 @@ Integration registry and capture configuration.
 | `failure_backoff` | boolean, DB default `true` |  |
 
 - `CHECK ((aligned_beat_seconds > 0))`
+- `CHECK (((bakeoff IS NULL) OR (jsonb_typeof(bakeoff) = 'object'::text)))`
 - `CHECK ((cadence_mode = ANY (ARRAY['auto'::text, 'manual'::text])))`
 - `CHECK ((cadence_seconds >= 0))`
 - `CHECK (((rbac_domain = ANY (ARRAY['operations'::text, 'operational'::text])) OR (NOT public)))`
@@ -1842,6 +1851,8 @@ Integration registry and capture configuration.
 - `CHECK ((run_order > 0))`
 - `CHECK ((jsonb_typeof(settings) = 'object'::text))`
 - `CHECK ((timeout_seconds > 0))`
+- `CHECK ((tune_state = ANY (ARRAY['never'::text, 'tuning'::text, 'tuned'::text])))`
+- `CHECK (((tuned_model IS NULL) OR ((char_length(tuned_model) >= 1) AND (char_length(tuned_model) <= 200))))`
 
 ### `collector_run` (`SQL`)
 

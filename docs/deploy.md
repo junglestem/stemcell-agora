@@ -167,7 +167,7 @@ The command uses the `agora_collector` database alias, checks the configured san
 
 The integration sidecar saves the chosen model in `model_override`. The composer uses that manual choice first, then the global `COMPOSER_MODEL` default. Enabling an integration keeps that same selection rule.
 
-Migration 0042 freezes previously selected winners as manual overrides and removes the automatic tuning state. Existing manual choices take precedence. The production inventory is tracked in [#818](https://github.com/junglestem/stemcell-agora/issues/818).
+Migration 0042 freezes previously effective winners as manual overrides. Existing manual choices take precedence. The legacy columns remain available to the previous web revision while it is serving. Remove those columns in a later release after all deployed callers have stopped using them. The production inventory is tracked in [#818](https://github.com/junglestem/stemcell-agora/issues/818).
 
 Deploy the release artifact to `agora-migration-base` and run the one-off job as `agora_migrate`:
 
@@ -175,7 +175,7 @@ Deploy the release artifact to `agora-migration-base` and run the one-off job as
 test "$(cat .migration-build-sha)" = '<release sha>' && python manage.py migrate_agora
 ```
 
-Deploy that same commit to `agora-web` after the migration succeeds. Web pre-deploy runs `migrate --check`. Coordinate the cutover because the preceding web version still queries the removed columns.
+Deploy that same commit to `agora-web` after the migration succeeds. Web pre-deploy runs `migrate --check`.
 
 ## jungleSTEM collector reconciliation
 

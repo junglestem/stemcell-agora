@@ -50,9 +50,13 @@ function loadPage() {
   const applied = [];
   let keys = [];
   const elements = new Map();
-  for (const id of ["ask", "question", "thread", "status", "clear-board", "selected-context", "context-tiles", "query-history"]) {
+  for (const id of ["ask", "question", "thread", "status", "clear-board", "selected-context", "context-tiles", "query-history", "pinned-result"]) {
     elements.set(id, element());
   }
+  const submit = { setAttribute() {}, toggleAttribute() {} };
+  elements.get("ask").querySelector = (selector) => selector === ".send" ? submit : null;
+  elements.get("thread").querySelectorAll = () => [];
+  elements.get("pinned-result").querySelectorAll = () => [];
   elements.get("ask").dataset = { context: "/monitor/analytics/context", historyBaseline: "abos", historyLimit: "20" };
   elements.get("selected-context").textContent = '["abos"]';
   elements.get("query-history").textContent = "{}";
@@ -82,6 +86,7 @@ function loadPage() {
     pending.push({ body, resolve, keepalive: Boolean(options.keepalive) });
     return promise;
   };
+  sandbox.MoabBind = () => new AbortController().signal;
   sandbox.MoabSelection = { keys: () => keys };
   vm.runInContext(shell, sandbox, { filename: shellPath });
 

@@ -21,6 +21,7 @@ from .boards.models import Pin
 from .document_views import scope_for
 from .services import INTEGRATION_NAMES, integration_names
 from .models import AnswerVote
+from .query_protection import QueryBudgetExceeded, admission, read_budget
 
 logger = logging.getLogger(__name__)
 
@@ -50,13 +51,11 @@ def _render(spec, scope, *, params=None, layout=None, board=False):
     return result, payload, accepted
 
 
-@require_POST
-def ask(request):
-    started = perf_counter()
-    body = _body(request)
+def _ask_shape(body):
+    """Question and source checks that ran before the scope read."""
     question = body.get("question")
     if not isinstance(question, str) or not question.strip() or len(question) > 500:
-        return JsonResponse({"error": "Enter a question of up to 500 characters."}, status=400)
+        return JsonResponse({"error": "Enter a question of up to 500 characters."}, status=400), None, None, None
     keys = body.get("integrations", body.get("integration"))
     has_source = "integrations" in body or "integration" in body
     # Help submissions carry the current scope in selection instead.
@@ -65,9 +64,67 @@ def ask(request):
         selected = [selected]
     if not (isinstance(selected, list) and len(selected) <= 40
             and all(isinstance(key, str) and key for key in selected)):
-        return JsonResponse({"error": "Choose a data source to ask about."}, status=400)
+        return JsonResponse({"error": "Choose a data source to ask about."}, status=400), None, None, None
+    return None, keys, has_source, selected
+
+
+def _source_unavailable(keys, exc):
+    logger.exception("ask failed")
+    selected = [keys] if isinstance(keys, str) else keys
+    source_keys = [key for key in selected if key in INTEGRATION_NAMES]
+    try:
+        labels = integration_names(source_keys)
+    except DatabaseError:
+        labels = {key: INTEGRATION_NAMES[key] for key in source_keys}
+    names = ", ".join(dict.fromkeys(labels.values()))
+    text = f"{names or 'The selected source'} could not be read ({type(exc).__name__})."
+    return JsonResponse({
+        "outcome": "unavailable", "error": text, "refusal_text": text, "datasets": {}, "title": "",
+        "source": "integration",
+        "lang": 'root = Stack([n])\nn = NoteCard("' + text.replace("\\", " ").replace('"', "'") + '", "refusal")\n',
+    })
+
+
+@require_POST
+def ask(request):
+    body = _body(request)
+    # Admission is keyed by the viewer, so the scope read happens before the lock.
+    # A failed scope read stays the named unavailable answer.
+    rejection, keys, _, _ = _ask_shape(body)
+    if rejection is not None:
+        return rejection
     try:
         scope = scope_for(request.user)
+    except Http404:
+        raise
+    except Exception as exc:
+        return _source_unavailable(keys, exc)
+    if not scope.owner_sub:
+        return _ask(request, body, scope)
+    # The composer is a context, while a steer targets a specific signed board.
+    binding = body.get("steer")
+    key = "composer"
+    if isinstance(binding, dict):
+        try:
+            key = (_owned_pin(scope.owner_sub, binding["pin"]).spec_key if "pin" in binding
+                   else _board_identity(_answer(binding, scope.owner_sub)["spec"]))
+        except Http404:
+            pass
+    with admission(scope.owner_sub, key) as acquired:
+        if not acquired:
+            return JsonResponse({"state": "running"}, status=202)
+        if body.get("status_only") is True:
+            return JsonResponse({"state": "idle"})
+        return _ask(request, body, scope)
+
+
+def _ask(request, body, scope):
+    started = perf_counter()
+    rejection, keys, has_source, selected = _ask_shape(body)
+    if rejection is not None:
+        return rejection
+    question = body.get("question")
+    try:
         pin = templates.current_by_label(question)
         label_frame = templates.frame_for(request.user, pin.template_key) if pin is not None else None
         template, explicit = (label_frame, False) if label_frame else _applied_template(request, body)
@@ -93,12 +150,15 @@ def ask(request):
         stored = query_snapshot.find(scope.owner_sub, plan_key) if plan_key else None
         # On a hit the token and the board identity stay the stored artifact, including
         # the key order it was compiled with, rather than the order of this request.
-        generated = query_snapshot.execute(stored, scope) if stored is not None else None
+        generated = None
+        if stored is not None:
+            with read_budget():
+                generated = query_snapshot.execute(stored, scope)
         if generated is None or not query_snapshot.has_rows(generated):
             stored = None
             generated = integrations.generate(
                 question, keys, scope, policy=smart_board.generation_policy(request.user),
-                correction=amendment, previous=previous, template=template, explicit=explicit,
+                correction=amendment, previous=previous, template=template, explicit=explicit, budgeted=True,
             )
         replayed = None
         if plan_key and generated.ok and generated.queries:
@@ -113,7 +173,8 @@ def ask(request):
             }
             saved, layout = boards.board_state(scope.owner_sub, _board_identity(spec))
             if payload.get("shape") == "board" and (saved or layout):
-                _, state, _ = _render(spec, scope, params=saved, layout=layout)
+                with read_budget():
+                    _, state, _ = _render(spec, scope, params=saved, layout=layout)
                 payload = {**state, "usage": payload.get("usage", {})}
             payload["feedback_token"] = answer_token(
                 scope, spec, question, body.get("interaction"), from_cache=stored is not None,
@@ -125,23 +186,12 @@ def ask(request):
         elif model:
             label = next((item.label for item in model_registry.registered_specs() if item.id == model), model)
             payload["provenance"] = f"served in {perf_counter() - started:.1f}s by {label}"
+    except QueryBudgetExceeded:
+        return _timed_out()
     except Http404:
         raise
     except Exception as exc:
-        logger.exception("ask failed")
-        selected = [keys] if isinstance(keys, str) else keys
-        source_keys = [key for key in selected if key in INTEGRATION_NAMES]
-        try:
-            labels = integration_names(source_keys)
-        except DatabaseError:
-            labels = {key: INTEGRATION_NAMES[key] for key in source_keys}
-        names = ", ".join(dict.fromkeys(labels.values()))
-        text = f"{names or 'The selected source'} could not be read ({type(exc).__name__})."
-        return JsonResponse({
-            "outcome": "unavailable", "error": text, "refusal_text": text, "datasets": {}, "title": "",
-            "source": "integration",
-            "lang": 'root = Stack([n])\nn = NoteCard("' + text.replace("\\", " ").replace('"', "'") + '", "refusal")\n',
-        })
+        return _source_unavailable(keys, exc)
     return JsonResponse(payload)
 
 
@@ -157,10 +207,24 @@ def rerun(request):
     saved_pin = _owned_pin(scope.owner_sub, body["pin"]) if "pin" in body else None
     spec = saved_pin.spec if saved_pin else _answer(body, scope.owner_sub)["spec"]
     key = saved_pin.spec_key if saved_pin else _board_identity(spec)
+    with admission(scope.owner_sub, key) as acquired:
+        if not acquired:
+            return JsonResponse({"state": "running"}, status=202)
+        if body.get("status_only") is True:
+            return JsonResponse({"state": "idle"})
+        return _run_board(request, body, scope, spec, key)
+
+
+def _run_board(request, body, scope, spec, key):
     saved, layout = boards.board_state(scope.owner_sub, key)
-    result, payload, accepted = _render(
-        spec, scope, params=body.get("params", saved), layout=layout, board="pin" in body or body.get("board") is True,
-    )
+    try:
+        with read_budget():
+            result, payload, accepted = _render(
+                spec, scope, params=body.get("params", saved), layout=layout,
+                board="pin" in body or body.get("board") is True,
+            )
+    except QueryBudgetExceeded:
+        return _timed_out()
     if result.integration is None:
         raise Http404
     if not result.ok:
@@ -170,6 +234,10 @@ def rerun(request):
     response = JsonResponse(payload)
     response.headers["X-ABOS-Section-Scope"] = console.section_scope(request)
     return response
+
+
+def _timed_out():
+    return JsonResponse({"state": "timed_out", "error": "The query reached its time limit."}, status=504)
 
 
 @require_POST

@@ -53,6 +53,40 @@
     return { ok: response.ok, status: response.status, data: await response.json().catch(() => ({})) };
   }
 
+  const submit = form.querySelector(".send");
+  let runningSubmissions = 0;
+  function showSubmitState() {
+    const running = runningSubmissions > 0;
+    submit.disabled = running;
+    submit.toggleAttribute("data-running", running);
+    submit.setAttribute("aria-label", running ? "Query running" : "Ask");
+    submit.title = running ? "Query running" : "Ask";
+  }
+  showSubmitState(); // A restored section can contain a snapshot of the busy control.
+
+  async function submitQuery(send, url, body, onDuplicate) {
+    runningSubmissions += 1;
+    showSubmitState();
+    try {
+      const result = await send(url, body);
+      if (result.data.state === "running") {
+        onDuplicate?.();
+        // Check admission without executing the discarded duplicate.
+        const deadline = Date.now() + 30000;
+        while (!signal.aborted && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 750));
+          if (signal.aborted) break;
+          const check = await post(url, { ...body, status_only: true });
+          if (check.data.state !== "running") break;
+        }
+      }
+      return result;
+    } finally {
+      runningSubmissions -= 1;
+      showSubmitState();
+    }
+  }
+
   const boardWrites = new Set();
   let clearing = null;
 
@@ -114,8 +148,14 @@
     return async (params) => {
       const mine = epoch;
       const run = params == null ? post : writeBoard;
-      const { ok, status, data } = await run(form.dataset.rerun, { ...binding, ...(params == null ? {} : { params }), timezone: localZone() });
+      say("");
+      const { ok, status, data } = await submitQuery(run, form.dataset.rerun, { ...binding, ...(params == null ? {} : { params }), timezone: localZone() });
       if (mine !== epoch) return { error: "" };
+      if (data.state === "running") return { error: "" };
+      if (data.state === "timed_out") {
+        say(data.error, "warn");
+        return { error: "" };
+      }
       return ok ? data : { error: data.error || "Could not re-run this view.", status };
     };
   }
@@ -152,6 +192,11 @@
       if (!apply || !xhr.status || boardWrites.size || clearing) return;
       let data;
       try { data = JSON.parse(xhr.responseText); } catch { data = null; }
+      if (data?.state === "running") return;
+      if (data?.state === "timed_out") {
+        say(data.error, "warn");
+        return;
+      }
       const adopted = apply(successful ? data : null, xhr.status);
       // The canvas declines a poll that a newer filter already superseded.
       // Writing it anyway would put the older filter back in the cache.
@@ -646,7 +691,7 @@
     const mine = epoch;
     const askedContext = contextEpoch;
     if (clearing) await clearing;
-    if (mine !== epoch || askedContext !== contextEpoch) return;
+    if (runningSubmissions || mine !== epoch || askedContext !== contextEpoch) return;
     // closePin drops the board on screen. An applied template stays applied until clear, another view, or a source change.
     const appliedId = pinnedResult?.dataset.template || "";
     closePin();
@@ -668,7 +713,7 @@
     const applied = !helping && appliedId ? { template: appliedId } : {};
     let result = null;
     const send = steer.steer ? writeBoard : post;
-    try { result = await send(form.dataset.url, { question: text, timezone: localZone(), interaction: interaction(), ...scope, ...help, ...steer, ...applied, ...(helping ? {} : correction) }); } catch (e) { /* fetch rejected: offline, aborted */ }
+    try { result = await submitQuery(send, form.dataset.url, { question: text, timezone: localZone(), interaction: interaction(), ...scope, ...help, ...steer, ...applied, ...(helping ? {} : correction) }, () => updateThread(() => slot.remove())); } catch (e) { /* fetch rejected: offline, aborted */ }
     if (mine !== epoch) return;  // the board was erased: its chalk is already silenced
     if (askedContext !== contextEpoch) {
       updateThread(() => slot.remove());
@@ -676,7 +721,8 @@
     }
     const data = result?.data;
     // A 400 names the mistake in result.data.error (choose a source, the length limit). Show that sentence and leave the board in place. Any other failure is the empty state.
-    if (result && result.status === 400 && result.data && result.data.error) {
+    if (data?.state === "running") return;
+    if (data?.error && (result.status === 400 || data.state === "timed_out")) {
       const notice = el("article", "msg a");
       notice.setAttribute("role", "status");
       notice.append(el("p", "", result.data.error));
@@ -1137,7 +1183,7 @@
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     const text = input.value.trim();
-    if (!text) return;
+    if (!text || (runningSubmissions && !ERASE.test(text))) return;
     historyPosition = null;
     input.value = "";
     say("");

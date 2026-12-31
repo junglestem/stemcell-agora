@@ -13,8 +13,10 @@ from __future__ import annotations
 import copy
 import json
 import logging
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 
+from ..query_protection import QueryBudgetExceeded, read_budget
 from .. import composer_client as composer
 from apps.core.services import utcnow
 
@@ -280,7 +282,7 @@ def _apply_template(template: dict, scope: Scope) -> Generation:
     return result
 
 
-def generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "", policy: str | None = None, template: dict | None = None, explicit: bool = False, model: str | None = None) -> Generation:
+def generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "", policy: str | None = None, template: dict | None = None, explicit: bool = False, model: str | None = None, budgeted: bool = False) -> Generation:
     """`key` is the one integration's key, or the list of keys the viewer has selected (#285). One key is the single-integration path exactly as it always was; two or more answer across
     all of them, each query naming the integration it reads. A failure while reading is a source-unavailable answer, not an uncaught error.
 
@@ -290,14 +292,17 @@ def generate(question: str, key, scope: Scope, *, correction: str = "", previous
     try:
         frame = generation_frame(question=question, template=template, policy=policy, explicit=explicit)
         if frame.source == "template":
-            return _apply_template(template, scope)
-        return _generate(question, key, scope, correction=correction, previous=previous, directive=frame.directive, assisted=frame.source == "assist", model=model)
+            with read_budget() if budgeted else nullcontext():
+                return _apply_template(template, scope)
+        return _generate(question, key, scope, correction=correction, previous=previous, directive=frame.directive, assisted=frame.source == "assist", model=model, budgeted=budgeted)
+    except QueryBudgetExceeded:
+        raise
     except Exception as exc:
         logger.exception("integrations: ask failed")
         return refuse(None, f"The source could not be read ({type(exc).__name__}).", outcome="unavailable")
 
 
-def _generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "", directive: str | None = None, assisted: bool = False, model: str | None = None) -> Generation:
+def _generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "", directive: str | None = None, assisted: bool = False, model: str | None = None, budgeted: bool = False) -> Generation:
     selected = _selected(key, scope)
     if selected is None:
         # The same answer whether it does not exist or is not the viewer's: a viewer cannot learn what is registered outside their scope.
@@ -367,7 +372,8 @@ def _generate(question: str, key, scope: Scope, *, correction: str = "", previou
             if not problems:
                 queries = query.relativize(queries, selected if many else integration, utcnow().date(), question)
                 try:
-                    datasets = _execute(queries, selected if many else integration, scope)
+                    with read_budget() if budgeted else nullcontext():
+                        datasets = _execute(queries, selected if many else integration, scope)
                 except contract.ShapeDrift as exc:
                     return _drifted(exc, integration, selected, usage)
                 return Generation(

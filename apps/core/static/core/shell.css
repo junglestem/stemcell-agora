@@ -161,7 +161,23 @@
   background: var(--accent-fill);
   color: var(--on-accent);
 }
-.app-signed-in .ask-row .send:hover { background: var(--accent-fill-hover); }
+.app-signed-in .ask-row .send:enabled:hover { background: var(--accent-fill-hover); }
+.app-signed-in .ask-row .send:disabled {
+  background: var(--line);
+  color: var(--muted);
+  cursor: default;
+}
+.app-signed-in .ask-row .send:not([data-running]) .send-running,
+.app-signed-in .ask-row .send[data-running] svg > path { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .app-signed-in .ask-row .send-running {
+    transform-origin: center;
+    animation: analytics-query-spin 1s linear infinite;
+  }
+}
+@keyframes analytics-query-spin {
+  to { transform: rotate(1turn); }
+}
 .app-signed-in .ask-row .send:focus-visible { outline-color: var(--on-accent); }
 @media (pointer: coarse) {
   .app-signed-in .ask-row .ctx-tile { min-height: 44px; }

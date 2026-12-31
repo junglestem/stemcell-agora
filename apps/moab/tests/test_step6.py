@@ -1,11 +1,11 @@
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from io import StringIO
 from unittest.mock import patch
 
 from django.core.management import call_command
 from django.db import connection
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 from psycopg.types.json import Jsonb
 
@@ -13,7 +13,7 @@ from apps.access.services import integration_department_claims
 from apps.commondata.services import assign_integration_department
 from apps.moab import document_views, integrations
 from apps.moab.boards.models import Pin
-from apps.moab.integrations.query import Condition, Query, run
+from apps.moab.integrations.query import Condition, Query, parse, run
 from apps.moab.read_models import staged, websites
 from apps.outbox.models import OutboxMessage
 from config.testkit import World, member
@@ -27,6 +27,30 @@ DOMAINS = {
         "proxmox", "render", "unifi_home", "websites",
     },
 }
+class StagedDateTests(SimpleTestCase):
+    def test_date_projection_formats(self):
+        for field, value, expected in (
+            ("end_time", "2026-12-01T08:00:00+0000", "2026-12-01"),
+            ("end_time", "garbage", None),
+            ("TxnDate", "2026-12-17", "2026-12-17"),
+            ("date", "20261217", "2026-12-17"),
+            ("date", "2026-12-17", "2026-12-17"),
+        ):
+            with self.subTest(field=field, value=value):
+                self.assertEqual(staged._value({field: value}, field, "date"), expected)
+
+    def test_meta_menu_date_types(self):
+        menu = integrations.get("meta").schema.describe()
+        date_fields = {
+            entity["name"]: {field["name"] for field in entity["fields"] if field["type"] == "date"}
+            for entity in menu["entities"]
+        }
+        for entity in ("page_insight", "instagram_account_insight", "instagram_media_insight"):
+            self.assertEqual(date_fields[entity], {"start_date", "end_time"})
+        for entity in ("ads_insight", "ads_conversion"):
+            self.assertEqual(date_fields[entity], {"date_start", "date_stop"})
+
+
 @override_settings(ALLOWED_HOSTS=[HOST])
 class JungleSTEMPortTests(TestCase):
     @classmethod
@@ -262,6 +286,45 @@ class JungleSTEMPortTests(TestCase):
         self.assertEqual(row["account_type"], "Income")
         self.assertEqual(row["currency"], "USD")
         self.assertEqual(row["date"], "2026-12-17")
+
+    def test_owner_can_query_meta_page_insights_for_december(self):
+        december = [date(2026, 12, day).isoformat() for day in range(1, 32)]
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO facts_endpoint
+                    (integration_key, dataset, org_node_id, rbac_domain, category, public)
+                VALUES ('meta', 'page_insight', %s, 'sales_marketing', 'source', false)
+                RETURNING id
+            """, (self.root.pk,))
+            endpoint = cursor.fetchone()[0]
+            now = datetime(2027, 1, 1, tzinfo=UTC)
+            cursor.executemany("""
+                INSERT INTO facts_fact (endpoint_id, source_record, observed_at, state, payload)
+                VALUES (%s, %s, %s, 'settled', %s)
+            """, [
+                (endpoint, f"222:page_media_view:day:{day}", now, Jsonb({
+                    "account_id": "222", "asset_id": "222", "metric": "page_media_view",
+                    "period": "day", "end_time": f"{day}T08:00:00+0000", "value": 42,
+                }))
+                for day in ["2026-11-30", *december, "2027-01-01"]
+            ])
+        with (
+            patch.object(staged, "connections", {"moab_ro": connection}),
+            patch.object(staged.shared, "connections", {"default": connection, "moab_ro": connection}),
+            patch("django.db.transaction.connections", {"default": connection, "moab_ro": connection}),
+        ):
+            reader = integrations.get("meta")
+            query, = parse([Query(
+                "december", "page_insight", ("end_time",),
+                (Condition("metric", "eq", "page_media_view"),
+                 Condition("end_time", "gte", "2026-12-01"),
+                 Condition("end_time", "lt", "2027-01-01")),
+                (("end_time", "asc"),),
+            ).compiled()], reader.schema)
+            result = reader.read(query.entity, document_views.scope_for(self.owner))
+            rows, count = run(query, reader.schema.entity(query.entity), result.rows)
+        self.assertEqual(count, 31)
+        self.assertEqual(rows, [{"end_time": day} for day in december])
 
     def test_owner_can_query_meta_page_followers_from_settled_facts(self):
         with connection.cursor() as cursor:

@@ -2,7 +2,7 @@
 import json
 import logging
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, datetime
 from functools import partial
 from math import isfinite
 
@@ -141,11 +141,11 @@ PROJECTIONS = {
         "page_profile": ("page_profile", "id name username about category description fan_count:i followers_count:i is_published:b link website phone"),
         "ad_account_profile": ("ad_account_profile", "id account_id name account_status:i disable_reason:i currency timezone_id:i timezone_name timezone_offset_hours_utc:n business_country_code amount_spent:n balance:n spend_cap:n"),
         "instagram_profile": ("instagram_profile", "id username name biography website followers_count:i follows_count:i media_count:i profile_picture_url"),
-        "page_insight": ("page_insight", "account_id asset_id metric period start_date end_time value:n"),
-        "instagram_account_insight": ("instagram_account_insight", "account_id asset_id metric period start_date end_time value:n"),
-        "instagram_media_insight": ("instagram_media_insight", "account_id asset_id metric period start_date end_time value:n"),
-        "ads_insight": ("ads_insight", "account_id account_currency level campaign_id campaign_name adset_id adset_name ad_id ad_name date_start date_stop spend:n impressions:i reach:i clicks:i ctr:n"),
-        "ads_conversion": ("ads_conversion", "account_id level campaign_id adset_id ad_id date_start date_stop measure action_type value:n"),
+        "page_insight": ("page_insight", "account_id asset_id metric period start_date:d end_time:d value:n"),
+        "instagram_account_insight": ("instagram_account_insight", "account_id asset_id metric period start_date:d end_time:d value:n"),
+        "instagram_media_insight": ("instagram_media_insight", "account_id asset_id metric period start_date:d end_time:d value:n"),
+        "ads_insight": ("ads_insight", "account_id account_currency level campaign_id campaign_name adset_id adset_name ad_id ad_name date_start:d date_stop:d spend:n impressions:i reach:i clicks:i ctr:n"),
+        "ads_conversion": ("ads_conversion", "account_id level campaign_id adset_id ad_id date_start:d date_stop:d measure action_type value:n"),
     },
     "analytics": {
         "event": ("event", "property_id name:dimensions.eventName count:i:metrics.eventCount users:i:metrics.totalUsers"),
@@ -586,7 +586,10 @@ def _value(payload, path, kind, *, projected=False):
             # GA4 stages dates in compact YYYYMMDD form.
             return date.fromisoformat(payload).isoformat()
         except ValueError:
-            return None
+            try:
+                return datetime.fromisoformat(payload).date().isoformat()
+            except ValueError:
+                return None
     if kind == "boolean":
         return payload if type(payload) is bool else None
     if type(payload) not in (str, int, float):

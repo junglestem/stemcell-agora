@@ -50,8 +50,6 @@ class Integration:
     can_read: Callable[[Scope], bool] | None = None  # a per-user source decides readability itself (its owner); a registered integration leaves it None and the domain scope decides
     read_query: Callable[[Query, Scope], EntityRead] | None = None
     self_serve: bool = False  # explicitly opt in to the public client intake catalog
-    plain_label: str = ""
-    plain_description: str = ""
 
 
 INTEGRATION, DOCUMENT = "integration", "document"
@@ -218,20 +216,3 @@ def check_example(key, queries: list[dict], lang: str) -> tuple[list[dict], list
             return [], [f"integration {k!r} is not registered"]
     parsed, _, problems = generation._check({"queries": queries, "lang": lang}, found if len(found) > 1 else found[0], None)
     return [q.describe() for q in parsed], problems
-
-
-def declaration_metadata_errors():
-    errors = []
-    for item in _registered.values():
-        declarations = [(item.key, item)]
-        for entity in item.schema.entities:
-            path = f"{item.key}.{entity.name}"
-            declarations.append((path, entity))
-            declarations.extend((f"{path}.{field.name}", field) for field in entity.fields)
-        declarations.extend((f"{item.key}: {relation.source} → {relation.target}", relation)
-                            for relation in item.schema.relationships)
-        for path, definition in declarations:
-            for name in ("plain_label", "plain_description"):
-                if not isinstance(getattr(definition, name, ""), str):
-                    errors.append(f"{path}: {name} must be text.")
-    return errors

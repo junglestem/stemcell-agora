@@ -11,13 +11,6 @@ from django.db.models import Q
 
 
 class Tenant(models.Model):
-    plain_label = "Organization"
-    plain_description = "The organization that uses this deployment."
-    field_documentation = {
-        "name": {"plain_description": "The organization’s display name."},
-        "theme": {"plain_description": "The default appearance for the organization."},
-    }
-
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     slug = models.SlugField(max_length=40, unique=True)
     name = models.CharField(max_length=200)
@@ -44,13 +37,6 @@ class OrgNode(models.Model):
 
     The shape is enforced in the service layer and by a database trigger; the schema itself allows any depth, so relaxing
     the rule later needs no migration. Nodes never move and never change kind."""
-
-    plain_label = "Organization unit"
-    plain_description = "A company or site in the organization."
-    field_documentation = {
-        "tenant": {"plain_description": "Every company or site belongs to an organization."},
-        "parent": {"plain_description": "A company or site can sit under another organization unit."},
-    }
 
     CORPORATE, COMPANY, SITE = "corporate", "company", "site"
     KINDS = [(CORPORATE, "Tenant company"), (COMPANY, "Client company"), (SITE, "Site")]

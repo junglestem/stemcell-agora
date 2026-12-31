@@ -3,6 +3,8 @@
 Bundle [#719](https://github.com/junglestem/stemcell-agora/issues/719). Build in this order: data dictionary, schema, floorplan, wiki. This is a read-only Help bundle for the jungleSTEM deployment. Staged rows, samples, user documents, and raw files are outside its scope. Moab projections and Analytics remain the governed doors for staged data.
 Build issues in sequence: [#720](https://github.com/junglestem/stemcell-agora/issues/720) data dictionary, [#721](https://github.com/junglestem/stemcell-agora/issues/721) schema, [#722](https://github.com/junglestem/stemcell-agora/issues/722) floorplan, [#723](https://github.com/junglestem/stemcell-agora/issues/723) wiki.
 
+> **Dec 31, 2026 owner ruling ([#782](https://github.com/junglestem/stemcell-agora/issues/782)).** The shipped Wiki uses technical descriptions and identifiers for the Data Dictionary and Schema. The plain labels, glosses, and plain rendering branch described in this earlier design were removed. The composer schema is unchanged.
+
 ## Reference renderings from one source
 
 | Definition | Technical source | Plain metadata authored beside it |

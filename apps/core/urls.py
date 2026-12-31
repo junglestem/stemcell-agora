@@ -12,6 +12,7 @@ urlpatterns = [
     path("help/wiki/", views.wiki_index, name="wiki_index"),
     path("help/wiki/data-dictionary/", views.schema_dictionary, name="schema_dictionary"),
     path("help/wiki/floorplan/", views.wiki_floorplan, name="wiki_floorplan"),
+    path("help/wiki/projections/", views.wiki_projections, name="wiki_projections"),
     path("help/wiki/schema/", views.schema_maps, name="schema_maps"),
     path("help/data-dictionary/", views.schema_dictionary),
     path("help/schema-maps/", views.schema_maps),

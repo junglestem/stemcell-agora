@@ -1,0 +1,41 @@
+{% extends "core/base.html" %}
+{% block title %}Projections · Agora{% endblock %}
+{% block pageclass %}dictionary-index{% endblock %}
+{% block breadcrumb %}
+<nav class="shell-crumbs crumbs" aria-label="Breadcrumb">/ <a class="help-target" href="{% url 'core:wiki_index' %}">Wiki Index</a> / Projections</nav>
+{% endblock %}
+{% block content %}
+<h1>Projections</h1>
+{% if unavailable %}{% include "core/callout.html" with tone="warning" body="Integration information is temporarily unavailable. Reload the page to try again." only %}{% endif %}
+{% for section in sections %}
+<section id="{{ section.key }}">
+  <h2>{{ section.label }} <code>{{ section.key }}</code></h2>
+  {% for note in section.notes %}<p>{{ note }}</p>{% endfor %}
+  {% for entry in section.entries %}
+  <section id="{{ section.key }}-{{ entry.label }}">
+    <h3><code>{{ entry.label }}</code></h3>
+    <p>{{ entry.description }} Dataset <code>{{ entry.dataset }}</code>.</p>
+    <div class="list-card"><div class="list-table">
+      <table aria-label="{{ entry.label }} field origins">
+        <thead><tr><th scope="col">Field</th><th scope="col">Origin</th><th scope="col">Path or rule</th></tr></thead>
+        <tbody>
+        {% for field in entry.fields %}
+          <tr>
+            <th scope="row"><code>{{ field.name }}</code></th>
+            {% if field.origin %}
+              <td>{{ field.origin.kind }}</td>
+              <td>{% if field.origin.kind == "renamed" %}<code>{{ field.origin.detail }}</code>{% else %}{{ field.origin.detail }}{% endif %}</td>
+            {% else %}
+              <td>source</td>
+              <td><code>{{ field.name }}</code></td>
+            {% endif %}
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div></div>
+  </section>
+  {% endfor %}
+</section>
+{% endfor %}
+{% endblock %}

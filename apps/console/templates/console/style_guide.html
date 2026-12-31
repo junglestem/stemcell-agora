@@ -123,11 +123,13 @@
 <section id="help-references">
   <h2>Help references</h2>
   <p>Put the guide in the Help menu. Show available references as underlined links with a 24 px minimum target and a 44 px minimum on touch. Show planned references as muted, disabled labels.</p>
-  <p>Group the dictionary by model or dataset. Keep the column headings in the list card when no fields are listed. Set field identifiers and type syntax in monospace in the technical tier.</p>
-  <p>Group schema maps by product area or integration using definition lists. Show declared links in source-to-target order in the technical tier.</p>
+  <p>Group the dictionary by model or dataset. Keep the column headings in the list card when no fields are listed. Set field identifiers and type syntax in monospace.</p>
+  <p>Group schema maps by product area or integration using definition lists. Show declared links in source-to-target order.</p>
+  <p>Group projections by integration and projection. Show the origin of each exposed field.</p>
   <ul class="help-reference-links">
     <li><a href="{% url 'core:schema_dictionary' %}">Data dictionary</a></li>
     <li><a href="{% url 'core:schema_maps' %}">Schema maps</a></li>
+    <li><a href="{% url 'core:wiki_projections' %}">Projections</a></li>
     <li><a href="{% url 'core:wiki_floorplan' %}">Floorplan</a></li>
   </ul>
 </section>

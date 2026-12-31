@@ -1,7 +1,7 @@
 """Query schemas for the deployment's staged integration records."""
 import json
 import logging
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date
 from functools import partial
 from math import isfinite
@@ -22,6 +22,56 @@ logger = logging.getLogger(__name__)
 # Bindings are this book filtered by the collector catalog. A staged dataset with no
 # projection here and no exclusion fails the exposure check.
 _QUICKBOOKS_KEYS = {"quickbooks", "quickbooks_demo"}
+
+
+@dataclass(frozen=True)
+class Lookup:
+    """One catalog-declared reference: source field, same-integration dataset, field taken."""
+
+    source: str
+    dataset: str
+    take: str
+    target: str = "id"
+
+
+@dataclass(frozen=True)
+class DerivedProjection:
+    """Read-time catalog entry: output fields plus posting set and lookup chains.
+
+    ``documents`` maps a staged dataset to ``(lookups, direction)``. Each lookup
+    step writes an output from a ``Lookup``; later steps may consume earlier
+    outputs on the same projected row. Direction is ``1`` or ``-1``.
+    """
+
+    fields: str
+    documents: dict
+
+
+_QBO_PROFIT_ENTITY = "profit_line"
+
+# Shared catalog entry for both QuickBooks twins. Posted sales, purchases and
+# ledger adjustments affect profit. Credits and refunds reverse document
+# direction. Payment and billpayment settle balances and are outside this set.
+# Estimates and purchase orders are non-posting. Transfers and deposits are out.
+_QBO_ACCOUNT = Lookup("account_id", "account", "AccountType", "Id")
+_QBO_SALES = (
+    ("account_id", Lookup("item_id", "item", "IncomeAccountRef.value", "Id")),
+    ("account_type", _QBO_ACCOUNT),
+)
+_QBO_DIRECT = (("account_type", _QBO_ACCOUNT),)
+_QBO_PROFIT_LINE = DerivedProjection(
+    fields="document date:d account_type amount:n signed_amount:n currency",
+    documents={
+        "invoice": (_QBO_SALES, 1),
+        "salesreceipt": (_QBO_SALES, 1),
+        "creditmemo": (_QBO_SALES, -1),
+        "refundreceipt": (_QBO_SALES, -1),
+        "bill": (_QBO_DIRECT, 1),
+        "purchase": (_QBO_DIRECT, 1),
+        "vendorcredit": (_QBO_DIRECT, -1),
+        "journalentry": (_QBO_DIRECT, 1),
+    },
+)
 
 
 def _quickbooks_projections():
@@ -203,8 +253,14 @@ PROJECTIONS["plaid_demo"] = PROJECTIONS["plaid"]
 PROJECTIONS["quickbooks_demo"] = PROJECTIONS["quickbooks"]
 
 
+DERIVED_PROJECTIONS = {
+    key: {_QBO_PROFIT_ENTITY: _QBO_PROFIT_LINE}
+    for key in _QUICKBOOKS_KEYS
+}
+
+
 def _surfaces():
-    """Composer bindings: catalog datasets that have a projection and are not excluded."""
+    """Composer bindings: collector datasets that have a projection and are not excluded."""
     from apps.commondata.services import collector_datasets
 
     from .exposure import EXCLUSIONS
@@ -223,6 +279,19 @@ def _surfaces():
 
 
 SURFACES = _surfaces()
+
+
+def _catalog_surfaces():
+    """Collector surfaces plus derived read-time entities for schema, Ossie, and reads."""
+    surfaces = {key: dict(entries) for key, entries in SURFACES.items()}
+    for key, derived in DERIVED_PROJECTIONS.items():
+        surfaces.setdefault(key, {}).update(
+            {entity: (entity, entry.fields) for entity, entry in derived.items()}
+        )
+    return surfaces
+
+
+CATALOG_SURFACES = _catalog_surfaces()
 DOMAINS = {"analytics": "sales_marketing", "meta": "sales_marketing", "plaid": "finance", "plaid_demo": "finance", "quickbooks": "finance", "quickbooks_demo": "finance", "square": "finance"}
 SCHEMA_NOTES = {
     "github": (
@@ -286,6 +355,16 @@ SCHEMA_NOTES = {
     ),
 }
 SCHEMA_NOTES["plaid_demo"] = SCHEMA_NOTES["plaid"]
+SCHEMA_NOTES["quickbooks"] += (
+    "For net profit on staged documents, sum profit_line.signed_amount where it is not null. "
+    "Invoice, sales receipt, customer credit and refund lines resolve their item's income account. "
+    "Bill, purchase, vendor credit and journal lines resolve their direct account. "
+    "Income and Other Income are positive. Expense, Cost of Goods Sold and Other Expense are negative. "
+    "Other or unresolved accounts have no signed amount. Credits and refunds reverse the document sign. "
+    "Journal debits reduce income and increase expense, while credits do the reverse. "
+    "Payments and bill payments settle balances and contribute nothing. "
+    "Filter by transaction date for a period and keep amounts in their transaction currencies.",
+)
 SCHEMA_NOTES["quickbooks_demo"] = SCHEMA_NOTES["quickbooks"]
 
 # Plain Help glosses for representative user tasks. Entities and fields without an
@@ -418,9 +497,14 @@ def _plain_fields(projected, field_notes):
         yield replace(field, plain_label=label, plain_description=gloss)
 
 
-def _value(payload, path, kind, *, projected=False):
+def _path_value(payload, path, *, projected=False):
     for part in (path,) if projected else path.split("."):
         payload = payload.get(part) if isinstance(payload, dict) else None
+    return payload
+
+
+def _value(payload, path, kind, *, projected=False):
+    payload = _path_value(payload, path, projected=projected)
     if kind == "string":
         return str(payload) if type(payload) in (str, int, float) else None
     if kind == "date":
@@ -458,6 +542,80 @@ def _aging_bucket(payload, today):
         if days_past_due <= upper:
             return label
     return "91+"
+
+
+class ReferenceResolver:
+    """Resolve catalog lookups using current records visible to this integration read."""
+
+    def __init__(self, integration, scope):
+        self.integration = integration
+        self.scope = scope
+        self.indexes = {}
+
+    def resolve(self, payload, lookups):
+        row = dict(payload)
+        for output, lookup in lookups:
+            reference = _value(row, lookup.source, "string")
+            row[output] = self._index(lookup).get(reference) if reference else None
+        return row
+
+    def _index(self, lookup):
+        key = lookup.dataset, lookup.target, lookup.take
+        if key not in self.indexes:
+            values = {}
+            records = _stored(self.integration, lookup.dataset, self.scope, [lookup.target, lookup.take])
+            for _, _, _, payload in records:
+                identity = _value(payload, lookup.target, "string", projected=True)
+                if identity:
+                    value = _path_value(payload, lookup.take, projected=True)
+                    # A conflicting identity is ambiguous, so leave it unresolved.
+                    if type(value) not in (str, int, float, bool):
+                        value = None
+                    previous = values.get(identity, value)
+                    values[identity] = value if type(previous) is type(value) and previous == value else None
+            self.indexes[key] = values
+        return self.indexes[key]
+
+
+_QBO_ACCOUNT_SIGNS = {
+    "Income": 1, "Other Income": 1,
+    "Expense": -1, "Cost of Goods Sold": -1, "Other Expense": -1,
+}
+
+
+def _qbo_signed_amount(row, posting_type, journal, direction):
+    sign = _QBO_ACCOUNT_SIGNS.get(row["account_type"])
+    amount = row["amount"]
+    if sign is None or amount is None or (journal and posting_type not in {"Debit", "Credit"}):
+        return None
+    if journal and posting_type != ("Credit" if sign > 0 else "Debit"):
+        sign = -sign
+    return amount * sign * direction
+
+
+def _qbo_profit_rows(record, dataset, payload, resolver, documents):
+    lines = payload.get("Line") if isinstance(payload, dict) else None
+    if not isinstance(lines, list):
+        return
+    lookups, direction = documents[dataset]
+    for index, line in enumerate(lines):
+        if not isinstance(line, dict):
+            continue
+        detail_type = line.get("DetailType")
+        detail = line.get(detail_type) if isinstance(detail_type, str) else None
+        row = resolver.resolve({
+            "source_record": f"{record}:{index}",
+            "document": dataset,
+            "date": payload.get("TxnDate"),
+            "currency": payload.get("CurrencyRef.value"),
+            "amount": _value(line, "Amount", "decimal"),
+            "item_id": _value(detail, "ItemRef.value", "string"),
+            "account_id": _value(detail, "AccountRef.value", "string"),
+        }, lookups)
+        row["signed_amount"] = _qbo_signed_amount(
+            row, _value(detail, "PostingType", "string"), dataset == "journalentry", direction,
+        )
+        yield row
 
 
 def _payload_rows(key, dataset, record, payload, now, rule_airports=None):
@@ -663,8 +821,9 @@ def _stored(key, dataset, scope, fields=None):
 
 def _read(key, entity, scope, query_spec=None):
     name = integration_names([key])[key] if key in scope.integration_keys else INTEGRATION_NAMES.get(key, key)
-    dataset = SURFACES[key][entity][0] if entity in SURFACES[key] else entity
-    if not _readable(key, scope) or entity not in SURFACES[key]:
+    surface = CATALOG_SURFACES.get(key, {})
+    dataset = surface[entity][0] if entity in surface else entity
+    if not _readable(key, scope) or entity not in surface:
         return integrations.EntityRead([], unavailable(key, dataset, f"{name} is not available."))
     try:
         return _project(key, entity, scope, name, dataset, query_spec)
@@ -676,11 +835,13 @@ def _read(key, entity, scope, query_spec=None):
 
 
 def _project(key, entity, scope, name, dataset, query_spec=None):
-    _, spec = SURFACES[key][entity]
+    _, spec = CATALOG_SURFACES[key][entity]
     fields = tuple(_fields(spec))
     if query_spec is not None:
         needed = set(query_spec.select) | {c.field for c in query_spec.where} | {f for f, _ in query_spec.order_by}
         fields = tuple((field, path) for field, path in fields if field.name in needed)
+    if key in _QUICKBOOKS_KEYS and entity == _QBO_PROFIT_ENTITY:
+        return _project_qbo_profit(key, scope, name, fields)
     paths = {path for _, path in fields}
     if key in _QUICKBOOKS_KEYS and "aging_bucket" in paths:
         paths.remove("aging_bucket")
@@ -714,6 +875,28 @@ def _project(key, entity, scope, name, dataset, query_spec=None):
     ]
     if limit is not None:
         rows = [{field: row[field] for field in query_spec.select} for row in rows]
+    return _settled_read(key, dataset, rows, staged, now, total)
+
+
+def _project_qbo_profit(key, scope, name, fields):
+    entry = DERIVED_PROJECTIONS[key][_QBO_PROFIT_ENTITY]
+    load = partial(_stored, key, scope=scope)
+    resolver = ReferenceResolver(key, scope)
+    rows = []
+    staged = None
+    for document in entry.documents:
+        for record, _, observed_stage, payload in load(document, fields=["Line", "TxnDate", "CurrencyRef.value"]):
+            staged = observed_stage if staged is None else max(staged, observed_stage)
+            for row in _qbo_profit_rows(record, document, payload, resolver, entry.documents):
+                rows.append({"source_record": row["source_record"], **{
+                    field.name: _value(row, path, field.type, projected=True) for field, path in fields
+                }})
+    if staged is None:
+        return empty_read(key, _QBO_PROFIT_ENTITY, name)
+    return _settled_read(key, _QBO_PROFIT_ENTITY, rows, staged, utcnow(), None)
+
+
+def _settled_read(key, dataset, rows, staged, now, total):
     publication = shared.moab_publication(key)
     return integrations.EntityRead(rows, settled_source(
         key, dataset, outcome="matched" if rows else "zero", observed_at=staged.isoformat(), staged_at=staged.isoformat(),
@@ -727,7 +910,7 @@ def _read_query(key, query_spec, scope):
 
 
 def register():
-    for key, surface in SURFACES.items():
+    for key, surface in CATALOG_SURFACES.items():
         name = INTEGRATION_NAMES[key]
         plain = PLAIN.get(key, {})
         entities = []

@@ -13,6 +13,7 @@ from apps.core.services import utcnow
 
 from .. import integrations
 from ..integrations.schema import Origin, OriginKind
+from ..semantics import wiki_pack
 from ..services import INTEGRATION_NAMES, integration_names
 from .outcomes import empty_read, settled_source, unavailable
 
@@ -23,6 +24,8 @@ logger = logging.getLogger(__name__)
 # Bindings are this book filtered by the collector catalog. A staged dataset with no
 # projection here and no exclusion fails the exposure check.
 _QUICKBOOKS_KEYS = {"quickbooks", "quickbooks_demo"}
+# Each demo key registers the same staged schema as its parent and borrows its pack.
+_DEMO_PARENT_PACKS = {"quickbooks_demo": "quickbooks", "plaid_demo": "plaid"}
 
 
 @dataclass(frozen=True)
@@ -527,19 +530,32 @@ def _field_origins(key, entity):
     return {}
 
 
-def _projection_fields(key, entity, spec):
+def _projection_fields(key, entity, spec, wiki):
     origins = _field_origins(key, entity)
-    yield integrations.Field(
+    source_record = integrations.Field(
         "source_record", "string", "Collector record identifier.",
         origin=origins.get("source_record", _SOURCE_RECORD_ORIGIN),
     )
+    fields = [source_record]
     for field, _ in _fields(spec):
         if entity in DERIVED_PROJECTIONS.get(key, {}):
             # A field on a synthesized row must identify the way it was built.
             origin = origins[field.name]
         else:
             origin = origins.get(field.name, field.origin)
-        yield replace(field, origin=origin)
+        fields.append(replace(field, origin=origin))
+    if wiki is None:
+        return tuple(fields)
+
+    page = wiki / f"{entity}.md"
+    names = [field.name for field in fields]
+    if not page.is_file():
+        raise wiki_pack.OssieError([f"{key}.{entity}.{name}: missing pack page {page.name}" for name in names])
+    try:
+        _, terms, _ = wiki_pack.parse_dataset(page.read_text(), entity, names)
+    except wiki_pack.OssieError as exc:
+        raise wiki_pack.OssieError([f"{key}: {problem}" for problem in exc.problems]) from exc
+    return tuple(replace(field, description=terms[field.name].description) for field in fields)
 
 def _fields(spec):
     for item in spec.split():
@@ -1022,9 +1038,12 @@ def _read_query(key, query_spec, scope):
 def register():
     for key, surface in CATALOG_SURFACES.items():
         name = INTEGRATION_NAMES[key]
+        wiki = wiki_pack.locate_pack(_DEMO_PARENT_PACKS.get(key, key)) / "wiki"
+        if not (wiki / "index.md").is_file():
+            wiki = None
         entities = []
         for entity, (dataset, spec) in surface.items():
-            projected = tuple(_projection_fields(key, entity, spec))
+            projected = _projection_fields(key, entity, spec, wiki)
             entities.append(integrations.Entity(
                 entity, f"{name} {entity.replace('_', ' ')} records staged by the collector.",
                 projected,

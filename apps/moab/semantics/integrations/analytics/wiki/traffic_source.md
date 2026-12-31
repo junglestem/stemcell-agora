@@ -48,3 +48,4 @@ Synonyms: visits, traffic sessions
 The integer `metrics.totalUsers` for this source and medium.
 
 Preferred label: Total users
+Synonyms: user count, distinct visitors

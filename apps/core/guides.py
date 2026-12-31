@@ -52,7 +52,9 @@ def schema_dictionary(*, documentation=False):
                 **({"key": ("abos", model._meta.label, field.name),
                     "plain_label": note.get("plain_label", "").strip() or str(field.verbose_name).strip(),
                     "gloss": note.get("plain_description", "").strip(),
-                    "description": field.help_text} if documentation else {}),
+                    "description": field.help_text,
+                    "target_field": getattr(getattr(field, "target_field", None), "name", "")
+                    if related is not None and not field.many_to_many else ""} if documentation else {}),
             })
         entries.append({
             "label": model._meta.label,
@@ -179,3 +181,93 @@ def _plain_endpoint(schema, endpoint):
     entity_name, dot, field_name = endpoint.partition(".")
     entity = schema.entity(entity_name)
     return entity.plain_label.strip() and (not dot or entity.field(field_name).plain_label.strip())
+
+
+def schema_sections(integrations, *, full):
+    """Build groups and directed edges from visible declarations in each namespace."""
+    product = schema_dictionary(documentation=True)
+    models = {
+        ("abos", row["label"]): {
+            "label": row["label"] if full else row["plain_label"],
+            "description": row["name"] if full else "",
+            "gloss": row["gloss"],
+        }
+        for row in product if full or row["plain_label"]
+    }
+    endpoints = dict(models)
+    edges = []
+    for row in product:
+        for field in row["fields"]:
+            key = field["key"]
+            if key[:2] in models and (full or field["plain_label"]):
+                endpoints[key] = {
+                    "label": ".".join(key[1:]) if full else field["plain_label"],
+                }
+                if field["related"]:
+                    target = ("abos", field["related"])
+                    if field["target_field"]:
+                        target += (field["target_field"],)
+                    edges.append((key, target, field["kind"], field["description"], field["gloss"]))
+    sections = []
+    for app_label in dict.fromkeys(key[1].split(".", 1)[0] for key in models):
+        entries = {key: entry for key, entry in models.items() if key[1].startswith(app_label + ".")}
+        sections.append({
+            "label": apps.get_app_config(app_label).verbose_name,
+            "entries": _schema_entries(entries, endpoints, edges, full=full),
+        })
+    for integration in integrations:
+        label = integration.plain_label.strip() or integration.display_name
+        if not full and not label.strip():
+            continue
+        prefix = ("integration", integration.key)
+        entries = {}
+        endpoints = {}
+        edges = []
+        for entity in integration.schema.entities:
+            if not full and not entity.plain_label.strip():
+                continue
+            key = (*prefix, entity.name)
+            entries[key] = endpoints[key] = {
+                "label": entity.name if full else entity.plain_label.strip(),
+                "description": entity.description if full else "",
+                "gloss": entity.plain_description.strip(),
+            }
+            for field in entity.fields:
+                if full or field.plain_label.strip():
+                    field_key = (*key, field.name)
+                    endpoints[field_key] = {
+                        "label": ".".join(field_key[2:]) if full else field.plain_label.strip(),
+                    }
+                    if field.ref:
+                        edges.append((field_key, (*prefix, *field.ref.split(".")), "Reference", "",
+                                      field.plain_description.strip()))
+        for relation in integration.schema.relationships:
+            edges.append((
+                (*prefix, *relation.source.split(".")), (*prefix, *relation.target.split(".")),
+                "Declared relationship" if "." in relation.target else "Derivation",
+                relation.description, relation.plain_description.strip(),
+            ))
+        if entries:
+            sections.append({
+                "label": label,
+                "description": integration.description if full else "",
+                "gloss": integration.plain_description.strip(),
+                "entries": _schema_entries(entries, endpoints, edges, full=full),
+            })
+    return sections
+
+
+def _schema_entries(entries, endpoints, edges, *, full):
+    by_entity = {key: [] for key in entries}
+    for source, target, kind, description, gloss in dict.fromkeys(edges):
+        entity_key = source[:2] if source[0] == "abos" else source[:3]
+        if entity_key not in by_entity or source not in endpoints or target not in endpoints:
+            continue
+        if full:
+            by_entity[entity_key].append({
+                "source": endpoints[source]["label"], "target": endpoints[target]["label"],
+                "kind": kind, "description": description, "gloss": gloss,
+            })
+        elif gloss:
+            by_entity[entity_key].append({"gloss": gloss})
+    return [{**entry, "links": by_entity[key]} for key, entry in entries.items()]

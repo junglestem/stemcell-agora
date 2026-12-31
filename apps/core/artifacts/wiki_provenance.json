@@ -1,6 +1,6 @@
 {
   "index": {
-    "generated_at": "2026-12-31T18:49:46+00:00"
+    "generated_at": "2026-12-31T19:52:56+00:00"
   },
   "floorplan": {
     "generated_at": "2026-12-31T03:41:33.954Z",
@@ -12,8 +12,8 @@
       "commit": "827f9601d83aec39dd234126999070ee37756139"
     },
     "schema": {
-      "generated_at": "2026-12-31T18:49:45+00:00",
-      "commit": "827f9601d83aec39dd234126999070ee37756139"
+      "generated_at": "2026-12-31T19:52:56+00:00",
+      "commit": "23b1fef41c8a95ef4cdaef9bec8c021fa20ed594"
     },
     "projections": {
       "generated_at": "2026-12-31T18:49:45+00:00",
@@ -28,8 +28,8 @@
       "commit": "827f9601d83aec39dd234126999070ee37756139"
     },
     "style": {
-      "generated_at": "2026-12-31T18:49:45+00:00",
-      "commit": "827f9601d83aec39dd234126999070ee37756139"
+      "generated_at": "2026-12-31T19:52:56+00:00",
+      "commit": "23b1fef41c8a95ef4cdaef9bec8c021fa20ed594"
     }
   }
 }

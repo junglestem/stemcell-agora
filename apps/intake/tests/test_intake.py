@@ -762,14 +762,11 @@ class IntakeHttpTests(TestCase):
                 HTTP_AUTHORIZATION="Bearer julia-test-secret",
             )
         self.assertEqual(closed.json(), {"ok": False})
-        huge = self.client.post("/client-intake/julia/", b"x" * 65537, content_type="application/json")
-        self.assertEqual(huge.status_code, 413)
-        self.assertEqual(huge.json(), {"ok": False})
         first = self.client.post(
             "/client-intake/julia/", json.dumps(body), content_type="application/json",
             HTTP_AUTHORIZATION="Bearer julia-test-secret",
         )
-        self.assertEqual(first.json(), {"ok": True, "emailed": True, "duplicate": False})
+        self.assertEqual(first.json(), {"results": [{"result": "The intake form email was sent to ada@example.com."}]})
         record = ClientRecord.objects.get(vapi_call_id="call-1")
         self.assertNotIn(record.token, first.content.decode())
         message = OutboxMessage.objects.get(kind="intake")
@@ -783,7 +780,9 @@ class IntakeHttpTests(TestCase):
             "/client-intake/julia/", json.dumps(body), content_type="application/json",
             HTTP_AUTHORIZATION="Bearer julia-test-secret",
         )
-        self.assertEqual(second.json(), {"ok": True, "emailed": True, "duplicate": True})
+        self.assertEqual(second.json(), {"results": [{
+            "result": "The intake form email was already sent for this call; the caller already has their link.",
+        }]})
         self.assertEqual(ClientRecord.objects.filter(vapi_call_id="call-1").count(), 1)
         self.assertEqual(OutboxMessage.objects.filter(kind="intake").count(), 1)
         record.refresh_from_db()
@@ -833,15 +832,21 @@ class IntakeHttpTests(TestCase):
             }}],
         }
         no_call = {"message": {"toolCallList": calls}}
-        success = {"ok": True, "emailed": True, "duplicate": False}
-        self.assertEqual(post(nested).json(), success)
+        def success(tool_id):
+            return {"results": [{"toolCallId": tool_id, "result": "The intake form email was sent to ada@example.com."}]}
+
+        nested["message"]["call"]["transcript"] = "x" * 65_536
+        self.assertEqual(post(nested).json(), success("tool-1"))
         retry = {"message": {**nested["message"], "toolCallList": [{**calls[0], "id": "tool-retry"}]}}
-        self.assertEqual(post(retry).json(), {**success, "duplicate": True})
+        self.assertEqual(post(retry).json(), {"results": [{
+            "toolCallId": "tool-retry",
+            "result": "The intake form email was already sent for this call; the caller already has their link.",
+        }]})
         self.assertEqual(ClientRecord.objects.count(), 1)
         self.assertEqual(OutboxMessage.objects.filter(kind="intake").count(), 1)
-        self.assertEqual(post(top_level).json(), success)
-        self.assertEqual(post(no_call).json(), success)
-        self.assertEqual(post(no_call).json(), success)
+        self.assertEqual(post(top_level).json(), success("tool-2"))
+        self.assertEqual(post(no_call).json(), success("tool-1"))
+        self.assertEqual(post(no_call).json(), success("tool-1"))
         self.assertEqual(ClientRecord.objects.filter(vapi_call_id__isnull=True).count(), 2)
         self.assertEqual(ClientRecord.objects.filter(vapi_call_id="call-2").count(), 1)
         messages = list(OutboxMessage.objects.filter(kind="intake").values_list("to_email", "body"))
@@ -849,10 +854,30 @@ class IntakeHttpTests(TestCase):
         for record in ClientRecord.objects.all():
             self.assertEqual(sum(email == arguments["email"] and record.token in body for email, body in messages), 1)
 
-        invalid = post({"message": {"toolCallList": [{"function": {**function, "arguments": {}}}]}})
-        self.assertEqual(invalid.status_code, 400)
-        self.assertEqual(invalid.json(), {"ok": False, "error": "Enter the contact's email address."})
+        nested["message"]["call"]["transcript"] = "x" * 1_048_576
+        huge = post(nested)
+        self.assertEqual(huge.status_code, 413)
+        self.assertEqual(huge.json(), {"ok": False})
         self.assertEqual(ClientRecord.objects.count(), 4)
+        self.assertEqual(OutboxMessage.objects.filter(kind="intake").count(), 4)
+
+    @override_settings(INTAKE_JULIA_SECRET="julia-test-secret")
+    def test_julia_returns_validation_error_for_tool_call(self):
+        response = self.client.post(
+            "/client-intake/julia/",
+            json.dumps({"message": {"toolCallList": [{
+                "id": "tool-invalid",
+                "function": {"name": "start_client_intake", "arguments": {"email": "invalid"}},
+            }]}}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION="Bearer julia-test-secret",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"results": [{
+            "toolCallId": "tool-invalid", "error": "Enter a valid email address.",
+        }]})
+        self.assertFalse(ClientRecord.objects.exists())
+        self.assertFalse(OutboxMessage.objects.exists())
 
     @override_settings(INTAKE_JULIA_SECRET="julia-test-secret")
     def test_phone_follows_the_contact_field_on_every_door(self):
@@ -866,27 +891,29 @@ class IntakeHttpTests(TestCase):
             "call_id": "call-phone", "email": "ada@example.com", "name": "Ada",
             "organization": "Northwind", "phone": "+1 229 555 0100",
         })
-        self.assertEqual(first.json(), {"ok": True, "emailed": True, "duplicate": False})
+        self.assertEqual(first.json(), {"results": [{"result": "The intake form email was sent to ada@example.com."}]})
         record = ClientRecord.objects.get(vapi_call_id="call-phone")
         self.assertEqual(record.contact_phone, "+1 229 555 0100")
         alias = post({
             "call_id": "call-phone-alias", "contact_email": "bea@example.com",
             "contact_name": "Bea", "organization_name": "Contoso", "contact_phone": "229-555-0199",
         })
-        self.assertEqual(alias.json()["duplicate"], False)
+        self.assertEqual(alias.json(), {"results": [{"result": "The intake form email was sent to bea@example.com."}]})
         alias_record = ClientRecord.objects.get(vapi_call_id="call-phone-alias")
         self.assertEqual(alias_record.contact_phone, "229-555-0199")
         preferred = post({
             "call_id": "call-phone-preferred", "email": "cy@example.com",
             "phone": "229-555-0101", "contact_phone": "404-555-0199",
         })
-        self.assertEqual(preferred.json()["duplicate"], False)
+        self.assertEqual(preferred.json(), {"results": [{"result": "The intake form email was sent to cy@example.com."}]})
         preferred_record = ClientRecord.objects.get(vapi_call_id="call-phone-preferred")
         self.assertEqual(preferred_record.contact_phone, "229-555-0101")
         replay = post({
             "call_id": "call-phone", "email": "ada@example.com", "phone": "+1 404 555 0199",
         })
-        self.assertEqual(replay.json(), {"ok": True, "emailed": True, "duplicate": True})
+        self.assertEqual(replay.json(), {"results": [{
+            "result": "The intake form email was already sent for this call; the caller already has their link.",
+        }]})
         record.refresh_from_db()
         self.assertEqual(record.contact_phone, "+1 229 555 0100")
         self.assertEqual(ClientRecord.objects.filter(vapi_call_id="call-phone").count(), 1)
@@ -2407,7 +2434,7 @@ class IntakeRuntimeAliasTests(RealCommitTestCase):
                         HTTP_AUTHORIZATION="Bearer julia-test-secret",
                     )
                     self.assertEqual(julia.status_code, 200, julia.content)
-                    self.assertEqual(julia.json()["duplicate"], False)
+                    self.assertEqual(julia.json(), {"results": [{"result": "The intake form email was sent to ada@example.com."}]})
                     mailed = OutboxMessage.objects.get(kind="intake")
                     julia_record = ClientRecord.objects.get(vapi_call_id="call-alias")
                     self.assertIn(julia_record.token, mailed.body)

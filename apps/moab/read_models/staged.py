@@ -60,7 +60,7 @@ _QBO_SALES = (
 )
 _QBO_DIRECT = (("account_type", _QBO_ACCOUNT),)
 _QBO_PROFIT_LINE = DerivedProjection(
-    fields="document date:d account_type amount:n signed_amount:n currency",
+    fields="document date:d account_type amount:n signed_amount:n currency description",
     documents={
         "invoice": (_QBO_SALES, 1),
         "salesreceipt": (_QBO_SALES, 1),
@@ -598,6 +598,7 @@ def _qbo_profit_rows(record, dataset, payload, resolver, documents):
     if not isinstance(lines, list):
         return
     lookups, direction = documents[dataset]
+    memo = _value(payload, "PrivateNote", "string") or ""
     for index, line in enumerate(lines):
         if not isinstance(line, dict):
             continue
@@ -608,6 +609,7 @@ def _qbo_profit_rows(record, dataset, payload, resolver, documents):
             "document": dataset,
             "date": payload.get("TxnDate"),
             "currency": payload.get("CurrencyRef.value"),
+            "description": _value(line, "Description", "string") or memo,
             "amount": _value(line, "Amount", "decimal"),
             "item_id": _value(detail, "ItemRef.value", "string"),
             "account_id": _value(detail, "AccountRef.value", "string"),
@@ -885,7 +887,9 @@ def _project_qbo_profit(key, scope, name, fields):
     rows = []
     staged = None
     for document in entry.documents:
-        for record, _, observed_stage, payload in load(document, fields=["Line", "TxnDate", "CurrencyRef.value"]):
+        for record, _, observed_stage, payload in load(
+            document, fields=["Line", "TxnDate", "CurrencyRef.value", "PrivateNote"],
+        ):
             staged = observed_stage if staged is None else max(staged, observed_stage)
             for row in _qbo_profit_rows(record, document, payload, resolver, entry.documents):
                 rows.append({"source_record": row["source_record"], **{

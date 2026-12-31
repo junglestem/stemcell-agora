@@ -631,6 +631,29 @@ class AskReadTests(TestCase):
                 key,
             )
 
+    def test_quickbooks_profit_line_purchase_descriptions(self):
+        scope = {"account": "demo"}
+        _stage("quickbooks_demo", [
+            _qbo_record("purchase", "purchase:with-memo", {
+                "PrivateNote": "Header memo",
+                "Line": [
+                    {"Amount": 10, "Description": "Office supplies"},
+                    {"Amount": 20, "Description": "Shipping"},
+                    {"Amount": 30, "Description": ""},
+                ],
+            }, scope),
+            _qbo_record("purchase", "purchase:without-memo", {
+                "Line": [{"Amount": 40}],
+            }, scope),
+        ], {"account": ["demo"]})
+        rows = self._read("quickbooks_demo", "profit_line").rows
+        self.assertEqual({row["amount"]: row["description"] for row in rows}, {
+            10: "Office supplies",
+            20: "Shipping",
+            30: "Header memo",
+            40: "",
+        })
+
     def test_quickbooks_profit_lines_tie_out_to_staged_documents(self):
         """Each twin's signed-profit read is asserted under its own key."""
         books = {

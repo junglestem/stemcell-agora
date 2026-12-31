@@ -1,4 +1,4 @@
-"""Two read routes. An in-window query stays on the shed. A query that asks for a day before the barrier is read from the source and is not staged."""
+"""Two read routes. An in-window query stays on the shed. A query whose explicit end asks for a day before the barrier is read from the source and is not staged."""
 import json
 from datetime import date, datetime, timedelta, timezone
 from time import monotonic
@@ -97,12 +97,21 @@ class RouteTests(SimpleTestCase):
         ))
         self.assertEqual(choose(query, _entity(), now=NOW), SOURCE)
 
-    def test_an_open_end_on_the_barrier_includes_earlier_days(self):
+    def test_an_end_only_query_on_the_barrier_stays_on_the_shed(self):
         query = _query((Condition("date", "lte", "2027-02-28"),))
-        self.assertEqual(choose(query, _entity(), now=NOW), SOURCE)
+        self.assertEqual(choose(query, _entity(), now=NOW), SHED)
 
-    def test_a_relative_day_before_the_barrier_uses_the_source(self):
-        query = _query((Condition("date", "gte", RelativeDay(400)),))
+    def test_a_start_before_the_barrier_without_an_end_stays_on_the_shed(self):
+        opened = _query((Condition("date", "gte", "2027-02-27"),))
+        self.assertEqual(choose(opened, _entity(), now=NOW), SHED)
+        relative = _query((Condition("date", "gte", RelativeDay(400)),))
+        self.assertEqual(choose(relative, _entity(), now=YEAR_AGO), SHED)
+
+    def test_a_relative_start_before_the_barrier_with_an_explicit_end_uses_the_source(self):
+        query = _query((
+            Condition("date", "gte", RelativeDay(400)),
+            Condition("date", "lte", "2026-12-30"),
+        ))
         self.assertEqual(choose(query, _entity(), now=YEAR_AGO), SOURCE)
 
     def test_a_contradiction_stays_on_the_shed(self):

@@ -1,9 +1,12 @@
 """Which read answers one composed query.
 
-The shed is the default. A query routes to the source only when the dates it
-asks for include a day before ``barrier_date``. The composed spec decides that.
-Nothing here asks a model, and nothing here repeats the month arithmetic:
-``barrier_date`` is the cutoff's calendar day.
+The shed is the default. A query routes to the source only when an explicit
+end date asks for a day before ``barrier_date``. No end date stays on the
+shed. An end on the barrier, with no explicit start before it, stays on the
+shed. A bounded range that includes a day before the barrier takes one source
+route and is not split. The composed spec decides that. Nothing here asks a
+model, and nothing here repeats the month arithmetic: ``barrier_date`` is the
+cutoff's calendar day.
 """
 from datetime import date, timedelta, timezone
 
@@ -20,7 +23,8 @@ class AskedDates:
     """The calendar span one query asks for, and whether that span crosses the barrier.
 
     ``start`` and ``end`` are inclusive. Either is None when that side is open.
-    An empty or contradictory span does not cross.
+    ``crosses`` is true only when an explicit end asks for a day before the
+    barrier. An empty or contradictory span does not cross.
     """
 
     __slots__ = ("start", "end", "crosses")
@@ -132,11 +136,21 @@ def _clip(span):
 
 
 def _crosses(span, barrier):
+    """True when an explicit end asks for a day before ``barrier``.
+
+    An open start is not that ask. An end on the barrier stays in the window
+    unless the start is also explicit and before the barrier: that one bounded
+    range crosses, and the query takes the source rather than two routes.
+    """
     if span.empty:
         return False
     if span.points is not None:
         return any(day < barrier for day in span.points)
-    return span.low is None or span.low < barrier
+    if span.high is None:
+        return False
+    if span.high < barrier:
+        return True
+    return span.low is not None and span.low < barrier
 
 
 def _union(spans):

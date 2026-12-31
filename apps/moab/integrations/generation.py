@@ -3,7 +3,7 @@
     1. the viewer must be allowed to read the integration (its domain) and the model must be configured;
     2. the model is given the schema and the question (no tools, no data) and answers with queries and a dashboard;
     3. the queries are checked against the schema and the dashboard against the queries' fields; a reply that fails is sent back once with the problems named;
-    4. the queries run through the adapter's `read` over its staged facts, except an integration query that asks for a day before the shared 12-month barrier: that one query is read from the source and is not staged. The rows, trimmed to the selected fields, go to the canvas with the schema's field metadata. Before they do, the
+    4. the queries run through the adapter's `read` over its staged facts, except an integration query whose explicit end asks for a day before the shared 12-month barrier: that one query is read from the source and is not staged. The rows, trimmed to the selected fields, go to the canvas with the schema's field metadata. Before they do, the
        rows are held to the declared shape contract (#362, WS1): a field the dashboard binds that the staged rows do not carry, or carry as the wrong type, is a broken visual, and the answer
        is refused plainly instead (`ShapeDrift`; the model is not asked again, since nothing it wrote is wrong).
 
@@ -180,7 +180,7 @@ def _failed_dataset(q: query.Query, owner: services.Integration, entity: Entity,
 
 
 def _execute(queries: list[query.Query], integration, scope: Scope, reads: dict | None = None) -> dict:
-    """Run validated queries. An integration query that asks for a day before the barrier is read from the source. Every other query reads staged rows.
+    """Run validated queries. An integration query whose explicit end asks for a day before the barrier is read from the source. Every other query reads staged rows.
 
     A read or a filter that raises is that dataset unavailable, with the exception's class and not its message. ShapeDrift still refuses the whole answer: the declared shape is wrong."""
     reads = {} if reads is None else reads

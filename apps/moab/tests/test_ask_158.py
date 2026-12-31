@@ -952,9 +952,11 @@ class AskReadTests(TestCase):
             for path in unifi_home.CLASSIC_SURFACE + unifi_home.CLASSIC_READS
         }
         expected = classic | {"site", "device", "client", "device_detail", "device_statistics"}
+        held = {dataset for key, dataset in EXCLUSIONS if key == "unifi_home"}
+        self.assertEqual(held, {"stat_dpi", "stat_sitedpi"})
         surface = staged.SURFACES["unifi_home"]
         entities = integrations.get("unifi_home").schema.describe()["entities"]
-        self.assertEqual({surface[entity["name"]][0] for entity in entities}, expected)
+        self.assertEqual({surface[entity["name"]][0] for entity in entities}, expected - held)
 
     def test_unifi_fresh_ask_binds_health_devices_and_alarms_in_both_modes(self):
         records = [

@@ -91,6 +91,12 @@ def _quickbooks_projections():
     return book
 
 
+# ap, gw, and site report GETs stage {o, oid, site}. The byte series needs a typed POST
+# this collector does not send. user reports have no staged rows and keep the series fields.
+_UNIFI_REPORT_ROLLUP = "object:o object_id:oid site"
+_UNIFI_REPORT_SERIES = "time:i bytes:n tx_bytes:n rx_bytes:n"
+
+
 PROJECTIONS = {
     "meta": {
         "page_profile": ("page_profile", "id name username about category description fan_count:i followers_count:i is_published:b link website phone"),
@@ -195,7 +201,7 @@ PROJECTIONS = {
     "unifi_home": {
         "site": ("site", "id name"),
         "device": ("device", "id name model state"),
-        "client": ("client", "id name type"),
+        "client": ("client", "id name is_wired:b is_guest:b"),
         "device_detail": ("device_detail", "id name model state firmware_version:firmwareVersion"),
         "device_statistics": ("device_statistics", "uptime_seconds:i:uptimeSec cpu_utilization:n:cpuUtilizationPct memory_utilization:n:memoryUtilizationPct"),
         "site_status": ("stat_sites", "id:_id name description:desc"),
@@ -204,7 +210,7 @@ PROJECTIONS = {
         "network": ("rest_networkconf", "id:_id name purpose enabled:b vlan:i"),
         "wireless_network": ("rest_wlanconf", "id:_id name enabled:b"),
         "port_profile": ("list_portconf", "id:_id name"),
-        "device_basic": ("stat_device-basic", "id:_id name model type"),
+        "device_basic": ("stat_device-basic", "id:mac name model state type"),
         "known_client": ("stat_alluser", "id:_id name hostname first_seen:i last_seen:i"),
         "guest": ("stat_guest", "id:_id name hostname start:i end:i"),
         "user": ("list_user", "id:_id name hostname"),
@@ -213,13 +219,11 @@ PROJECTIONS = {
         "alarm": ("list_alarm", "id:_id key message:msg time:i archived:b"),
         "alarm_count": ("cnt_alarm", "count:i"),
         "intrusion_event": ("stat_ips_event", "id:_id key time:i"),
-        "rogue_access_point": ("stat_rogueap", "id:_id ssid channel:i"),
+        "rogue_access_point": ("stat_rogueap", "ssid:essid channel:i"),
         "known_rogue_access_point": ("rest_rogueknown", "id:_id ssid"),
-        "current_channel": ("stat_current-channel", "channel:i frequency:i"),
+        "current_channel": ("stat_current-channel", "code name"),
         "country_code": ("stat_ccode", "code name"),
-        "traffic_category": ("stat_dpi", "category:cat application:app tx_bytes:n rx_bytes:n"),
-        "site_traffic_category": ("stat_sitedpi", "category:cat application:app tx_bytes:n rx_bytes:n"),
-        "dashboard_status": ("stat_dashboard", "subsystem status"),
+        "dashboard_status": ("stat_dashboard", "time:i"),
         "speed_test": ("stat_report_archive.speedtest", "time:i download:n:xput_download upload:n:xput_upload latency:n"),
         "firewall_rule": ("rest_firewallrule", "id:_id name enabled:b action"),
         "firewall_group": ("rest_firewallgroup", "id:_id name type:group_type"),
@@ -234,14 +238,17 @@ PROJECTIONS = {
         "user_group": ("rest_usergroup", "id:_id name"),
         "voucher": ("stat_voucher", "id:_id status duration:i"),
         "payment": ("stat_payment", "id:_id status amount:n currency"),
-        "firmware_update": ("stat_fwupdate_latest-version", "model version"),
+        "firmware_update": ("stat_fwupdate_latest-version", "latest download_link has_upgradable_controller:b"),
         "radius_user": ("rest_account", "id:_id name vlan:i"),
         "hotspot_operator": ("rest_hotspotop", "id:_id name"),
         "radius_profile": ("rest_radiusprofile", "id:_id name"),
         "site_setting": ("get_setting", "key"),
-        "signed_in_account": ("self", "id:_id name email"),
+        "signed_in_account": ("self", "id:admin_id name email"),
         **{
-            f"{period}_{entity}_report": (f"stat_report_{dataset_period}.{suffix}", "time:i bytes:n tx_bytes:n rx_bytes:n")
+            f"{period}_{entity}_report": (
+                f"stat_report_{dataset_period}.{suffix}",
+                _UNIFI_REPORT_SERIES if suffix == "user" else _UNIFI_REPORT_ROLLUP,
+            )
             for period, dataset_period in (("five_minute", "5minutes"), ("hourly", "hourly"), ("daily", "daily"), ("monthly", "monthly"))
             for entity, suffix in (("site", "site"), ("access_point", "ap"), ("client", "user"), ("gateway", "gw"))
         },
@@ -327,6 +334,14 @@ SCHEMA_NOTES = {
         "alarms with a key, message, timestamp, and archived flag where supplied.",
         "Dataset availability varies by controller and API. Device detail and device statistics are "
         "from the integration API. Site health, alarms, and reports are from the classic API.",
+        "A client row carries is_wired and is_guest. A device_basic id is the device MAC, and its state "
+        "uses the same online and offline words as device. A signed-in account id is admin_id. "
+        "A rogue access point ssid is the payload essid.",
+        "current_channel is the site country's allowed-channel table (code and name). The channels_* "
+        "lists stay on the payload. dashboard_status carries the sample time. firmware_update is the "
+        "controller update check: latest version, download link, and whether the controller can be upgraded.",
+        "Access-point, gateway, and site report rows are the rollup identity the classic GET stages: "
+        "object, object id, and site. They do not carry the byte series.",
     ),
     "quickbooks": (
         "invoice, payment, and account keep their bookkeeping fields. "
@@ -626,10 +641,12 @@ def _payload_rows(key, dataset, record, payload, now, rule_airports=None):
             field: json.dumps(value, sort_keys=True) if isinstance(value, (list, dict)) else value
             for field, value in payload.items()
         },)
-    if key == "unifi_home" and dataset in {"site", "device", "device_detail", "client"} and isinstance(payload, dict):
+    if key == "unifi_home" and dataset in {"site", "device", "device_detail", "client", "stat_device-basic"} and isinstance(payload, dict):
         # Classic and integration API records use different identifiers.
-        row = {**payload, "id": payload.get("id") or payload.get("_id")}
-        if dataset in {"device", "device_detail"}:
+        row = dict(payload)
+        if dataset != "stat_device-basic":
+            row["id"] = payload.get("id") or payload.get("_id")
+        if dataset in {"device", "device_detail", "stat_device-basic"}:
             state = _value(payload, "state", "string")
             if state is not None:
                 state = state.strip().lower()

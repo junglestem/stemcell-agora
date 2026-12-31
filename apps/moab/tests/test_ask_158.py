@@ -579,6 +579,62 @@ class AskReadTests(TestCase):
                     page = integrations.get(key).read_query(query, scope)
                 self.assertEqual(page.rows, [{"aging_bucket": "Current"}])
 
+    def test_quickbooks_recurring_transactions_project_wrapper_children(self):
+        """id and updated come from the wrapped child, not from sibling wrapper fields."""
+        entity = "recurringtransaction"
+        now = timezone.now()
+        invoice_updated = now.isoformat()
+        bill_updated = (now - timedelta(days=1)).isoformat()
+        wrapper_clock = (now - timedelta(days=3)).isoformat()
+        expected = {
+            "Invoice:9": ("9", invoice_updated),
+            "Bill:20": ("20", bill_updated),
+        }
+        # The Invoice shape matches the staged wrapper: scalar siblings and a
+        # MetaData object that has no Id. That MetaData carries a different
+        # LastUpdatedTime so a top-level read cannot satisfy ``updated``.
+        payloads = {
+            "Invoice:9": {
+                "domain": "QBO",
+                "sparse": False,
+                "MetaData": {"CreateTime": wrapper_clock, "LastUpdatedTime": wrapper_clock},
+                "Invoice": {
+                    "Id": "9",
+                    "DocNumber": "1002",
+                    "MetaData": {"LastUpdatedTime": invoice_updated},
+                },
+            },
+            "Bill:20": {
+                "Bill": {
+                    "Id": "20",
+                    "SyncToken": "0",
+                    "VendorRef": {"value": "56", "name": "Books by Bessie"},
+                    "MetaData": {"LastUpdatedTime": bill_updated},
+                },
+            },
+        }
+        for key, account in (("quickbooks", "live"), ("quickbooks_demo", "demo")):
+            with self.subTest(integration=key):
+                records = [
+                    Record(entity, source, payloads[source], scope={"account": account})
+                    for source in expected
+                ]
+                _stage(key, records, {"account": [account]})
+                self.assertEqual(
+                    {row["source_record"]: (row["id"], row["updated"])
+                     for row in self._read(key, entity).rows},
+                    expected,
+                )
+                with self._patched()[0], self._patched()[1], self._patched()[2]:
+                    scope = document_views.scope_for(self.owner)
+                    query = SimpleNamespace(
+                        entity=entity, select=["id", "updated"], where=[], order_by=[], limit=2,
+                    )
+                    page = integrations.get(key).read_query(query, scope)
+                self.assertCountEqual(page.rows, [
+                    {"id": identity, "updated": updated} for identity, updated in expected.values()
+                ])
+
     def test_quickbooks_profit_line_catalog_binds_lookups_and_documents(self):
         """Both twins share one catalog entry; the read path consumes its documents and chains."""
         demo = staged.DERIVED_PROJECTIONS["quickbooks_demo"]["profit_line"]

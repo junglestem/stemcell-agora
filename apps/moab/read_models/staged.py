@@ -619,6 +619,8 @@ def _qbo_profit_rows(record, dataset, payload, resolver, documents):
 
 
 def _payload_rows(key, dataset, record, payload, now, rule_airports=None):
+    if key in _QUICKBOOKS_KEYS and dataset == "recurringtransaction":
+        return (shared.quickbooks_record_payload(key, payload),)
     if key in _QUICKBOOKS_KEYS and dataset in {"invoice", "bill"} and isinstance(payload, dict):
         return ({**payload, "aging_bucket": _aging_bucket(payload, now.date())},)
     if key == "porkbun" and dataset not in {"dns_record", "dns_access"} and isinstance(payload, dict):
@@ -852,7 +854,9 @@ def _project(key, entity, scope, name, dataset, query_spec=None):
     expands = key == "grafana" and dataset in {"grafana_states", "grafana_history", "grafana_rules"}
     limit = (query_spec.limit if query_spec and not (query_spec.where or query_spec.order_by or expands)
              else None)
-    projected = None if expands else sorted(paths)
+    # The recurring transaction wrapper key varies with the transaction type.
+    unwraps = key in _QUICKBOOKS_KEYS and dataset == "recurringtransaction"
+    projected = None if expands or unwraps else sorted(paths)
     if limit is None:
         records = _stored(key, dataset, scope, projected)
         staged = max((staged for _, _, staged, _ in records), default=None)
@@ -868,7 +872,7 @@ def _project(key, entity, scope, name, dataset, query_spec=None):
     rule_airports = _legacy_rule_airports(scope) if _history_needs_rule_airport(key, dataset, records) else None
     rows = [
         {"source_record": record, **{
-            field.name: _value(row, path, field.type, projected=not expands) for field, path in fields
+            field.name: _value(row, path, field.type, projected=projected is not None) for field, path in fields
         }}
         for record, _, _, payload in records
         for row in _payload_rows(key, dataset, record, payload, now, rule_airports)

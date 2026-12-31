@@ -99,11 +99,24 @@ def admits_record_date(integration, record, threshold):
     paths = RECORD_DATES.get(integration, {}).get(record.dataset)
     if paths == ():
         return True
-    payload = record.payload
+    payload = _record_date_payload(integration, record.dataset, record.payload, paths)
+    return record_in_window(payload, paths, threshold, observed=record.observed_at)
+
+
+def record_date_expired(integration, dataset, payload, threshold):
+    """Only an actual declared date can expire a stored observation."""
+    paths = record_date_paths(integration, dataset)
+    if not paths:
+        return False
+    payload = _record_date_payload(integration, dataset, payload, paths)
+    return not record_in_window(payload, paths, threshold, allow_unknown=True)
+
+
+def _record_date_payload(integration, dataset, payload, paths):
     if integration in ("quickbooks", "quickbooks_demo") and paths and isinstance(payload, dict):
-        if record.dataset != "exchangerate" and payload.get("Id") in (None, ""):
+        if dataset != "exchangerate" and payload.get("Id") in (None, ""):
             child = REGISTRY[integration]._wrapper_child(payload)
             if child is not None:
                 # The wrapper identity and source clock belong to the same child.
                 _, payload = child
-    return record_in_window(payload, paths, threshold, observed=record.observed_at)
+    return payload

@@ -826,6 +826,30 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
 .help-reference-links a:active, .help-target:active { background: var(--sel-bg); }
 .dictionary-index { overflow-wrap: anywhere; }
 
+/* Wiki Index document links */
+.wiki-document-list {
+  display: grid;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-x: auto;
+}
+
+.wiki-document-list > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  min-inline-size: min-content;
+}
+
+.wiki-document-list > li > a {
+  font-family: var(--font-console);
+  font-size: var(--type-24);
+  line-height: var(--leading-24);
+  min-inline-size: min-content;
+}
+
 .provenance-tag {
   --radius-provenance-tag: var(--r-0);
   display: inline-block;
@@ -892,6 +916,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   justify-self: center;
   font-size: calc(var(--type-14) * var(--stamp-scale));
   font-weight: 700;
+  /* Keep tabular advances subpixel-accurate at the scaled timestamp size. */
+  text-rendering: geometricPrecision;
 }
 
 .updated-stamp-commit {

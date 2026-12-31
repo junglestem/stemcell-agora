@@ -2,17 +2,14 @@
 {% block title %}Wiki Index · Agora{% endblock %}
 {% block content %}
 <h1>Wiki Index</h1>
-<div class="list-card"><div class="list-table">
-  <table aria-label="Wiki documents">
-    <thead><tr><th scope="col">Document</th><th scope="col">Updated</th></tr></thead>
-    <tbody>
-      {% for label, route, stamp in documents %}
-      <tr>
-        <th scope="row"><a href="{% url route %}">{{ label }}</a></th>
-        <td>{% include "core/updated_stamp.html" with stamp=stamp only %}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div></div>
+<div class="list-card">
+  <ul class="wiki-document-list" role="list" aria-label="Wiki documents">
+    {% for label, route, stamp in documents %}
+      <li>
+        {% include "core/updated_stamp.html" with stamp=stamp only %}
+        <a class="help-target" href="{% url route %}">{{ label }}</a>
+      </li>
+    {% endfor %}
+  </ul>
+</div>
 {% endblock %}

@@ -2,7 +2,7 @@
 
 **Summary**: ABOS stages source data in a rolling 12-month window, enforced at capture and by purge, and answers queries from that staged data by default — a query that explicitly asks beyond the window is routed to the source system itself.
 
-**Sources**: The normative standard is [Data retention and read routing — the rolling 12-month window](https://github.com/junglestem/jstem-devops/blob/main/docs/standards/data-retention-and-read-routing.md) in jstem-devops (STD-DATA-08, STD-DATA-09, STD-DATA-10), owner-ruled 2026-12-30. Decision records: [jstem-devops #198](https://github.com/junglestem/jstem-devops/issues/198) (retention) and [jstem-devops #185](https://github.com/junglestem/jstem-devops/issues/185) (routing). This page states the doctrine for ABOS readers; where this page and the standard differ, the standard governs.
+**Sources**: The standard is documented in open jstem-devops PR #201, [Data retention and read routing — the rolling 12-month window](https://github.com/junglestem/jstem-devops/pull/201) (STD-DATA-08, STD-DATA-09, STD-DATA-10), ruled 2026-12-30. Decision records: [jstem-devops #198](https://github.com/junglestem/jstem-devops/issues/198) (retention) and [jstem-devops #185](https://github.com/junglestem/jstem-devops/issues/185) (routing). This page states the doctrine for ABOS readers; where this page and the standard differ, the standard governs.
 
 **Last updated**: 2026-12-30
 
@@ -25,13 +25,13 @@ Year-over-year questions are not answered from the shed — the data is not ther
 
 The barrier is **B = today (UTC) minus 12 calendar months** — calendar months, not 365 days, with month-end subtraction clamped to the last valid day of the target month.
 
-The window is half-open, **[B, ∞)**: a record is in the window when its declared date is on or after B. B itself is the oldest staged day. The collector's capture gate, the purge, and the query router all compute B from one shared function in the code, so the three can never disagree about the edge.
+The window is half-open, **[B, ∞)**: a record is in the window when its declared date is on or after B. B itself is the oldest staged day. The collector's capture gate, the purge, and the query router must all compute B using one shared function so they agree on the boundary.
 
 ## Read routing
 
 Queries in Analytics are answered from the shed by default, across the rolling 12-month history.
 
-A query with an explicit end date that asks for any date **before B** is routed to a direct poll of the source API instead, and answered from the source. One query takes one route, never a split. Data on or after B always comes from the shed; data before B is never in the shed and is reachable only through this bypass — every date has exactly one route, with no hole and no overlap.
+Each date belongs to one territory. The shed stores and serves dates on or after B, including B itself. Dates before B are reachable only through the source API bypass. Each query is answered wholly from one route. A query that asks for any date **before B** routes wholly to the source API, including a range that also contains dates on or after B.
 
 Bypass answers are never staged: the poll leaves nothing in the shed, and the front door is unchanged. A bypass answer states its source and its as-of plainly. Freshness is shown everywhere as the data's age or as-of time, never as a "stale" verdict. Where a source API cannot serve a date-bounded query, that is reported plainly. A bypass poll takes longer than a shed answer; a longer timeout for this route is under consideration, governed by the same barrier.
 

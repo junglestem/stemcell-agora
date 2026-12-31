@@ -27,8 +27,11 @@ def withholds_empty_object(payload):
 
     stat_dpi and stat_sitedpi left the exclusion list when their typed reads
     started staging detail rows. The poller does not settle ``{}`` for those
-    reads: an empty object becomes an empty observation. This predicate is the
-    guard that a fixture still staging ``{}`` stays withheld.
+    reads: an empty object becomes an empty observation. A current fact that
+    is still ``{}``, or a report row that is only rollout identity, stays in
+    place because that observation is a different dataset. The composer page
+    drops a row with no typed scalar before it counts. This predicate remains
+    the fixture check that ``{}`` itself is not detail.
     """
     return payload == {}
 

@@ -351,7 +351,7 @@ def moab_website_history(*, sites, since, grants, select, keys, payload_needed, 
     return [values for _, _, count, *values in fetched if count is not None], total or 0, (observed, staged)
 
 
-def moab_staged_facts(*, integration, dataset, domain, grants, fields=None):
+def moab_staged_facts(*, integration, dataset, domain, grants, fields=None, require_any=None):
     """Read the latest settled observation of each source record in scope.
 
     Current rows come from ``v_shared_current_facts`` (per-source-record pointers
@@ -360,26 +360,42 @@ def moab_staged_facts(*, integration, dataset, domain, grants, fields=None):
     """
     records, _, _ = moab_staged_page(
         integration=integration, dataset=dataset, domain=domain, grants=grants, fields=fields,
+        require_any=require_any,
     )
     return records
 
 
-def moab_staged_page(*, integration, dataset, domain, grants, fields=None, limit=None):
+def moab_staged_page(*, integration, dataset, domain, grants, fields=None, limit=None, require_any=None):
     if "moab_ro" not in connections or not (nodes := _fact_read_nodes(grants)):
         return [], 0, None
     # Untagged GitHub facts predate wide intake and passed the old intake gate.
     accounts = _github_read_accounts() if integration == "github" else []
+    # A typed-detail read names the scalars a row must have one of. The predicate
+    # sits in ``visible``, so the window count and the LIMIT both ignore a row
+    # that has none of them.
+    detail = sql.SQL("")
+    params = [integration, dataset, sorted(nodes), accounts, accounts]
+    if require_any:
+        detail = sql.SQL("""
+                  AND EXISTS (
+                    SELECT 1 FROM unnest(%s::text[]) AS required(key)
+                    WHERE jsonb_typeof(payload #> string_to_array(required.key, '.'))
+                          IN ('string', 'number', 'boolean')
+                  )""")
+        params.append(list(require_any))
+    params.extend((domain, limit))
     with transaction.atomic(using="moab_ro"), connections["moab_ro"].cursor() as cursor:
         _bind_department_grants(cursor, grants)
         started = time.monotonic()
         cursor.execute(sql.SQL("""
             WITH visible AS NOT MATERIALIZED (
-                SELECT endpoint_id, source_record, observed_at, staged_at, {} AS projected, rbac_domain
+                SELECT endpoint_id, source_record, observed_at, staged_at, {projection} AS projected, rbac_domain
                 FROM public.v_shared_current_facts
                 WHERE integration_key = %s AND dataset = %s
                   AND org_node_id = ANY(%s::uuid[])
                   AND (cardinality(%s::text[]) = 0 OR payload->>'_collector_account' IS NULL
                        OR payload->>'_collector_account' = ANY(%s::text[]))
+                  {detail}
             ), chosen_domain AS (
                 SELECT rbac_domain FROM visible
                 ORDER BY (rbac_domain = %s) DESC, endpoint_id, source_record
@@ -394,7 +410,7 @@ def moab_staged_page(*, integration, dataset, domain, grants, fields=None, limit
             SELECT source_record, observed_at, staged_at, projected, total, newest_stage
             FROM page
             ORDER BY endpoint_id, source_record
-        """).format(_fact_projection(fields)), (integration, dataset, sorted(nodes), accounts, accounts, domain, limit))
+        """).format(projection=_fact_projection(fields), detail=detail), params)
         fetched = cursor.fetchall()
         latency_ms = int((time.monotonic() - started) * 1000)
     note_staged_read(integration, latency_ms)

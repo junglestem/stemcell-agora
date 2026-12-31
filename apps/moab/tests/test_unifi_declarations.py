@@ -8,7 +8,7 @@ from apps.commondata.tests.unifi_typed_fixtures import (
 )
 from apps.moab.read_models.exposure import EXCLUSIONS, exposure_problems, withholds_empty_object
 from apps.moab.read_models.staged import (
-    PROJECTIONS, SURFACES, _UNIFI_REPORT_SERIES, _fields, _payload_rows, _value,
+    PROJECTIONS, SURFACES, _UNIFI_REPORT_SERIES, _UNIFI_TYPED_DETAIL, _fields, _payload_rows, _value,
 )
 
 
@@ -126,3 +126,12 @@ class UniFiDeclarationTests(SimpleTestCase):
         self.assertIn("stat_sitedpi", exposed)
         self.assertTrue(held.isdisjoint(exposed))
         self.assertEqual(exposure_problems(), [])
+
+    def test_typed_detail_page_is_dpi_and_the_twelve_reports(self):
+        """Client reports stay on GET, so a bare identity row there is not this filter."""
+        expected = {"stat_dpi", "stat_sitedpi"}
+        for period in REPORT_PERIODS:
+            for scope in REPORT_SERIES_SCOPES:
+                expected.add(f"stat_report_{period}.{scope}")
+        self.assertEqual(_UNIFI_TYPED_DETAIL, expected)
+        self.assertNotIn("stat_report_hourly.user", _UNIFI_TYPED_DETAIL)

@@ -503,12 +503,10 @@ class IntakeHttpTests(TestCase):
         self.assertNotContains(removed, "Question removed.")
         self.assertFalse(Question.objects.filter(pk=question.id).exists())
         self.assertContains(removed, "Removed question.")
-        undo = self.client.session["intake_removal"]["key"]
-        restored = self.hx(record, "remove", self.snapshot(record, undo=undo), "intake-questions")
-        self.assertEqual(restored.status_code, 200)
-        question.refresh_from_db()
-        self.assertEqual(question.prompt, "Who bought books?")
-        self.assertEqual(question.desired_response, "A short list\nof names.")
+        self.assertNotContains(removed, "abos-undo-toast")
+        readded = self.hx(record, "add", self.snapshot(record, kind="question", integration=str(integration.id)), "intake-questions")
+        self.assertEqual(readded.status_code, 200)
+        self.assertEqual(integration.questions.count(), 10)
 
         dept = self.hx(record, "add", self.snapshot(record, kind="department", department_name="Warehouse"), "intake-departments")
         self.assertNotContains(dept, "Department added.")

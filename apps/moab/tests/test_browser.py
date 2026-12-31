@@ -424,7 +424,12 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 {"id": pin.pk, "title": pin.title, "sources": pin.sources, "state": "ready"} for pin in pins
             ])
             check_icons()
+            removed = page.locator(f'#pinned-views [data-key="{pins[0].pk}"]')
+            removed.locator(".view-x").click()
+            expect(removed).to_have_count(0)
+            expect(page.locator(".abos-undo-toast")).to_have_count(0)
             browser.close()
+        self.assertFalse(Pin.objects.filter(pk=pins[0].pk).exists())
 
     def test_analytics_arrows_follow_scope_and_recall_submitted_questions(self):
         from playwright.sync_api import expect, sync_playwright

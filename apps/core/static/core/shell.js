@@ -309,11 +309,6 @@
         else noteOn(form, "The change was not saved.");
         return;
       }
-      const undo = posted.page.querySelector("form.abos-undo-toast");
-      if (undo) {
-        document.querySelector("body > form.abos-undo-toast")?.remove();
-        document.body.append(undo);
-      }
       const section = posted.page.getElementById(sectionId);
       const closeAfter = !section && (posted.page.querySelector("[data-close-shell-detail]") ||
         posted.page.getElementById(resultsId));

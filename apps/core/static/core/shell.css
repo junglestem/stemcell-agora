@@ -367,18 +367,6 @@
 }
 .abos-delete-dialog form { display: flex; justify-content: end; gap: .5rem; }
 .abos-delete-dialog::backdrop { background: rgb(0 0 0 / .45); }
-.abos-undo-toast {
-  position: fixed;
-  inset: auto 1rem 1rem auto;
-  z-index: 100;
-  display: flex;
-  align-items: center;
-  gap: .75rem;
-  padding: .75rem;
-  background: var(--panel);
-  color: var(--text);
-  box-shadow: var(--shadow-dialog);
-}
 /* The detail page keeps the wide watched-sites table. The sidecar mounts that same section and shows the compact list. */
 .partner-detail {
   display: flex;

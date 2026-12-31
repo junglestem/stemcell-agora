@@ -223,7 +223,6 @@ class ComposerModelTests(TestCase):
             blocked = self.client.post(self.url, {"action": "remove", "model": NEW})
         self.assertEqual(self._row_phrase(fallback, NEW), f"{total} integrations")
         self.assertContains(blocked, f"This model is selected by {total} integrations.", status_code=400)
-        pair = _pair(NEW)
         removed = self.client.post(self.url, {"action": "remove", "model": NEW})
         self.assertRedirects(removed, self.url)
         self.assertIsNone(_pair(NEW))
@@ -233,11 +232,9 @@ class ComposerModelTests(TestCase):
             "That model is not registered.", status_code=400,
         )
         self.assertTrue(AuditEntry.objects.filter(action="composer_model.remove", before__model=NEW).exists())
-        undo = self.client.session["composer_model_undo"]["token"]
-        self.catalog_error = requests.ConnectionError("catalog-offline")
-        restored = self.client.post(self.url, {"action": "undo_remove", "undo": undo})
-        self.assertEqual(restored.status_code, 302)
-        self.assertEqual(_pair(NEW), pair)
+        self.assertNotContains(self.client.get(self.url), "abos-undo-toast")
+        self.assertEqual(self.client.post(self.url, {"action": "undo_remove"}).status_code, 404)
+        self.assertIsNone(_pair(NEW))
 
         self.assertEqual(_pair(SONNET), CANDIDATES[0].pair())
 

@@ -1,4 +1,4 @@
-{% load static core_tags %}<!doctype html>
+{% load static %}<!doctype html>
 <html lang="en" data-palette="{{ tenant_palette|default:'junglestem' }}"{% if tenant_logo_palette %} data-logo-palette="1"{% endif %}{% if logo_theme_label %} data-logo-theme="1"{% endif %}{% if theme_locked_default %} data-theme-lock="default"{% endif %}>
 <head>
   <meta charset="utf-8">
@@ -39,7 +39,5 @@
   </div>
   {% endblock %}
   {% if chrome_user %}<script src="{% static 'core/dropdown.js' %}" defer></script><script src="{% static 'core/shell.js' %}" defer></script>{% endif %}
-  {% take_removal_undo as undo_action %}
-  {% include "core/undo_toast.html" %}
 </body>
 </html>

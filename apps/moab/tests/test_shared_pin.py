@@ -150,9 +150,9 @@ class SharedPinTests(TestCase):
         remove = reverse("shell:pin_remove", args=[self.pin.pk])
         response = self.owner_client.post(remove)
         self.assertEqual(response.status_code, 200)
-        restored = self.owner_client.post(remove, {"undo": response.json()["undo"]}, content_type="application/json")
-        self.assertEqual(restored.status_code, 200)
-        self.pin.refresh_from_db()
+        self.assertNotIn("undo", response.json())
+        self.assertNotIn(self.pin.pk, [pin["id"] for pin in response.json()["pins"]])
+        self.assertFalse(type(self.pin).objects.filter(pk=self.pin.pk).exists())
         self.assertEqual(self.anonymous.get(path).status_code, 404)
         self.assertTrue(access.AuditEntry.objects.filter(action="pinned_view_share.revoke", actor=self.owner).exists())
 

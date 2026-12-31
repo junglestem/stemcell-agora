@@ -1,4 +1,5 @@
 {% extends "console/base.html" %}
+{% load i18n %}
 {% block title %}{{ person.name }} · {{ tenant.name }}{% endblock %}
 {% block content %}
 <p class="crumbs"><a href="{% url 'console:people' %}">People</a></p>
@@ -8,7 +9,7 @@
 <div id="grants-panel">{% include "console/_grants_panel.html" %}</div>
 {% if can_remove %}
 <h2>Membership</h2>
-<form method="post" action="{% url 'console:member_remove' person.pk %}">{% csrf_token %}{% include "core/remove_button.html" with object_name=person.name only %}</form>
+<form method="post" action="{% url 'console:member_remove' person.pk %}">{% csrf_token %}{% blocktranslate with name=person.name organization=tenant.name asvar consequence %}This ends {{ name }}’s membership in {{ organization }} and revokes their access.{% endblocktranslate %}{% blocktranslate with name=person.name asvar membership_name %}membership for {{ name }}{% endblocktranslate %}{% include "core/delete_button.html" with object_name=person.name dialog_name=membership_name kind="membership" consequence=consequence only %}</form>
 <p class="muted">Removing them also removes their access here. Their account is not deleted.</p>
 {% endif %}
 {% if can_deactivate %}

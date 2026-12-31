@@ -680,9 +680,9 @@ class PartnerIntegrationTests(TestCase):
                 elif data["action"] in {"save", "disable"}:
                     self.assertContains(saved, f'aria-checked="{str(data["action"] == "save").lower()}"')
 
-        undo = self.client.session["watched_site_undo"]["token"]
-        restored = self.client.post(self.detail("websites"), {"action": "restore_site", "undo": undo}, **options)
-        self.assertContains(restored, 'id="websites" hx-swap-oob="outerHTML"')
+                elif data["action"] == "remove_site":
+                    self.assertNotContains(saved, "abos-undo-toast")
+
         rejected = self.client.post(self.detail("github"), {
             "action": "set_request_budget", "request_budget": "0",
         }, HTTP_HX_REQUEST="true", **options)
@@ -1139,7 +1139,7 @@ class PartnerIntegrationTests(TestCase):
 
         removed = self.client.post(detail, {"action": "remove_site", "slug": "junglestem-com"})
         self.assertEqual(removed.status_code, 302)
-        self.assertContains(self.client.get(detail), "Removed junglestem.com from watched sites.")
+        self.assertNotContains(self.client.get(detail), "Removed junglestem.com from watched sites.")
         document, enabled = self._websites_row()
         self.assertFalse(any(row["slug"] == "junglestem-com" for row in document["sites"]))
         self.assertFalse(enabled)
@@ -1160,12 +1160,9 @@ class PartnerIntegrationTests(TestCase):
         document, _enabled = self._websites_row()
         self.assertFalse(any(row["slug"] == "junglestem-com" for row in document["sites"]))
         self.assertTrue(any(row["slug"] == "example-shop-test" for row in document["sites"]))
-        undo = self.client.session["watched_site_undo"]["token"]
-        restored = self.client.post(detail, {"action": "restore_site", "undo": undo})
-        self.assertEqual(restored.status_code, 302)
+        self.assertEqual(self.client.post(detail, {"action": "restore_site"}).status_code, 404)
         document, _enabled = self._websites_row()
-        self.assertEqual(document["sites"][:-1], seed_rows())
-
+        self.assertEqual(document["sites"][:-1], [row for row in seed_rows() if row["slug"] != "junglestem-com"])
 
     def test_a_watched_site_change_is_owner_only_and_rejects_a_bad_url(self):
         call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())

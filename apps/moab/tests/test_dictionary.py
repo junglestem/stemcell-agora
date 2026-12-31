@@ -1,3 +1,5 @@
+import re
+from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,6 +11,7 @@ from django.test.utils import CaptureQueriesContext
 from lxml import html
 
 from apps.accounts import services as accounts
+from apps.core.guides import schema_dictionary
 from apps.moab import integrations
 from apps.moab.integrations.schema import Origin, OriginKind
 from apps.moab.read_models import staged
@@ -204,6 +207,74 @@ class WikiTests(TestCase):
                     self.assertIn("no-store", page["Cache-Control"])
                     self.assertFalse(any("staged_fact" in q["sql"] or "observation" in q["sql"] for q in queries))
         forbidden.assert_not_called()
+
+    def test_schema_diagram_matches_registry_and_text_relationships(self):
+        self.client.force_login(self.owner)
+        url = self.pages["Schema"]
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        page = html.fromstring(response.content)
+        abos, integration = page.xpath("//main/section")
+        self.assertEqual(abos.findtext("h2"), "Agora Business Operating System (ABOS)")
+        self.assertEqual(integration.findtext("h2"), "Application Integrations")
+        region, first_text_section = abos[1:3]
+        diagram, = region.xpath('./svg[@class="schema-diagram-canvas"]')
+        self.assertIsNotNone(first_text_section.find("h3"))
+        self.assertFalse(integration.xpath('.//svg[@class="schema-diagram-canvas"]'))
+        self.assertFalse(page.xpath("//main//*[@download]"))
+        self.assertNotIn("Content-Disposition", response)
+
+        registry = {row["label"]: row for row in schema_dictionary(documentation=True)}
+        self.assertEqual(diagram.xpath(".//*[@data-model]/@data-model"), list(registry))
+        for box in diagram.xpath(".//*[@data-model]"):
+            label = box.get("data-model")
+            expected = [label]
+            for field in registry[label]["fields"]:
+                expected.extend((
+                    field["name"], field["kind"],
+                    " ".join(key for key, applies in (
+                        ("PK", field["primary_key"]),
+                        ("FK", field["kind"] in ("ForeignKey", "OneToOneField")),
+                    ) if applies),
+                ))
+            self.assertEqual([text.text or "" for text in box.findall("text")], expected)
+
+        connectors = diagram.xpath(".//*[@data-kind]")
+        rendered = [
+            (edge.get("data-source"), edge.get("data-target"), edge.findtext("text"))
+            for edge in connectors
+        ]
+        expected_edges = [
+            (f"{label}.{field['name']}", ".".join(filter(None, (field["related"], field["target_field"]))),
+             field["kind"])
+            for label, row in registry.items() for field in row["fields"]
+            if field["related"] in registry
+        ]
+        self.assertEqual(rendered, list(dict.fromkeys(expected_edges)))
+        for connector in connectors:
+            model, field_name = connector.get("data-source").rsplit(".", 1)
+            field = next(field for field in registry[model]["fields"] if field["name"] == field_name)
+            self.assertEqual(connector.get("data-kind"), field["kind"])
+            path = connector.find("path")
+            if field["kind"] == "ManyToManyField":
+                start, end = "zero-many", "zero-many"
+            else:
+                start = "zero-one" if field["unique"] else "zero-many"
+                end = "zero-one" if field["null"] else "one"
+            self.assertEqual(path.get("marker-start"), f"url(#schema-diagram-{start})")
+            self.assertEqual(path.get("marker-end"), f"url(#schema-diagram-{end})")
+        text_edges = [
+            (link["source"], link["target"], link["kind"])
+            for section in response.context["sections"][0]["sections"]
+            for entry in section["entries"] for link in entry["links"]
+        ]
+        self.assertEqual(Counter(rendered), Counter(text_edges))
+        self.assertEqual(Counter(kind for _, _, kind in rendered), Counter(kind for _, _, kind in text_edges))
+
+        svg_markup = re.compile(rb'<svg[^>]+aria-labelledby="schema-diagram-title.*?</svg>', re.S)
+        self.assertEqual(svg_markup.search(response.content)[0], svg_markup.search(self.client.get(url).content)[0])
+        self.client.force_login(self.viewer)
+        self.assertEqual(self.client.get(url).status_code, 404)
 
     def test_catalog_groups_include_every_integration_in_stable_display_order(self):
         catalog = sorted(deployment_dictionary_catalog(), key=lambda item: item.display_name.casefold())

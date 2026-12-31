@@ -15,7 +15,8 @@
 {% if group.sections %}
 <section>
   <h2>{{ group.label }}</h2>
-{% for section in group.sections %}
+{% if group.diagram %}  {% include "core/schema_diagram.html" with diagram=group.diagram only %}
+{% endif %}{% for section in group.sections %}
 <section>
   <h3>{{ section.label }}</h3>
   {% if section.description %}<p>{{ section.description }}</p>{% endif %}

@@ -8,6 +8,8 @@ import xml.etree.ElementTree as ET
 
 from django.apps import apps
 
+from .schema_diagram import layout_schema_diagram
+
 BPMN = "http://www.omg.org/spec/BPMN/20100524/MODEL"
 NS = {"bpmn": BPMN}
 STEP_KINDS = {
@@ -49,6 +51,8 @@ def schema_dictionary(*, documentation=False):
                 "null": bool(getattr(field, "null", False)),
                 **({"key": ("abos", model._meta.label, field.name),
                     "description": field.help_text,
+                    "primary_key": field.primary_key,
+                    "unique": field.unique,
                     "target_field": getattr(getattr(field, "target_field", None), "name", "")
                     if related is not None and not field.many_to_many else ""} if documentation else {}),
             })
@@ -180,7 +184,7 @@ def schema_sections(integrations):
     """Build groups and directed edges from the declarations in each namespace."""
     product = schema_dictionary(documentation=True)
     models = {
-        ("abos", row["label"]): {"label": row["label"], "description": row["name"]}
+        ("abos", row["label"]): {"label": row["label"], "description": row["name"], "fields": row["fields"]}
         for row in product
     }
     endpoints = dict(models)
@@ -194,12 +198,14 @@ def schema_sections(integrations):
                 if field["target_field"]:
                     target += (field["target_field"],)
                 edges.append((key, target, field["kind"], field["description"]))
+    # The text and diagram share these edges, including the documented endpoint boundary.
+    abos_edges = [edge for edge in dict.fromkeys(edges) if edge[1] in endpoints]
     abos_sections = []
     for app_label in dict.fromkeys(key[1].split(".", 1)[0] for key in models):
         entries = {key: entry for key, entry in models.items() if key[1].startswith(app_label + ".")}
         abos_sections.append({
             "label": apps.get_app_config(app_label).verbose_name,
-            "entries": _schema_entries(entries, endpoints, edges),
+            "entries": _schema_entries(entries, endpoints, abos_edges),
         })
     sections = []
     for integration in integrations:
@@ -224,14 +230,17 @@ def schema_sections(integrations):
             "key": integration.key,
             "label": integration.display_name,
             "description": integration.description if entries else "",
-            "entries": _schema_entries(entries, endpoints, edges),
+            "entries": _schema_entries(entries, endpoints, dict.fromkeys(edges)),
         })
-    return _catalog_groups(abos_sections, sections)
+    groups = _catalog_groups(abos_sections, sections)
+    if abos_sections:
+        groups[0]["diagram"] = layout_schema_diagram(abos_sections, abos_edges)
+    return groups
 
 
 def _schema_entries(entries, endpoints, edges):
     by_entity = {key: [] for key in entries}
-    for source, target, kind, description in dict.fromkeys(edges):
+    for source, target, kind, description in edges:
         entity_key = source[:2] if source[0] == "abos" else source[:3]
         if entity_key not in by_entity or source not in endpoints or target not in endpoints:
             continue

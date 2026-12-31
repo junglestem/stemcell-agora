@@ -238,9 +238,28 @@
       remove.title = `Remove ${name}`;
       remove.setAttribute("aria-label", remove.title);
       remove.addEventListener("click", () => {
+        const { parent, index } = entry;
+        const list = siblings(entry);
+        const position = Array.isArray(list) ? list.indexOf(node) : null;
         detach(entry);
-        selected = entry.parent;
+        selected = parent;
         changed(true);
+        window.abosUndo(`Removed ${name} from the dashboard.`, () => {
+          const destination = parent.args[index];
+          if (!walk(root).some((item) => item.node === parent)) throw new Error("The parent component was removed");
+          if (Array.isArray(destination)) {
+            const singleton = node.name === "FilterBar" || node.name === "Kpis";
+            if ((parent.name === "Card" && destination.length) || (singleton && destination.some((item) => item.name === node.name))) {
+              throw new Error("A replacement component already occupies this position");
+            }
+            destination.splice(position, 0, node);
+          } else {
+            if (destination) throw new Error("A replacement component already occupies this position");
+            parent.args[index] = node;
+          }
+          selected = node;
+          changed(true);
+        }, dialog);
       });
       inspector.append(remove);
     }

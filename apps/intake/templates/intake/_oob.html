@@ -1,3 +1,14 @@
 <div id="intake-status" role="status" hx-swap-oob="outerHTML">{% include "intake/_status_body.html" %}</div>
 <input id="intake-revision" name="revision" type="hidden" value="{{ revision }}" hx-swap-oob="true">
 {% include "intake/_progress.html" with segment_links=True oob=True %}
+
+<div id="intake-undo" hx-swap-oob="outerHTML">
+  {% if intake_undo %}
+  <div class="abos-undo-toast">
+    <span role="status">{{ intake_undo.statement }}</span>
+    <button type="button" data-mutate hx-post="{% url 'intake:remove' token %}"
+            hx-include="#intake-form" hx-target="#intake-{{ wizard_step }}" hx-swap="outerHTML"
+            hx-disabled-elt="this" hx-vals='{"undo": "{{ intake_undo.key }}"}'>Undo</button>
+  </div>
+  {% endif %}
+</div>

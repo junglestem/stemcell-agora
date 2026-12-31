@@ -66,8 +66,19 @@
     const item = sources().find((source) => source.dataset.key === li.dataset.key);
     const at = Array.from(stack.children).indexOf(li);
     if (item) {
+      const key = li.dataset.key;
+      const name = item.querySelector(".src-label").textContent;
       item.setAttribute("aria-pressed", "false");
       save();
+      window.abosUndo(`Removed ${name} from the selection.`, () => {
+        const available = sources().find((source) => source.dataset.key === key && ready(source));
+        const cap = window.MoabSelection.cap();
+        if (!available || (!on(available) && cap && sources().filter((source) => ready(source) && on(source)).length >= cap)) {
+          throw new Error("The selection cannot be restored");
+        }
+        available.setAttribute("aria-pressed", "true");
+        save();
+      });
     }
     const next = stack.children[Math.min(at, stack.children.length - 1)], where = next?.querySelector(".ctx-x") || document.getElementById("question");
     if (where && where.focus) where.focus();  // the keyboard stays in the stack, or goes back to the question box when it is empty

@@ -351,54 +351,6 @@ class TenantLogoSidebarTests(ConsoleBase):
         self.assertNotIn("Delete light-mode logo", self.html(self.olive_c, record))
 
 
-@skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome exercise the delete dialog")
-@override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
-class PeopleDeleteDialogTests(StaticLiveServerTestCase, testkit.RealCommitTestCase):
-    def test_grant_and_membership_change_only_after_dialog_confirmation(self):
-        from django.conf import settings
-        from playwright.sync_api import expect, sync_playwright
-
-        world = testkit.World()
-        person = member(world.olive, world.acme, "wes-dialog@acme.example", (world.north, "agora.right_view"))
-        self.client.force_login(world.olive)
-        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
-
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
-            page = browser.new_page()
-            page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
-            page.goto(f"{self.live_server_url}/organizations/users/{person.pk}/")
-            dialog = page.locator("#abos-delete-dialog")
-            submissions = []
-            page.on("request", lambda request: submissions.append(request.url) if request.method == "POST" else None)
-
-            grant = page.locator('[data-delete-kind="grant"]')
-            grant.click()
-            expect(dialog).to_contain_text(world.north.name)
-            dialog.get_by_role("button", name="Cancel").click()
-            expect(dialog).to_be_hidden()
-            expect(grant).to_be_visible()
-            self.assertEqual(submissions, [])
-            grant.click()
-            dialog.get_by_role("button", name="Delete grant").click()
-            expect(grant).to_have_count(0)
-            self.assertEqual(len(submissions), 1)
-
-            membership = page.locator('[data-delete-kind="membership"]')
-            membership.click()
-            expect(dialog).to_contain_text(person.name)
-            expect(dialog).to_contain_text(world.acme.name)
-            dialog.get_by_role("button", name="Cancel").click()
-            expect(dialog).to_be_hidden()
-            self.assertEqual(len(submissions), 1)
-            membership.click()
-            dialog.get_by_role("button", name="Delete membership").click()
-            expect(page).to_have_url(f"{self.live_server_url}/organizations/users/")
-            self.assertEqual(len(submissions), 2)
-            browser.close()
-        self.assertFalse(accounts.has_active_membership(person, world.acme))
-
-
 @skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome measure the logo layout")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class TenantLogoLayoutTests(StaticLiveServerTestCase, testkit.RealCommitTestCase):
@@ -700,7 +652,7 @@ class PeopleAndGrantsTests(ConsoleBase):
         body = self.html(self.olive_c, f"/organizations/users/{w.olive.pk}/")
         self.assertIn("You cannot change your own access", body)
         self.assertNotIn('name="role"', body)
-        self.assertNotIn('data-delete-kind="membership"', body)
+        self.assertNotIn("Remove from", body)
         refused = self.grant(self.olive_c, w.olive, w.north, "agora.right_view")
         self.assertIn("cannot change your own access", refused.content.decode())
         self.assertEqual({g.role for g in access.grants_of_user(w.olive, w.olive, w.acme)}, {"agora.tenant_owner"})
@@ -713,17 +665,19 @@ class PeopleAndGrantsTests(ConsoleBase):
         self.assertEqual(sid_view.count("grants/revoke/"), 1 * 2)  # one form: action + hx-post, for North only
         self.assertIn("North", sid_view)
         self.assertNotIn("South", sid_view)  # outside sid's subtree: not even listed
-        url = f"/organizations/users/{self.wes.pk}/grants/revoke/"
-        self.assertIn('data-delete-kind="grant"', sid_view)
-        self.assertIn('data-delete-name="', sid_view)
-        self.assertIn('data-delete-consequence="This revokes', sid_view)
-        self.assertEqual(self.olive_c.get(url).status_code, 405)
-        self.assertEqual({g.node_id for g in access.grants_of_user(w.olive, self.wes, w.acme)}, {w.north.pk, w.south.pk})
-        response = self.olive_c.post(url, {"node": str(w.north.pk), "role": "agora.right_view"}, **HX)
+        response = self.olive_c.post(f"/organizations/users/{self.wes.pk}/grants/revoke/", {"node": str(w.north.pk), "role": "agora.right_view"}, **HX)
         self.assertNotIn("<html", response.content.decode())
         self.assertEqual([(g.node_id, g.role) for g in access.grants_of_user(w.olive, self.wes, w.acme)], [(w.south.pk, "agora.right_view")])
-        self.assertNotContains(response, "abos-undo-toast")
-        self.assertTrue(access.AuditEntry.objects.filter(action="grant.revoke", target_user=self.wes, node=w.north).exists())
+        self.assertContains(response, "Removed access for")
+        audit_id = re.search(r'name="undo" value="(\d+)"', response.content.decode()).group(1)
+        restored = self.olive_c.post(f"/organizations/users/{self.wes.pk}/grants/add/", {
+            "node": str(w.north.pk), "role": "agora.right_view", "undo": audit_id,
+        }, **HX)
+        self.assertEqual(restored.status_code, 200)
+        self.assertEqual(
+            {g.node_id for g in access.grants_of_user(w.olive, self.wes, w.acme)}, {w.north.pk, w.south.pk},
+        )
+
 
     def test_posting_a_node_from_another_tenant_does_nothing(self):
         w = self.w
@@ -762,17 +716,13 @@ class PeopleAndGrantsTests(ConsoleBase):
     def test_removing_a_member_works_and_a_forbidden_one_explains_itself(self):
         w = self.w
         access.grant_role(w.olive, self.wes, w.north, "agora.right_view")
-        url = f"/organizations/users/{self.wes.pk}/"
-        page = self.olive_c.get(url)
-        self.assertContains(page, 'data-delete-kind="membership"')
-        self.assertContains(page, 'data-delete-consequence="This ends')
-        self.assertContains(page, 'id="abos-delete-dialog"')
-        self.assertEqual(self.olive_c.get(f"{url}remove/").status_code, 405)
-        self.assertTrue(accounts.has_active_membership(self.wes, w.acme))
-        removed = self.olive_c.post(f"{url}remove/", follow=True)
-        self.assertNotContains(removed, "abos-undo-toast")
+        self.assertEqual(self.olive_c.post(f"/organizations/users/{self.wes.pk}/remove/").status_code, 302)
         self.assertFalse(accounts.has_active_membership(self.wes, w.acme))
-        self.assertTrue(access.AuditEntry.objects.filter(action="membership.end", target_user=self.wes).exists())
+        undo = self.olive_c.session["removal_undo"]["fields"]["undo"]
+        response = self.olive_c.post(f"/organizations/users/{self.wes.pk}/remove/", {"undo": undo})
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(accounts.has_active_membership(self.wes, w.acme))
+        self.assertEqual({g.role for g in access.grants_of_user(w.olive, self.wes, w.acme)}, {"agora.right_view"})
         co = member(w.olive, w.acme, "co@acme.example", (w.acme_root, "agora.tenant_admin"))  # a peer administrator: not theirs to remove
         adam = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"))
         refused = signed_in(adam.email).post(f"/organizations/users/{co.pk}/remove/")

@@ -56,6 +56,13 @@
     render(result.data.pins || []);
     const affected = [...controls].filter((control) => String(control.id) === String(id));
     for (const control of affected) control.set(null);
+    const scope = document.getElementById("pinned-views")?.closest("dialog[open]");
+    window.abosUndo(`Removed ${result.data.title} from Pinned Views.`, async () => {
+      const restored = await send(`${pinsUrl}/${id}/remove`, { undo: result.data.undo });
+      if (!restored.ok) throw new Error("Could not restore the pin");
+      render(restored.data.pins || []);
+      for (const control of affected) control.set(id);
+    }, scope || document.body);
     return true;
   }
 

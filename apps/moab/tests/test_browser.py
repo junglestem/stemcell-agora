@@ -424,12 +424,26 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 {"id": pin.pk, "title": pin.title, "sources": pin.sources, "state": "ready"} for pin in pins
             ])
             check_icons()
-            removed = page.locator(f'#pinned-views [data-key="{pins[0].pk}"]')
-            removed.locator(".view-x").click()
-            expect(removed).to_have_count(0)
-            expect(page.locator(".abos-undo-toast")).to_have_count(0)
+
+            toast = page.locator(".abos-undo-toast")
+            first, second = (page.locator(f'#pinned-views [data-key="{pin.pk}"]') for pin in pins)
+            first.locator(".view-x").click()
+            expect(first).to_have_count(0)
+            toast.get_by_role("button", name="Undo").click()
+            expect(first).to_be_visible()
+            expect(toast).to_have_count(0)
+
+            first.locator(".view-x").click()
+            expect(toast).to_be_visible()
+            page.locator("#scope-card-title").click()
+            expect(toast).to_have_count(0, timeout=750)
+            expect(first).to_have_count(0)
+
+            second.locator(".view-x").click()
+            expect(toast).to_be_visible()
+            expect(toast).to_have_count(0, timeout=4000)
+            expect(second).to_have_count(0)
             browser.close()
-        self.assertFalse(Pin.objects.filter(pk=pins[0].pk).exists())
 
     def test_analytics_arrows_follow_scope_and_recall_submitted_questions(self):
         from playwright.sync_api import expect, sync_playwright

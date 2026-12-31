@@ -2,7 +2,8 @@
 import hashlib
 import json
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
+from secrets import token_urlsafe
 from time import perf_counter
 
 from django.core import signing
@@ -534,12 +535,37 @@ def pin_rename(request, pk):
 @require_POST
 def pin_remove(request, pk):
     sub = scope_for(request.user).owner_sub
+    undo = _body(request).get("undo")
+    removals = request.session.get("pin_removals", {})
+    if undo:
+        saved = removals.get(str(pk))
+        if not saved or saved["token"] != undo or saved["snapshot"]["owner_sub"] != sub:
+            raise Http404
+        snapshot = saved["snapshot"]
+        if timezone.now() - datetime.fromisoformat(saved["at"]) > timedelta(minutes=5):
+            raise Http404
+        created_at = snapshot["created_at"]
+        fields = {key: value for key, value in snapshot.items() if key != "created_at"}
+        try:
+            with transaction.atomic(using=router.db_for_write(Pin)):
+                restored = Pin.objects.create(**fields)
+                Pin.objects.filter(pk=restored.pk).update(created_at=created_at)
+        except IntegrityError:
+            return JsonResponse({"error": "That pin already exists."}, status=409)
+        del removals[str(pk)]
+        request.session["pin_removals"] = removals
+        return JsonResponse({"restored": pk, "pins": shelf(sub, request.user)})
     with transaction.atomic(using=router.db_for_write(Pin)):
         saved = _owned_pin(sub, pk, lock=True)
+        snapshot = {field.attname: getattr(saved, field.attname) for field in Pin._meta.concrete_fields}
+        snapshot["created_at"] = saved.created_at.isoformat()
         title = saved.title
         saved.delete()
     sharing.revoke_removed_pins(request.user, [pk])
-    return JsonResponse({"removed": pk, "title": title, "pins": shelf(sub, request.user)})
+    token = token_urlsafe(16)
+    removals[str(pk)] = {"token": token, "snapshot": snapshot, "at": timezone.now().isoformat()}
+    request.session["pin_removals"] = dict(list(removals.items())[-10:])
+    return JsonResponse({"removed": pk, "title": title, "undo": token, "pins": shelf(sub, request.user)})
 
 
 

@@ -1,4 +1,3 @@
-{% load i18n %}
 <div class="list-heading">
   <h2>Access</h2>
   {% if node_options %}<div class="list-actions"><a class="list-add" href="#grant-access">Grant access</a></div>{% endif %}
@@ -11,7 +10,7 @@
   <tr><th>Role</th><th>At</th><th></th></tr>
   {% for r in rows %}<tr>
     <td><span class="badge">{{ r.role_label }}</span></td><td>{{ r.grant.node.name }} <span class="muted">{{ r.grant.node.get_kind_display|lower }}{% if r.grant.node.kind == "site" and r.grant.node.parent.kind == "company" %}, {{ r.grant.node.parent.name }}{% endif %}</span></td>
-    <td>{% if r.can_revoke %}<form method="post" class="inline" action="{% url 'console:grant_revoke' person.pk %}" hx-post="{% url 'console:grant_revoke' person.pk %}" hx-target="#grants-panel" hx-swap="innerHTML">{% csrf_token %}<input type="hidden" name="node" value="{{ r.grant.node.pk }}"><input type="hidden" name="role" value="{{ r.grant.role }}">{% blocktranslate with name=person.name node=r.grant.node.name asvar consequence %}This revokes {{ name }}’s access from this grant at {{ node }}.{% endblocktranslate %}{% blocktranslate with role=r.role_label node=r.grant.node.name asvar grant_name %}{{ role }} grant at {{ node }}{% endblocktranslate %}{% include "core/delete_button.html" with object_name=r.role_label dialog_name=grant_name kind="grant" consequence=consequence only %}</form>{% endif %}</td>
+    <td>{% if r.can_revoke %}<form method="post" class="inline" action="{% url 'console:grant_revoke' person.pk %}" hx-post="{% url 'console:grant_revoke' person.pk %}" hx-target="#grants-panel" hx-swap="innerHTML">{% csrf_token %}<input type="hidden" name="node" value="{{ r.grant.node.pk }}"><input type="hidden" name="role" value="{{ r.grant.role }}">{% include "core/remove_button.html" with object_name=r.role_label only %}</form>{% endif %}</td>
   </tr>{% empty %}<tr><td class="empty-state-cell" colspan="3">{% if node_options and not is_owner and not is_self %}{% firstof "#grant-access" as empty_action %}{% endif %}
     {% include "core/empty_state.html" with icon="lock" heading="No access granted" body="Role grants for this member appear here." action_url=empty_action action_label="Grant access" only %}</td></tr>{% endfor %}
 </table>
@@ -51,3 +50,5 @@
 {% endif %}
 {% endfor %}
 {% endif %}
+
+{% include "core/undo_toast.html" with undo_action=grant_undo %}

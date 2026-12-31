@@ -35,11 +35,11 @@ class DittoCaptureTests(TestCase):
 
     def poll(self, payloads, *, partial=False, failed=False, keep=None):
         records = [
-            Record("state", key, payload, snapshot=key != "event", keep=keep)
+            Record("config", key, payload, snapshot=key != "event", keep=keep)
             for key, payload in payloads.items()
         ]
         outcome = Outcome(records, partial=partial, failed=failed, error_class="failed" if failed else None,
-                          complete_datasets={"state"} if "event" not in payloads else ())
+                          complete_datasets={"config"} if "event" not in payloads else ())
         registry = {"homeassistant": SimpleNamespace(poll=lambda *args, **kwargs: outcome)}
         self.assertTrue(cycle(
             connection, now=self.now, registry=registry, environ={"HOMEASSISTANT_TOKEN": "fixture"},
@@ -137,7 +137,7 @@ class DittoCaptureTests(TestCase):
         late_time = ditto_time - timedelta(minutes=1)
         self.sql("""
             INSERT INTO facts_fact (endpoint_id, source_record, observed_at, state, payload)
-            SELECT id, 'door', %s, 'settled', '{"value": 2}' FROM facts_endpoint WHERE dataset = 'state'
+            SELECT id, 'door', %s, 'settled', '{"value": 2}' FROM facts_endpoint WHERE dataset = 'config'
         """, (late_time,))
         self.assertEqual(self.views("history")[-1], ("door", ditto_time, {"value": 2}))
         self.assertEqual(self.views("current"), self.views("history")[-1:])
@@ -185,6 +185,11 @@ class UniFiDittoTests(TestCase):
                 ORDER BY observed_at
             """)
             self.assertEqual(cursor.fetchall(), [("", "switch"), ("ditto", None), ("", "renamed")])
+
+
+def _qbo_row(row, now):
+    stamp = now.replace(month=1, day=1, hour=0, minute=0, second=0)
+    return {"TxnDate": stamp.date().isoformat(), "MetaData": {"LastUpdatedTime": stamp.isoformat()}, **row}
 
 
 class QuickBooksDittoTests(TestCase):
@@ -311,7 +316,7 @@ class QuickBooksDittoTests(TestCase):
                     "Message": "QueryValidationError", "Detail": "not in this company", "code": "4001",
                 }], "type": "ValidationFault"}}, None
             if entity == "ExchangeRate":
-                page = [EXCHANGE_RATE_ROW] if start == 1 else []
+                page = [{**EXCHANGE_RATE_ROW, "AsOfDate": "2026-12-19"}] if start == 1 else []
             elif entity == "Customer":
                 page = self.customers[start - 1:start - 1 + quickbooks.PAGE_SIZE]
             elif entity == "Invoice":
@@ -320,9 +325,10 @@ class QuickBooksDittoTests(TestCase):
                 page = [{"Id": "class-1", "Name": "Ops"}] if start == 1 else []
             else:
                 page = [{"Id": entity}] if start == 1 else []
-            return 200, {"QueryResponse": {entity: page, "startPosition": start}}, None
+            return 200, {"QueryResponse": {entity: [_qbo_row(row, self.now) for row in page],
+                                           "startPosition": start}}, None
         if url.endswith("/companyinfo/1234"):
-            return 200, {"CompanyInfo": {"Id": "info-1", "CompanyName": "Fixture"}}, None
+            return 200, {"CompanyInfo": _qbo_row({"Id": "info-1", "CompanyName": "Fixture"}, self.now)}, None
         if url.endswith("/preferences"):
             return 200, {"Preferences": {"Id": "pref-1"}}, None
         raise AssertionError(url)
@@ -470,7 +476,7 @@ class QuickBooksShapeTests(TestCase):
                         "Detail": "QueryValidationError: Metadata not found for Entity: OtherName",
                         "code": "4001",
                     }], "type": "ValidationFault"}}, None
-                page = [self.othername] if start == 1 else []
+                page = [_qbo_row(self.othername, self.now)] if start == 1 else []
                 return 200, {"QueryResponse": {"OtherName": page, "startPosition": start}}, None
             if entity == "ExchangeRate":
                 begin = query.split("AsOfDate >= '", 1)[1].split("'", 1)[0]
@@ -481,10 +487,11 @@ class QuickBooksShapeTests(TestCase):
                 page = matched[start - 1:start - 1 + quickbooks.PAGE_SIZE]
                 return 200, {"QueryResponse": {"ExchangeRate": page, "startPosition": start}}, None
             page = [{"Id": entity}] if start == 1 else []
-            return 200, {"QueryResponse": {entity: page, "startPosition": start}}, None
+            return 200, {"QueryResponse": {entity: [_qbo_row(row, self.now) for row in page],
+                                           "startPosition": start}}, None
         if url.endswith("/companyinfo/1234"):
             self.requested.append("CompanyInfo")
-            return 200, {"CompanyInfo": {"Id": "info-1", "CompanyName": "Fixture"}}, None
+            return 200, {"CompanyInfo": _qbo_row({"Id": "info-1", "CompanyName": "Fixture"}, self.now)}, None
         if url.endswith("/preferences"):
             self.requested.append("Preferences")
             return 200, {"Preferences": {"Id": "pref-1"}}, None

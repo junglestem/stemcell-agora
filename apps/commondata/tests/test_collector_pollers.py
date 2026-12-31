@@ -1047,14 +1047,15 @@ def qbo_query_entity(query):
 
 
 def qbo_rate_windows(now=NOW):
-    """Newest 364-day window first, down to the day after the epoch.
+    """Newest 364-day window first, down to last year on the same date.
 
     Pinned independently of ``quickbooks.exchange_windows``. The exclusive end
     is the day after ``now``, so a rate dated today is inside the newest window.
-    The bound and the floor are Square's.
+    The page span matches Square's.
     """
     end = now.astimezone(timezone.utc).date() + timedelta(days=1)
-    floor = date(1970, 1, 2)
+    day = end - timedelta(days=1)
+    floor = day.replace(year=day.year - 1)
     windows = []
     while end > floor:
         begin = max(floor, end - timedelta(days=364))
@@ -1214,7 +1215,7 @@ class QuickBooksTests(SimpleTestCase):
 
         with patch.object(quickbooks, "access_pair", return_value={
             "access_token": "fixture-access", "refresh_token": "fixture-refresh",
-        }):
+        }), patch.object(quickbooks, "_in_window", return_value=True):
             outcome = quickbooks.poll(
                 {}, {"QBO_REALM_ID": "1234", "QBO_ENVIRONMENT": environment}, now=NOW, timeout=(5, 30),
                 state_cursor=cursor, http=Http(transport=Transport(handler), timeout=(5, 30)),
@@ -2024,10 +2025,9 @@ class QuickBooksTests(SimpleTestCase):
         windows = quickbooks.exchange_windows(NOW)
         self.assertEqual(windows, qbo_rate_windows())
         self.assertEqual(quickbooks.RATE_WINDOW_DAYS, square.WINDOW_DAYS)
-        self.assertEqual(quickbooks.RATE_FLOOR, square.HISTORY_FLOOR.date())
         self.assertEqual(windows[0][1], date(2026, 12, 17))
         self.assertEqual(windows[0][0], date(2026, 12, 17) - timedelta(days=364))
-        self.assertEqual(windows[-1][0], date(1970, 1, 2))
+        self.assertEqual(windows[-1][0], date(2025, 12, 16))
         self.assertTrue(all(begin < end for begin, end in windows))
         self.assertLess(quickbooks.RATE_OFFSET_CAP, 100_000)
 
@@ -3687,7 +3687,7 @@ class GrafanaTests(SimpleTestCase):
             if path == grafana.STATES_PATH:
                 return 200, states, None
             if path == grafana.HISTORY_PATH:
-                self.assertEqual(kwargs["params"]["from"], 0)
+                self.assertEqual(kwargs["params"]["from"], int(NOW.replace(year=2025).timestamp()))
                 return 200, {"data": {"values": []}}, None
             if path == grafana.DASHBOARD_PATH + "dash-1":
                 return 200, {
@@ -3842,7 +3842,7 @@ class GrafanaTests(SimpleTestCase):
         self.assertFalse(any(record.error_class == "out_of_scope" for record in outcome.records))
         self.assertIn(grafana.RULER_PATH, [self._path(url) for _, url, _ in calls])
 
-    def test_history_walks_past_twenty_pages_from_the_epoch(self):
+    def test_history_walks_past_twenty_pages_inside_the_window(self):
         pages = {"n": 0}
 
         def handler(method, url, kwargs):
@@ -3859,18 +3859,18 @@ class GrafanaTests(SimpleTestCase):
                     {"name": "PRISM Alerts", "file": "Home", "rules": [{"uid": "rule-1", "state": "firing"}]},
                 ]}}, None
             if path == grafana.HISTORY_PATH:
-                self.assertEqual(kwargs["params"]["from"], 0)
+                self.assertEqual(kwargs["params"]["from"], int(NOW.replace(year=2025).timestamp()))
                 self.assertEqual(kwargs["params"]["limit"], 2)
                 page = pages["n"]
                 pages["n"] += 1
                 if page < 21:
-                    newest = 1_700_000_000_000 - page * 86_400_000
+                    newest = int(NOW.timestamp() * 1000) - page * 86_400_000
                     older = newest - 3_600_000
                     return 200, {"data": {"values": [[newest, older], [
                         {"previous": "Normal", "current": "Alerting"},
                         {"previous": "Alerting", "current": "Normal"},
                     ]]}}, None
-                return 200, {"data": {"values": [[1_600_000_000_000], [{"previous": "Normal", "current": "Pending"}]]}}, None
+                return 200, {"data": {"values": [[int((NOW - timedelta(days=22)).timestamp() * 1000)], [{"previous": "Normal", "current": "Pending"}]]}}, None
             if path in (grafana.SILENCES_PATH, grafana.ALERTS_PATH, grafana.SEARCH_PATH, grafana.ANNOTATIONS_PATH):
                 return 200, [], None
             raise AssertionError(path)
@@ -4029,7 +4029,7 @@ class AnalyticsTests(SimpleTestCase):
                 if url.endswith(":checkCompatibility"):
                     self.assertEqual(body["dimensions"], [{"name": "country"}])
                     return 200, {"metricCompatibilities": [{"metricMetadata": {"apiName": "totalUsers"}}]}, None
-                self.assertEqual(body["dateRanges"], analytics.RANGE)
+                self.assertEqual(body["dateRanges"], [{"startDate": "2025-12-16", "endDate": "today"}])
                 names = tuple(item["name"] for item in body["dimensions"])
                 sample = {
                     ("hostName",): (["www.example.test"], [9]),
@@ -4124,7 +4124,8 @@ class AnalyticsTests(SimpleTestCase):
 
         settings = {"GA_PROPERTY_IDS": "111"}
         plan = {"properties": ["111"], "property": "111",
-                "reports": [analytics.REPORTS[0]], "offset": 0, "report_index": 0}
+                "reports": [analytics.REPORTS[0]], "offset": 0, "report_index": 0,
+                "window_start": "2025-12-16"}
         resumed = False
         with tempfile.TemporaryDirectory() as directory, patch.object(analytics, "PAGE_SIZE", 1):
             path, _ = _service_account(directory)

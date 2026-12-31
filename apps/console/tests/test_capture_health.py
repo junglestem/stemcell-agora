@@ -17,7 +17,7 @@ from apps.commondata.collector.stage import Record, stage_records
 from apps.commondata.snapshot_schedule import read_snapshot_schedule
 from apps.core.services import utcnow
 from apps.moab.read_models.exposure import _schema_exposure
-from config.testkit import RealCommitTestCase, World
+from config.testkit import RealCommitTestCase, World, github_fixture_dates
 
 from .test_console import HX, ConsoleBase
 
@@ -221,7 +221,7 @@ class CapturePageTests(ConsoleBase):
             integration = {"key": "github", "org_node_id": self.w.north.pk, "rbac_domain": "operations",
                            "target_scope": {"account": ["junglestem"]}, "public": False}
             stage_records(cursor, integration, [
-                Record(dataset, "one", {"ok": True}, scope={"account": "junglestem"})
+                Record(dataset, "one", {"ok": True, **github_fixture_dates(now)}, scope={"account": "junglestem"})
                 for dataset in github.DATASETS
             ], now)
             cursor.execute("""

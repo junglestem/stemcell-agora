@@ -200,7 +200,7 @@ def _page_jobs(row, end):
                 "metric": ",".join(IG_TOTALS), "period": "day", "metric_type": "total_value", **window,
             })
         for edge in ("media", "stories"):
-            yield _job("media", account, account, {"fields": "id,media_product_type"}, suffix=edge)
+            yield _job("media", account, account, {"fields": "id,media_product_type,timestamp"}, suffix=edge)
 
 
 def _ad_jobs(row):
@@ -258,7 +258,7 @@ def _collect(http, token, secrets, page_tokens, task, end):
             product = row.get("media_product_type") or "FEED"
             metrics = MEDIA_METRICS.get(product, ("reach", "views"))
             children.append(_job("instagram_media_insight", media, task["account"],
-                                     {"metric": ",".join(metrics)}))
+                                     {"metric": ",".join(metrics)}, media_timestamp=row.get("timestamp")))
         elif edge == "ads_insight":
             records.extend(_ads_records(task, row))
         else:
@@ -293,6 +293,7 @@ def _metric_records(dataset, task, row):
         yield Record(dataset, source, {
             "account_id": account, "asset_id": asset, "metric": metric, "period": period,
             "start_date": since, "end_time": end, "value": point.get("value"),
+            **({"media_timestamp": task["media_timestamp"]} if task.get("media_timestamp") else {}),
             "response": {**row, "values": [point]} if "values" in row else row,
         }, scope={"account": account}, snapshot=True)
 

@@ -16,6 +16,7 @@ import jwt
 from apps.commondata.collector.errors import BudgetExhausted, PollError, propagate_throttle
 from apps.commondata.collector.http import status_error
 from apps.commondata.collector.stage import Outcome, Record
+from apps.commondata.collector.window import cutoff
 
 from .common import require_credentials, require_setting
 
@@ -24,8 +25,6 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 PROPERTY_URL = "https://analyticsdata.googleapis.com/v1beta/properties/{property_id}"
 PROPERTY_ID = re.compile(r"[0-9]{1,20}")
 PAGE_SIZE = 1000
-# GA4 has no unbounded date range syntax. This predates GA4 properties.
-RANGE = [{"startDate": "2015-08-14", "endDate": "today"}]
 REPORTS = (
     ("host_name", ("hostName",), ("sessions",)),
     ("daily_traffic", ("date",), ("sessions", "totalUsers")),
@@ -51,14 +50,15 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         propagate_throttle(exc)
         return Outcome(_failed(ids, exc.error_class), failed=True, error_class=exc.error_class, secrets=[private_key])
     records = []
+    floor = cutoff(now).date().isoformat()
     plan = dict(state_cursor) if isinstance(state_cursor, dict) else {}
-    if plan.get("properties") != ids:
-        plan = {"properties": ids}
+    if plan.get("properties") != ids or plan.get("window_start") != floor:
+        plan = {"properties": ids, "window_start": floor}
     error_class = plan.get("sweep_error")
     pending = ids[ids.index(plan["property"]):] if plan.get("property") in ids else ids
     for property_id in pending:
         if plan.get("property") != property_id:
-            plan = {"properties": ids, "property": property_id, "sweep_error": error_class}
+            plan = {"properties": ids, "property": property_id, "sweep_error": error_class, "window_start": floor}
         try:
             error = _property(http, token, property_id, records, plan)
         except BudgetExhausted:
@@ -226,7 +226,7 @@ def _report(http, token, property_id, kind, dimensions, metrics, plan, records):
     offset = plan["offset"]
     query = ",".join((*dimensions, *metrics))
     body = {
-        "dateRanges": RANGE,
+        "dateRanges": [{"startDate": plan["window_start"], "endDate": "today"}],
         "dimensions": [{"name": name} for name in dimensions],
         "metrics": [{"name": name} for name in metrics],
         "orderBys": [{"dimension": {"dimensionName": name}} for name in dimensions],
@@ -243,6 +243,14 @@ def _report(http, token, property_id, kind, dimensions, metrics, plan, records):
             or (not rows and count > offset)
         ):
             raise PollError("invalid_response")
+        if "date" in dimensions and rows:
+            date_index = dimensions.index("date")
+            floor = plan["window_start"].replace("-", "")
+            try:
+                current_rows = [row for row in rows if row["dimensionValues"][date_index]["value"] >= floor]
+            except (KeyError, IndexError, TypeError):
+                raise PollError("invalid_response") from None
+            payload = {**payload, "rows": current_rows}
         records.append(Record(
             "report_page", f"{property_id}:{kind}:{query}:{offset}",
             {"property_id": property_id, "report": kind, "request": {**body, "offset": offset},

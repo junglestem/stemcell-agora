@@ -13,6 +13,7 @@ from django.core.management import call_command
 from django.db import connection
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from apps.access import services as access
 from apps.commondata.collector.stage import Record
@@ -56,9 +57,11 @@ class SharedPinTests(TestCase):
         _stage("github", [Record("repository", "one", {
             "name": name, "description": "unused description", "full_name": "junglestem/one",
             "default_branch": "main", "private": True, "owner": {"login": "junglestem"},
+            "updated_at": timezone.now().isoformat(),
         }, scope={"account": "junglestem"}), Record("repository", "other", {
             "name": "Other account", "full_name": "other/other", "default_branch": "main",
             "private": True, "owner": {"login": "other"},
+            "updated_at": timezone.now().isoformat(),
         }, scope={"account": "other"})])
 
     def test_opt_in_refresh_and_revoke(self):
@@ -215,6 +218,7 @@ class SharedPinTests(TestCase):
             records.append(Record("repository", f"row-{index}", {
                 "name": name, "description": note, "full_name": f"{account}/row-{index}",
                 "default_branch": "main", "private": True, "owner": {"login": account},
+                "updated_at": timezone.now().isoformat(),
             }, scope={"account": account}))
         _stage("github", records)
 
@@ -346,11 +350,12 @@ class SharedPinTests(TestCase):
 
     def _stage_invoices(self, balances):
         realm = "realm-share-251"
+        day = timezone.now().date().isoformat()
         records = []
         for index, balance in enumerate(balances):
             number = f"zz-invoice-9f3c-{chr(ord('a') + index)}"
             records.append(Record("invoice", number, {
-                "Id": number, "DocNumber": number, "TxnDate": "2026-01-01", "DueDate": "2026-02-01",
+                "Id": number, "DocNumber": number, "TxnDate": day, "DueDate": day,
                 "CustomerRef": {"name": "Acme"}, "TotalAmt": 100.01 + index * 100.01,
                 "Balance": float(balance), "CurrencyRef": {"value": "USD"}, "RealmId": realm,
             }, scope={"account": realm}))

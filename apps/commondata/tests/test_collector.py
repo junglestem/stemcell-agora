@@ -460,13 +460,13 @@ class QuickBooksRotationTests(TestCase):
             if isinstance(query, str):
                 entity = query.split(" FROM ", 1)[1].split(" ", 1)[0]
                 if entity == "Invoice":
-                    return Response(200, '{"QueryResponse":{"Invoice":[{"Id":"1"}]}}')
+                    return Response(200, '{"QueryResponse":{"Invoice":[{"Id":"1","TxnDate":"2026-12-15"}]}}')
                 return Response(200, '{"QueryResponse":{}}')
             if url.endswith("/preferences"):
                 return Response(200, '{"Preferences":{"Id":"1"}}')
             if url == f"https://{host}/v3/company/{realm}/companyinfo/{realm}":
                 company_reads.append(kwargs["headers"]["Authorization"])
-                return Response(200, '{"CompanyInfo":{"Id":"1"}}')
+                return Response(200, '{"CompanyInfo":{"Id":"1","MetaData":{"LastUpdatedTime":"2026-12-15T00:00:00Z"}}}')
             raise AssertionError(url)
 
         logs = []
@@ -545,7 +545,8 @@ class QuickBooksSweepHealthTests(TestCase):
                 "key": "quickbooks", "org_node_id": node_id, "rbac_domain": domain,
                 "public": False, "target_scope": {"account": ["1234"]},
             }, [
-                Record(dataset, "one", {"ok": True}, scope={"account": "1234"})
+                Record(dataset, "one", {"TxnDate": "2026-12-15", "MetaData": {"LastUpdatedTime": "2026-12-15T00:00:00Z"},
+                                        "AsOfDate": "2026-12-15"}, scope={"account": "1234"})
                 for dataset in quickbooks.DATASETS
             ], start)
             cursor.execute("""
@@ -1436,8 +1437,9 @@ class SchedulerTests(TestCase):
 
         def poll(credentials, settings, **kwargs):
             return Outcome([
-                Record("payments", "pay-guest", {"id": "pay-guest", "location_id": "LOC2"}, scope={"site": "LOC2"}),
-                Record("customers", "cust-1", {"id": "cust-1"}),
+                Record("payments", "pay-guest", {"id": "pay-guest", "location_id": "LOC2",
+                                                   "created_at": "2026-12-15T00:00:00Z"}, scope={"site": "LOC2"}),
+                Record("customers", "cust-1", {"created_at": "2026-12-15T00:00:00Z", "id": "cust-1"}),
                 Record("payments", "pay-lie", {"id": "pay-lie", "location_id": "LOC9"}, scope={"site": "LOC1"}),
                 Record("locations", "LOC2", {"id": "LOC2", "name": "Guest"}, scope={"site": "LOC2"}),
                 Record("locations", "LOC-lie", {"id": "LOC9", "name": "Other"}, scope={"site": "LOC1"}),
@@ -1505,12 +1507,12 @@ class SchedulerTests(TestCase):
             if isinstance(query, str):
                 entity = query.split(" FROM ", 1)[1].split(" ", 1)[0]
                 if entity == "Invoice":
-                    return Response(200, '{"QueryResponse":{"Invoice":[{"Id":"invoice-current","RealmId":"1234"}]}}')
+                    return Response(200, '{"QueryResponse":{"Invoice":[{"Id":"invoice-current","RealmId":"1234","TxnDate":"2026-12-15"}]}}')
                 return Response(200, '{"QueryResponse":{}}')
             if url.endswith("/preferences"):
                 return Response(200, '{"Preferences":{"Id":"preferences"}}')
             if url.endswith("/companyinfo/1234"):
-                return Response(200, '{"CompanyInfo":{"Id":"company-info"}}')
+                return Response(200, '{"CompanyInfo":{"Id":"company-info","MetaData":{"LastUpdatedTime":"2026-12-15T00:00:00Z"}}}')
             raise AssertionError(url)
 
         with patch.object(quickbooks, "access_pair", return_value=pair):
@@ -1542,9 +1544,9 @@ class SchedulerTests(TestCase):
         def render(method, url, kwargs):
             if url.endswith("/services"):
                 self.assertEqual(kwargs["params"]["ownerId"], "tea-home")
-                return 200, [{"cursor": "service-page", "service": {"id": "srv-home", "ownerId": "tea-home"}}], None
+                return 200, [{"cursor": "service-page", "service": {"updatedAt": "2026-12-15T00:00:00Z", "id": "srv-home", "ownerId": "tea-home"}}], None
             if url.endswith("/deploys"):
-                return 200, [{"deploy": {"id": "dep-home"}}], None
+                return 200, [{"deploy": {"id": "dep-home", "createdAt": "2026-12-15T00:00:00Z"}}], None
             raise AssertionError(url)
 
         for scope in ({}, {"account": ["tea-away"]}):
@@ -1565,6 +1567,7 @@ class SchedulerTests(TestCase):
         services = [
             {
                 "id": f"srv-{index}",
+                "updatedAt": "2026-12-15T00:00:00Z",
                 "name": "preview-web" if index == 20 else f"web-{index}",
                 "type": "web_service",
                 "ownerId": owner,
@@ -1722,7 +1725,7 @@ class SchedulerTests(TestCase):
             '"item":{"item_id":"item-home"}}'
         )
         sync = (
-            '{"added":[{"transaction_id":"tx-home","account_id":"acc-home",'
+            '{"added":[{"transaction_id":"tx-home","account_id":"acc-home","date":"2026-12-15",'
             '"amount":123456.0,"fee":123456.50,"ordinary":19.95}],'
             '"modified":[],"removed":[],"next_cursor":"done","has_more":false}'
         )
@@ -1951,10 +1954,10 @@ class SchedulerTests(TestCase):
         def poll(credentials, settings, **kwargs):
             calls.append(kwargs)
             if len(calls) <= 4:
-                return Outcome([Record(render.SERVICE_DATASET, "srv", {"id": "srv", "n": len(calls)})])
+                return Outcome([Record(render.SERVICE_DATASET, "srv", {"updatedAt": "2026-12-15T00:00:00Z", "id": "srv", "n": len(calls)})])
             return Outcome([
-                Record(render.SERVICE_DATASET, "srv", {"id": "srv", "n": len(calls)}),
-                Record(render.DEPLOY_DATASET, "dep", {"id": "dep", "n": len(calls)}),
+                Record(render.SERVICE_DATASET, "srv", {"updatedAt": "2026-12-15T00:00:00Z", "id": "srv", "n": len(calls)}),
+                Record(render.DEPLOY_DATASET, "dep", {"createdAt": "2026-12-15T00:00:00Z", "id": "dep", "n": len(calls)}),
             ])
 
         registry = {"render": SimpleNamespace(poll=poll)}
@@ -2070,8 +2073,8 @@ class SchedulerTests(TestCase):
 
             def recover(credentials, settings, **kwargs):
                 return Outcome([
-                    Record(render.SERVICE_DATASET, "srv", {"id": "srv"}),
-                    Record(render.DEPLOY_DATASET, "dep", {"id": "dep"}),
+                    Record(render.SERVICE_DATASET, "srv", {"updatedAt": "2026-12-15T00:00:00Z", "id": "srv"}),
+                    Record(render.DEPLOY_DATASET, "dep", {"createdAt": "2026-12-15T00:00:00Z", "id": "dep"}),
                 ])
 
             recovery_at, _, _, _ = self._health_state("render")
@@ -2094,8 +2097,8 @@ class SchedulerTests(TestCase):
         def poll(credentials, settings, **kwargs):
             calls.append(kwargs)
             return Outcome([
-                Record(render.SERVICE_DATASET, "srv", {"id": "srv"}),
-                Record(render.DEPLOY_DATASET, "dep", {"id": "dep"}),
+                Record(render.SERVICE_DATASET, "srv", {"updatedAt": "2026-12-15T00:00:00Z", "id": "srv"}),
+                Record(render.DEPLOY_DATASET, "dep", {"createdAt": "2026-12-15T00:00:00Z", "id": "dep"}),
             ])
 
         with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
@@ -2213,7 +2216,7 @@ class SchedulerTests(TestCase):
             ])
 
         def poll_render(*args, **kwargs):
-            return Outcome([Record(render.SERVICE_DATASET, "srv", {"id": "srv"})])
+            return Outcome([Record(render.SERVICE_DATASET, "srv", {"updatedAt": "2026-12-15T00:00:00Z", "id": "srv"})])
 
         registry = {
             "square": SimpleNamespace(poll=poll_square),
@@ -2242,7 +2245,7 @@ class SchedulerTests(TestCase):
         self._only("render")
 
         def poll(credentials, settings, **kwargs):
-            return Outcome([Record(render.SERVICE_DATASET, "srv", {"id": "srv"})])
+            return Outcome([Record(render.SERVICE_DATASET, "srv", {"updatedAt": "2026-12-15T00:00:00Z", "id": "srv"})])
 
         registry = {"render": SimpleNamespace(poll=poll)}
         with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
@@ -2267,7 +2270,7 @@ class SchedulerTests(TestCase):
 
         def poll(credentials, settings, **kwargs):
             calls.append(kwargs)
-            return Outcome([Record(render.SERVICE_DATASET, "srv", {"id": "srv"})])
+            return Outcome([Record(render.SERVICE_DATASET, "srv", {"updatedAt": "2026-12-15T00:00:00Z", "id": "srv"})])
 
         with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
             cycle(connection, now=self.now, environ={}, registry={"render": SimpleNamespace(poll=poll)})
@@ -2292,7 +2295,7 @@ class SchedulerTests(TestCase):
         self._only("render")
 
         def poll(credentials, settings, **kwargs):
-            return Outcome([Record(render.SERVICE_DATASET, "srv", {"id": "srv"})])
+            return Outcome([Record(render.SERVICE_DATASET, "srv", {"updatedAt": "2026-12-15T00:00:00Z", "id": "srv"})])
 
         registry = {"render": SimpleNamespace(poll=poll)}
         held = self.now + timedelta(seconds=900)
@@ -2326,7 +2329,7 @@ class SchedulerTests(TestCase):
 
 
 def _settled_proxmox():
-    return Outcome([Record(dataset, "pve", {"name": "pve"}) for dataset in proxmox.DATASETS])
+    return Outcome([Record(dataset, "pve", {"name": "pve", "starttime": 1797292800}) for dataset in proxmox.DATASETS])
 
 
 class ConcurrentDispatchTests(RealCommitTestCase):
@@ -2358,8 +2361,8 @@ class ConcurrentDispatchTests(RealCommitTestCase):
         def fast(credentials, settings, **kwargs):
             calls["render"].append(kwargs["now"])
             return Outcome([
-                Record(render.SERVICE_DATASET, "srv", {"id": "srv"}),
-                Record(render.DEPLOY_DATASET, "dep", {"id": "dep"}),
+                Record(render.SERVICE_DATASET, "srv", {"updatedAt": "2026-12-15T00:00:00Z", "id": "srv"}),
+                Record(render.DEPLOY_DATASET, "dep", {"createdAt": "2026-12-15T00:00:00Z", "id": "dep"}),
             ])
 
         registry = {"proxmox": SimpleNamespace(poll=slow), "render": SimpleNamespace(poll=fast)}
@@ -2467,8 +2470,8 @@ def _plaid_handler(method, url, kwargs):
     if url.endswith("/transactions/sync"):
         return 200, {
             "added": [
-                {"transaction_id": "tx-home", "account_id": "acc-home", "amount": 1},
-                {"transaction_id": "tx-guest", "account_id": "acc-guest", "amount": 2},
+                {"date": "2026-12-15", "transaction_id": "tx-home", "account_id": "acc-home", "amount": 1},
+                {"date": "2026-12-15", "transaction_id": "tx-guest", "account_id": "acc-guest", "amount": 2},
             ],
             "modified": [],
             "removed": [{"transaction_id": "tx-old", "account_id": "acc-guest"}],
@@ -2489,11 +2492,12 @@ def _grafana_handler(method, url, kwargs):
         return 200, [{
             "id": "sil-1", "status": {"state": "active"}, "comment": "night", "createdBy": "ops",
             "startsAt": "2026-12-16T00:00:00Z", "endsAt": "2026-12-17T00:00:00Z",
+            "updatedAt": "2026-12-15T00:00:00Z",
             "matchers": [{"name": "airport", "value": "Americus Airport"}],
         }], None
     if url.endswith("/api/alertmanager/grafana/api/v2/alerts"):
         return 200, [{
-            "fingerprint": "fp-1", "status": {"state": "active"},
+            "fingerprint": "fp-1", "status": {"state": "active"}, "startsAt": "2026-12-15T00:00:00Z",
             "labels": {"airport": "Americus Airport"},
         }], None
     if url.endswith("/api/search"):
@@ -2508,7 +2512,7 @@ def _grafana_handler(method, url, kwargs):
         }, None
     if url.endswith("/api/annotations"):
         return 200, [{
-            "id": 9, "dashboardUID": "dash-1", "text": "note", "tags": ["aid"], "time": 1700000000000,
+            "id": 9, "dashboardUID": "dash-1", "text": "note", "tags": ["aid"], "time": 1797292800000,
         }], None
     if url.endswith("/api/ruler/grafana/api/v1/rules"):
         return 200, {
@@ -2530,7 +2534,7 @@ def _grafana_handler(method, url, kwargs):
 
 
 def _square_rows(kwargs, key, home, guest):
-    rows = [home, guest]
+    rows = [{"created_at": "2026-12-15T00:00:00Z", **row} for row in (home, guest)]
     location = (kwargs.get("params") or {}).get("location_id")
     if location:
         rows = [row for row in rows if row["location_id"] == location]
@@ -2541,7 +2545,7 @@ def _square_handler(method, url, kwargs):
     if url.endswith("/v2/locations"):
         return 200, {"locations": [{"id": "LOC1"}, {"id": "LOC2"}]}, None
     if url.endswith("/v2/customers/search"):
-        return 200, {"customers": [{"id": "cust-1", "email_address": "a@example.test"}], "count": 1}, None
+        return 200, {"customers": [{"created_at": "2026-12-15T00:00:00Z", "id": "cust-1", "email_address": "a@example.test"}], "count": 1}, None
     if url.endswith("/v2/payments"):
         return _square_rows(kwargs, "payments",
             {"id": "pay-home", "location_id": "LOC1", "amount_money": {"amount": 100, "currency": "USD"}},
@@ -2551,14 +2555,14 @@ def _square_handler(method, url, kwargs):
         wanted = set(kwargs["json"]["location_ids"])
         orders = []
         if "LOC1" in wanted:
-            orders.append({"id": "ord-home", "location_id": "LOC1"})
+            orders.append({"created_at": "2026-12-15T00:00:00Z", "id": "ord-home", "location_id": "LOC1"})
         if "LOC2" in wanted:
-            orders.append({"id": "ord-guest", "location_id": "LOC2"})
+            orders.append({"created_at": "2026-12-15T00:00:00Z", "id": "ord-guest", "location_id": "LOC2"})
         return 200, {"orders": orders}, None
     if url.endswith("/v2/subscriptions/search"):
         return 200, {"subscriptions": [
-            {"id": "sub-home", "location_id": "LOC1"},
-            {"id": "sub-guest", "location_id": "LOC2"},
+            {"created_at": "2026-12-15T00:00:00Z", "id": "sub-home", "location_id": "LOC1"},
+            {"created_at": "2026-12-15T00:00:00Z", "id": "sub-guest", "location_id": "LOC2"},
         ]}, None
     if url.endswith("/v2/bank-accounts"):
         return 200, {"bank_accounts": [{"id": "ba-1", "account_number_suffix": "12"}]}, None

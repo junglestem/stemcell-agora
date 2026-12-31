@@ -159,14 +159,14 @@ class Capture:
 
     def retire(self, endpoint, present):
         self.cursor.execute("""
-            INSERT INTO public.facts_fact (endpoint_id, source_record, observed_at, state, marker)
-            SELECT c.endpoint_id, c.source_record, %s, 'settled', 'tombstone'
+            INSERT INTO public.facts_fact (endpoint_id, source_record, observed_at, captured_at, state, marker)
+            SELECT c.endpoint_id, c.source_record, %s, %s, 'settled', 'tombstone'
             FROM public.facts_record_current c
             JOIN public.facts_fact f ON f.id = c.fact_id
             WHERE c.endpoint_id = %s AND NOT (c.source_record = ANY(%s))
               AND COALESCE(c.last_seen, f.observed_at) < %s
             ON CONFLICT DO NOTHING
-        """, (self.now, endpoint, sorted(present), self.now))
+        """, (self.now, self.now, endpoint, sorted(present), self.now))
 
     def finish(self):
         if not self.binding_matches or (not self.complete and not self.dittos):

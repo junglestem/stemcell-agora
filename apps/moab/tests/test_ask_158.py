@@ -16,6 +16,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 from psycopg.types.json import Jsonb
 
+from apps.commondata.collector.catalog import record_date_paths
 from apps.commondata.collector.pollers import REGISTRY, grafana, unifi_home, websites as websites_poller
 from apps.commondata.collector.stage import Record, stage_records
 from apps.commondata.tests.test_collector_pollers import _Conn, _Page, run
@@ -67,8 +68,9 @@ def _assert_provider_reading_order(test, text, *, assisted_ask):
 EXPOSURE_CASES = (
     ("github", {"GITHUB_TOKEN": "test-token"}, {}, {"account": ["junglestem"]}, {
         "/user/repos": [{"full_name": "junglestem/example"}],
-        "/repos/junglestem/example": {"default_branch": "main"},
-        "/repos/junglestem/example/pulls": [{"number": 1, "body_text": "Full text", "body_html": "<p>Full text</p>"}],
+        "/repos/junglestem/example": {"default_branch": "main", "updated_at": "2026-12-15T00:00:00Z"},
+        "/repos/junglestem/example/pulls": [{"number": 1, "updated_at": "2026-12-15T00:00:00Z",
+                                                   "body_text": "Full text", "body_html": "<p>Full text</p>"}],
         "/repos/junglestem/example/branches": [{"name": "main", "commit": {"sha": "abc"}}],
         "/repos/junglestem/example/branches/main": {
             "name": "main",
@@ -79,17 +81,18 @@ EXPOSURE_CASES = (
             },
             "protection": {"enabled": False},
         },
-        "/repos/junglestem/example/commits": [{"sha": "abc", "commit": {"message": "Initial commit"}}],
+        "/repos/junglestem/example/commits": [{"sha": "abc", "commit": {"message": "Initial commit",
+                                            "committer": {"date": "2026-12-15T00:00:00Z"}}}],
         "/repos/junglestem/example/commits/abc/check-suites": {"total_count": 1},
         "/repos/junglestem/example/commits/abc/check-runs": {
-            "total_count": 1, "check_runs": [{"id": 8, "name": "review", "head_sha": "abc"}],
+            "total_count": 1, "check_runs": [{"id": 8, "name": "review", "head_sha": "abc", "started_at": "2026-12-15T00:00:00Z"}],
         },
         "/repos/junglestem/example/actions/runs": {
-            "total_count": 1, "workflow_runs": [{"id": 7, "head_sha": "abc"}],
+            "total_count": 1, "workflow_runs": [{"id": 7, "head_sha": "abc", "created_at": "2026-12-15T00:00:00Z"}],
         },
         "/repos/junglestem/example/actions/runs/7/jobs": {
             "total_count": 1,
-            "jobs": [{"id": 10, "name": "tests", "conclusion": "success", "steps": [{"name": "raw"}]}],
+            "jobs": [{"id": 10, "name": "tests", "conclusion": "success", "started_at": "2026-12-15T00:00:00Z", "steps": [{"name": "raw"}]}],
         },
     }, {
         "pull": ("pull", {"number": 1, "body_text": "Full text", "body_html": "<p>Full text</p>"}),
@@ -106,10 +109,10 @@ EXPOSURE_CASES = (
          "/api2/json/nodes/pve/qemu": {"data": []},
          "/api2/json/nodes/pve/lxc": {"data": []},
          "/api2/json/nodes/pve/storage": {"data": []},
-         "/api2/json/nodes/pve/tasks": {"data": [{"node": "pve", "type": "qmstart", "status": "OK", "starttime": 100, "upid": "old-task"}]},
+         "/api2/json/nodes/pve/tasks": {"data": [{"node": "pve", "type": "qmstart", "status": "OK", "starttime": 1797292800, "upid": "recent-task"}]},
      }, {
          "node_status": ("node_status", {"cpu": 0.25, "memory_used": 256, "memory_total": 512}),
-         "task": ("tasks", {"node": "pve", "type": "qmstart", "status": "OK", "start_time": 100, "upid": "old-task"}),
+         "task": ("tasks", {"node": "pve", "type": "qmstart", "status": "OK", "start_time": 1797292800, "upid": "recent-task"}),
      }),
     ("porkbun", {"PORKBUN_API_KEY": "test-id", "PORKBUN_SECRET_API_KEY": "test-secret"}, {}, {}, {
         "/api/json/v3/domain/listAll": {"status": "SUCCESS", "domains": [
@@ -154,7 +157,7 @@ EXPOSURE_CASES = (
      }),
     ("homeassistant", {"HOMEASSISTANT_TOKEN": "test-token"}, {"HOMEASSISTANT_URL": "https://ha.example.test"}, {}, {
         "/api/config": {"version": "2026.10.0", "unit_system": {"length": "km"}, "latitude": 10.5},
-        "/api/states": [{"entity_id": "sensor.hall", "state": "19"}],
+        "/api/states": [{"entity_id": "sensor.hall", "state": "19", "last_updated": "2026-12-15T00:00:00Z"}],
         "/api/": {"message": "API running."},
         "/api/services": [{"domain": "light", "services": {"turn_on": {"name": "Turn on"}}}],
         "/api/events": [{"event": "state_changed", "listener_count": 5}],
@@ -192,7 +195,8 @@ EXPOSURE_CASES = (
      }),
     ("square", {"SQUARE_ACCESS_TOKEN": "test-token"}, {"SQUARE_ENVIRONMENT": "sandbox"}, {}, {
         "/v2/locations": {"locations": [{"id": "LOC1", "name": "North", "status": "ACTIVE", "currency": "USD"}]},
-        "/v2/customers/search": {"customers": [{"id": "cust-1", "given_name": "Jane", "email_address": "private@test"}], "count": 1},
+        "/v2/customers/search": {"customers": [{"id": "cust-1", "given_name": "Jane", "email_address": "private@test",
+                                              "updated_at": "2026-12-15T00:00:00Z"}], "count": 1},
         "/v2/payments": {"payments": []},
         "/v2/orders/search": {"orders": []},
         "/v2/subscriptions/search": {"subscriptions": []},
@@ -375,7 +379,7 @@ class AskReadTests(TestCase):
         _stage("github", [Record("repository", "stemcell-agora", {
             "name": "stemcell-agora", "full_name": "junglestem/stemcell-agora",
             "description": "Agora", "default_branch": "main", "private": False,
-            "owner": {"login": "junglestem"},
+            "owner": {"login": "junglestem"}, "updated_at": timezone.now().isoformat(),
         }, scope={"account": "junglestem"})])
         result = self._read("github", "repository")
         self.assertEqual(result.rows, [{
@@ -419,7 +423,7 @@ class AskReadTests(TestCase):
         _stage("github", [Record("repository", "stemcell-agora", {
             "name": "stemcell-agora", "full_name": "junglestem/stemcell-agora",
             "description": "Agora", "default_branch": "main", "private": False,
-            "owner": {"login": "junglestem"},
+            "owner": {"login": "junglestem"}, "updated_at": timezone.now().isoformat(),
         }, scope={"account": "junglestem"})])
         with connection.cursor() as cursor:
             cursor.execute("""
@@ -462,7 +466,7 @@ class AskReadTests(TestCase):
             for index, (days, balance, _) in enumerate(cases):
                 due_date = (now.date() - timedelta(days=days)).isoformat() if days is not None else None
                 records.append(Record(entity, f"{entity}:{index:02}", {
-                    "Id": str(index), "DueDate": due_date, "Balance": balance, "TotalAmt": 50,
+                    "Id": str(index), "TxnDate": now.date().isoformat(), "DueDate": due_date, "Balance": balance, "TotalAmt": 50,
                 }, scope={"account": "demo"}))
             _stage(key, records, {"account": ["demo"]})
             with self.subTest(entity=entity), patch.object(staged, "utcnow", return_value=now):
@@ -879,8 +883,13 @@ class AskReadTests(TestCase):
                     dimension = SCOPED_BINDINGS.get(key)
                     identity = {dimension: "fixture"} if dimension else {}
                     scope = {name: [value] for name, value in identity.items()}
-                    entity, dataset = next(iter(entities.items()))
-                    records = [Record(dataset, "fixture", {}, scope=identity)]
+                    entity, dataset = next(
+                        ((name, dataset) for name, dataset in entities.items() if not record_date_paths(key, dataset)),
+                        next(iter(entities.items())),
+                    )
+                    stamp = timezone.now().isoformat()
+                    payload = {"createdAt": stamp, "updatedAt": stamp} if key == "render" else {}
+                    records = [Record(dataset, "fixture", payload, scope=identity)]
                 else:
                     entity = next(iter(candidates))
                 _stage(key, records, scope)
@@ -1064,7 +1073,7 @@ class AskReadTests(TestCase):
 
     def test_home_assistant_ask_reads_staged_entity_states(self):
         _stage("homeassistant", [Record("state", "binary_sensor.hall", {
-            "entity_id": "binary_sensor.hall", "state": "on",
+            "entity_id": "binary_sensor.hall", "state": "on", "last_updated": timezone.now().isoformat(),
             "attributes": {"friendly_name": "Hall motion"},
         })])
         response = self._ask("Please show home assistant data", "homeassistant", {
@@ -1152,7 +1161,7 @@ class AskReadTests(TestCase):
         _stage("github", [Record("repository", "stemcell-agora", {
             "name": "stemcell-agora", "full_name": "junglestem/stemcell-agora",
             "description": "Agora", "default_branch": "main", "private": False,
-            "owner": {"login": "junglestem"},
+            "owner": {"login": "junglestem"}, "updated_at": timezone.now().isoformat(),
         }, scope={"account": "junglestem"})])
         reply = {
             "interpretation": "Repositories named no-such-repo.",

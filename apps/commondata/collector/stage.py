@@ -4,6 +4,7 @@
 the current row of a record is its latest settled observation, held in ``facts_record_current`` and
 exposed to Ask as ``v_shared_current_facts``. Token-like keys are stored as ``{"present": true}``.
 """
+import logging
 from collections import Counter, defaultdict
 
 from psycopg.types.json import Jsonb
@@ -11,6 +12,7 @@ from psycopg.types.json import Jsonb
 from apps.commondata.collector.capture import Capture, payload_hash
 from apps.commondata.collector.project import guard, guard_text
 from apps.commondata.collector.scope import scope_allows
+from apps.commondata.collector.window import cutoff
 
 
 def empty_dataset(dataset):
@@ -136,6 +138,19 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
     complete = complete and len(admitted) == len(records) and all(
         record.state == "settled" or not record.snapshot for record in records
     )
+    from apps.commondata.collector.catalog import admits_record_date
+
+    threshold = cutoff(now)
+    within_window = [
+        record for record in admitted
+        if not _counts_as_staged(record) or admits_record_date(integration["key"], record, threshold)
+    ]
+    if len(within_window) != len(admitted):
+        logging.getLogger("collector.retention").info(
+            "Collector %s refused %d records at the record-date gate (cutoff %s)",
+            integration["key"], len(admitted) - len(within_window), threshold.isoformat(),
+        )
+    admitted = within_window
     capture = None
     if any(record.snapshot for record in admitted) or (complete and complete_datasets):
         capture = Capture(cursor, integration, now, complete=complete)
@@ -172,7 +187,7 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
             digest = payload_hash(payload)
         changed = not capture or (endpoint_id, source) not in capture.verified
         fact_id = _insert_fact(
-            cursor, endpoint_id, record, observed, secrets, source, payload, marker, fields, changed,
+            cursor, endpoint_id, record, observed, now, secrets, source, payload, marker, fields, changed,
         )
         if fact_id and _counts_as_staged(record):
             staged += 1
@@ -300,27 +315,27 @@ def _retire_absent(cursor, integration, capture, prepared, complete_datasets, un
     return retired
 
 
-def _insert_fact(cursor, endpoint_id, record, observed, secrets, source_record, payload, marker, fields, changed):
+def _insert_fact(cursor, endpoint_id, record, observed, captured, secrets, source_record, payload, marker, fields, changed):
     source_revision = guard_text(record.source_revision, secrets) if record.source_revision is not None else None
     error_class = None if record.state == "settled" else guard_text(record.error_class, secrets) or "failed"
     columns = (
-        endpoint_id, source_record, source_revision, observed, record.state,
+        endpoint_id, source_record, source_revision, observed, captured, record.state,
         Jsonb(payload) if record.state == "settled" and not marker else None,
         error_class, marker, fields if not marker else [], changed,
     )
     if record.source_revision is None:
         cursor.execute("""
             INSERT INTO public.facts_fact
-                (endpoint_id, source_record, source_revision, observed_at, state, payload, error_class, marker, clock_fields, is_change)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                (endpoint_id, source_record, source_revision, observed_at, captured_at, state, payload, error_class, marker, clock_fields, is_change)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (endpoint_id, source_record, observed_at) WHERE source_revision IS NULL DO NOTHING
             RETURNING id
         """, columns)
     else:
         cursor.execute("""
             INSERT INTO public.facts_fact
-                (endpoint_id, source_record, source_revision, observed_at, state, payload, error_class, marker, clock_fields, is_change)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                (endpoint_id, source_record, source_revision, observed_at, captured_at, state, payload, error_class, marker, clock_fields, is_change)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (endpoint_id, source_record, source_revision) WHERE source_revision IS NOT NULL DO NOTHING
             RETURNING id
         """, columns)

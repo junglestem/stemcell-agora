@@ -54,6 +54,7 @@ from apps.commondata.collector.errors import BudgetExhausted, NotConfigured, Pol
 from apps.commondata.collector.http import status_error
 from apps.commondata.collector.project import guard
 from apps.commondata.collector.stage import Outcome, Record, empty_dataset
+from apps.commondata.collector.window import cutoff
 
 from .common import setting
 from .qbo_auth import access_pair, log_response
@@ -206,12 +207,10 @@ UNPAGED_ENTITIES = frozenset({"TaxClassification"})
 # 380k rows (LIST-10418). Windows replace that walk. A repeated identity is still
 # the same row. Every ordered type still fails the cycle on a repeated id.
 UNORDERED_ENTITIES = frozenset({"ExchangeRate"})
-# Same bound and floor as square.WINDOW_DAYS and square.HISTORY_FLOOR. Newest
-# window first, down to the day after the epoch. A full page splits the window.
+# Same page span as square.WINDOW_DAYS. Read newest first and split full pages.
 # STARTPOSITION stays at 1 unless a single day fills the page, and even then the
 # next offset stays under RATE_OFFSET_CAP, well below the cap Intuit refuses.
 RATE_WINDOW_DAYS = 364
-RATE_FLOOR = date(1970, 1, 2)
 RATE_OFFSET_CAP = 10_000
 _AUTH_FAULTS = {
     "authentication",
@@ -270,6 +269,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     refreshed = set()
     refreshed_sources = {}
     pause = sleep or _pause
+    threshold = cutoff(now)
     for entity, kind in READS:
         if position < resume_index:
             position += 1
@@ -323,11 +323,18 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                         http, host, headers, entity, realm, page_start, seen,
                     )
                     made += 1
-                    returned += len(page)
+                in_window = []
+                for record in page:
+                    if _in_window(record, threshold):
+                        in_window.append(record)
+                    else:
+                        records.append(record)
+                if rate_walk is None:
+                    returned += len(in_window)
                 if entity in ALL_STATUS_ENTITIES:
-                    open_ids.extend(record.source_record for record in page)
+                    open_ids.extend(record.source_record for record in in_window)
                 changed, same = _split_known(
-                    connection, org_node_id, rbac_domain, entity, page, secrets, integration_key,
+                    connection, org_node_id, rbac_domain, entity, in_window, secrets, integration_key, threshold,
                 )
                 records.extend(changed)
                 if eliding:
@@ -533,19 +540,26 @@ def continuation_covers_aged_datasets(cursor):
     return not (index == 0 and start == 1)
 
 
-def exchange_windows(now):
-    """Newest ``RATE_WINDOW_DAYS`` first, down to the day after the epoch.
+def _in_window(record, threshold):
+    from apps.commondata.collector.catalog import admits_record_date
 
-    The same walk as ``square._windows``: a bounded range, then the next older
+    return admits_record_date("quickbooks", record, threshold)
+
+
+def exchange_windows(now):
+    """Newest ``RATE_WINDOW_DAYS`` first, down to the rolling calendar cutoff.
+
+    Like ``square._windows``, read a bounded range, then the next older
     one, until the floor. The exclusive end is the day after ``now``, so a rate
     dated today is inside the newest window.
     """
     end = now.astimezone(timezone.utc).date() + timedelta(days=1)
+    floor = cutoff(now).date()
     windows = []
-    while end > RATE_FLOOR:
-        begin = max(RATE_FLOOR, end - timedelta(days=RATE_WINDOW_DAYS))
+    while end > floor:
+        begin = max(floor, end - timedelta(days=RATE_WINDOW_DAYS))
         windows.append((begin, end))
-        if begin <= RATE_FLOOR:
+        if begin <= floor:
             break
         end = begin
     return windows
@@ -570,7 +584,8 @@ class _RateWalk:
 
     def __init__(self, now, bookmark, found):
         self.found = bool(found)
-        if bookmark:
+        floor = cutoff(now).date()
+        if bookmark and all(date.fromisoformat(begin) >= floor for begin, _, _ in bookmark):
             self.queue = [
                 (date.fromisoformat(begin), date.fromisoformat(end), start)
                 for begin, end, start in bookmark
@@ -1032,7 +1047,7 @@ def _remember_same(elided, entity, records):
     elided.setdefault(entity.lower(), set()).update(record.source_record for record in records)
 
 
-def _split_known(connection, org_node_id, rbac_domain, entity, records, secrets, integration_key):
+def _split_known(connection, org_node_id, rbac_domain, entity, records, secrets, integration_key, threshold):
     """Rows whose guarded payload already matches the stored fact, and the rest.
 
     No connection, no org, or an empty page: everything is new. The comparison
@@ -1053,7 +1068,8 @@ def _split_known(connection, org_node_id, rbac_domain, entity, records, secrets,
               AND e.org_node_id = %s
               AND e.rbac_domain = %s
               AND c.source_record = ANY(%s)
-        """, (integration_key, dataset, org_node_id, rbac_domain, ids))
+              AND COALESCE(f.captured_at, LEAST(f.staged_at, f.observed_at)) >= %s
+        """, (integration_key, dataset, org_node_id, rbac_domain, ids, threshold))
         stored = {source: payload for source, payload in cursor.fetchall()}
     changed, same = [], []
     for record in records:

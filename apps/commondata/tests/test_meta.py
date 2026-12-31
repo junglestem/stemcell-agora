@@ -108,11 +108,11 @@ class MetaCollectorTests(TestCase):
                 return respond([{"name": "views", "period": "day", "total_value": {"value": 33}}])
             if path == "333/media":
                 if not params.get("after"):
-                    return respond([{"id": "666", "media_product_type": "REELS"}], next_cursor="media-two")
-                return respond([{"id": "667", "media_product_type": "FEED"}])
+                    return respond([{"id": "666", "timestamp": "2026-12-28T00:00:00Z", "media_product_type": "REELS"}], next_cursor="media-two")
+                return respond([{"id": "667", "timestamp": "2026-12-28T00:00:00Z", "media_product_type": "FEED"}])
             if path == "333/stories":
-                return respond([{"id": "668", "media_product_type": "STORY"},
-                                {"id": "669", "media_product_type": "STORY"}])
+                return respond([{"id": "668", "timestamp": "2026-12-28T00:00:00Z", "media_product_type": "STORY"},
+                                {"id": "669", "timestamp": "2026-12-28T00:00:00Z", "media_product_type": "STORY"}])
             if path == "669/insights":
                 return Response(400, json.dumps({"error": {
                     "code": 10, "message": "(#10) Not enough viewers for the media to show insights",

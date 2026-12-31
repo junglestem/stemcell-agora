@@ -1,6 +1,7 @@
 """Cross-worker admission and a cumulative PostgreSQL budget for Analytics reads."""
 import hashlib
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from time import monotonic
 
 from django.conf import settings
@@ -11,7 +12,7 @@ QUERY_SECONDS = 15
 
 
 class QueryBudgetExceeded(Exception):
-    pass
+    degraded = False
 
 
 @contextmanager
@@ -28,10 +29,21 @@ def admission(owner, context):
                 cursor.execute("SELECT pg_advisory_unlock(%s)", [key])
 
 
+@dataclass
+class ReadBudgetResult:
+    degraded: bool = False
+
+
 @contextmanager
 def read_budget():
+    result = ReadBudgetResult()
     deadline = monotonic() + QUERY_SECONDS
-    expired = False
+    failures = []
+
+    def exhausted():
+        failure = QueryBudgetExceeded()
+        failures.append(failure)
+        return failure
 
     # Open a read scope only for aliases the render actually uses. Rolling
     # it back restores SET LOCAL even when Django opened a savepoint.
@@ -39,31 +51,43 @@ def read_budget():
         opened = set()
 
         def limit(execute, sql, params, many, context):
-            nonlocal expired
             if isinstance(sql, str) and sql.startswith(("SAVEPOINT ", "RELEASE SAVEPOINT ", "ROLLBACK TO SAVEPOINT ")):
                 return execute(sql, params, many, context)
+            if failures or monotonic() >= deadline:
+                raise exhausted()
             alias = context["connection"].alias
             if alias not in opened:
                 reads.enter_context(transaction.atomic(using=alias))
                 reads.callback(transaction.set_rollback, True, using=alias)
                 opened.add(alias)
             remaining = int((deadline - monotonic()) * 1000)
-            if expired or remaining <= 0:
-                expired = True
-                raise QueryBudgetExceeded
-            execute("SELECT set_config('statement_timeout', %s, true)", [str(remaining)], False, context)
+            if remaining <= 0:
+                raise exhausted()
             try:
+                execute("SELECT set_config('statement_timeout', %s, true)", [str(remaining)], False, context)
+                if monotonic() >= deadline:
+                    raise exhausted()
                 return execute(sql, params, many, context)
             except Exception as exc:
                 if getattr(exc.__cause__ or exc, "sqlstate", None) == "57014" and "statement timeout" in str(exc):
-                    expired = True
-                    raise QueryBudgetExceeded from exc
+                    raise exhausted() from exc
                 raise
 
         for alias in dict.fromkeys((settings.AGORA_DB_ALIAS, "moab_app", "moab_ro", "canopy_app")):
             if alias in connections:
                 wrappers.enter_context(connections[alias].execute_wrapper(limit))
-        yield
-        # Some source adapters translate read failures into unavailable datasets.
-        if expired or monotonic() >= deadline:
+        try:
+            yield result
+        except QueryBudgetExceeded:
+            raise
+        except Exception as exc:
+            if failures or monotonic() >= deadline:
+                raise QueryBudgetExceeded from exc
+            raise
+        # Only explicit dataset degradation can account for budget exhaustion.
+        if failures:
+            if any(not failure.degraded for failure in failures):
+                raise QueryBudgetExceeded
+            result.degraded = True
+        elif monotonic() >= deadline:
             raise QueryBudgetExceeded

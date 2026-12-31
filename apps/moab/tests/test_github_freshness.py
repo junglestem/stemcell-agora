@@ -6,6 +6,7 @@ from django.test import SimpleTestCase
 
 from apps.moab import integrations
 from apps.moab.composer_client import Completion
+from apps.moab.integrations.query import MAX_LIMIT
 from apps.moab.read_models import staged
 from apps.moab.scope import Scope
 
@@ -50,8 +51,7 @@ class GitHubFreshnessTests(SimpleTestCase):
                 self.assert_count_card(entity, field, value)
 
     def assert_count_card(self, entity, field, value):
-        self.stored.reset_mock()
-        self.stored.return_value = [
+        records = [
             ("jstem-devops", self.now - timedelta(days=1), self.now, {field: value}),
             ("stemcell-moab", self.now, self.now, {field: 0}),
         ]
@@ -72,11 +72,15 @@ class GitHubFreshnessTests(SimpleTestCase):
         with (
             patch("apps.moab.composer_client.configured", return_value=True),
             patch("apps.moab.composer_client.complete", side_effect=complete),
+            patch.object(staged.shared, "moab_staged_page", return_value=(records, len(records), self.now)) as page,
         ):
             answer = integrations.generate(f"Show the {entity} for jstem-devops", "github", self.scope)
 
         self.assertTrue(answer.ok, answer.refusal)
-        self.stored.assert_called_once_with("github", entity, self.scope, [field])
+        page.assert_called_once_with(
+            integration="github", dataset=entity, domain="operations", grants=self.scope.fact_grants,
+            fields=[field], limit=MAX_LIMIT,
+        )
         self.assertEqual(answer.datasets["prs"]["rows"], [{field: value}])
         source = answer.datasets["prs"]["source"]
         self.assertEqual(source["age_seconds"], 0)

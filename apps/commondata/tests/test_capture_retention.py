@@ -174,7 +174,7 @@ class CaptureRetentionTests(TestCase):
             """)
             self.assertEqual(cursor.fetchall(), [("boundary", "42"), ("dateless", None), ("updated", "42")])
             cursor.execute("SELECT set_config('app.fact_grants', %s, true)", (
-                json.dumps({"financial": {"read": [str(self.integration["org_node_id"])]}}),
+                json.dumps({"finance": {"read": [str(self.integration["org_node_id"])]}}),
             ))
             cursor.execute("""
                 SELECT payload->>'amount' FROM public.v_shared_facts

@@ -1688,7 +1688,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             ))
             self.assertIn("/monitor/logs/audit/", links)
             self.assertIn("/configure/conduits/mqtt/", links)
-            self.assertIn("/help/data-dictionary/", links)
+            self.assertIn("/help/user-guide/", links)
             self.assertIn("/help/runbooks/", links)
             self.assertNotIn("/observe/connections/broker/", links)
             self.assertNotIn("/orient/sources/documents/", links)

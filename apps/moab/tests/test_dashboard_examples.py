@@ -48,17 +48,19 @@ def _calls(source: str):
 class DashboardExampleTests(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.owner = World().olive
+        world = World()
+        world.acme.slug = "junglestem"
+        world.acme.save(update_fields=["slug"])
+        cls.owner = world.olive
 
     def test_guide_and_library_link_the_signed_in_page(self):
         url = reverse("dashboard_examples")
         self.assertEqual(self.client.get(url).status_code, 302)
         self.client.force_login(self.owner)
-        guide = self.client.get(reverse("core:app_help_view")).content.decode()
+        guide = self.client.get(reverse("core:wiki_index")).content.decode()
         library = self.client.get(reverse("component_library")).content.decode()
         self.assertIn(f'href="{url}"', guide)
         self.assertIn(f'href="{url}"', library)
-        self.assertIn("Websites", guide)
         self.assertIn("Websites", library)
         page = self.client.get(url)
         text = html.unescape(page.content.decode())

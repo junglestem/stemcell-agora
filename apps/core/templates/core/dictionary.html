@@ -1,11 +1,11 @@
 {% extends "core/base.html" %}
-{% block title %}Data dictionary · Agora{% endblock %}
+{% block title %}Data Dictionary · Agora{% endblock %}
 {% block pageclass %}dictionary-index{% endblock %}
 {% block breadcrumb %}
-<nav class="shell-crumbs crumbs" aria-label="Breadcrumb">/ <a class="help-target" href="{% url 'core:app_help_view' %}">{% if full %}System Guide{% else %}User Guide{% endif %}</a> / Data dictionary</nav>
+<nav class="shell-crumbs crumbs" aria-label="Breadcrumb">/ <a class="help-target" href="{% url 'core:wiki_index' %}">Wiki Index</a> / Data Dictionary</nav>
 {% endblock %}
 {% block content %}
-<h1>Data dictionary</h1>
+<h1>Data Dictionary</h1>
 <p class="muted">The kinds of information this deployment uses.</p>
 {% if unavailable %}{% include "core/callout.html" with tone="warning" body="Integration information is temporarily unavailable. Reload the page to try again." only %}{% endif %}
 {% for section in sections %}

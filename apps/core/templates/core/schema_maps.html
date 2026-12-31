@@ -1,11 +1,11 @@
 {% extends "core/base.html" %}
-{% block title %}Schema maps · Agora{% endblock %}
+{% block title %}Schema · Agora{% endblock %}
 {% block pageclass %}dictionary-index{% endblock %}
 {% block breadcrumb %}
-<nav class="shell-crumbs crumbs" aria-label="Breadcrumb">/ <a class="help-target" href="{% url 'core:app_help_view' %}">{% if system_guide %}System Guide{% else %}User Guide{% endif %}</a> / Schema maps</nav>
+<nav class="shell-crumbs crumbs" aria-label="Breadcrumb">/ <a class="help-target" href="{% url 'core:wiki_index' %}">Wiki Index</a> / Schema</nav>
 {% endblock %}
 {% block content %}
-<h1>Schema maps</h1>
+<h1>Schema</h1>
 <p class="muted">How information in this deployment is organized and related.</p>
 {% if unavailable %}{% include "core/callout.html" with tone="warning" body="Integration information is temporarily unavailable. Reload the page to try again." only %}{% endif %}
 {% for section in sections %}

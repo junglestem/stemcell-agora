@@ -1,54 +1,6 @@
 {% extends "core/base.html" %}
-{% block title %}{% if system_guide %}System Guide{% else %}User Guide{% endif %} · Agora{% endblock %}
+{% block title %}User Guide · Agora{% endblock %}
+{% block breadcrumb %}{% endblock %}
 {% block content %}
-<h1>{% if system_guide %}System Guide{% else %}User Guide{% endif %}</h1>
-<p class="muted">Agora Business Operating System is the signed-in shell for this deployment. The guide follows the sections in the sidebar.</p>
-
-<h2>Monitor &amp; Manage</h2>
-<p><strong>Analytics</strong> is where you ask a question. Choose the sources the question should read, then ask in the box at the bottom of the board. Clear the board when you want to start again. Use the display theme control to change how the board looks.</p>
-<p><strong>Pinned Views</strong> in Analytics Scope keeps the questions you saved. Open one to run it again.</p>
-<p><strong>Documents</strong> holds files you upload for a question. A document is visible to you, not to every account on the tenant.</p>
-<p><strong>Logs</strong> holds three records:</p>
-<ul>
-  <li><strong>Workflow events</strong> are the operational log for people who may read them.</li>
-  <li><strong>User events</strong> are the record of who changed what.</li>
-  <li><strong>Endpoint events</strong> list twins and the metrics those twins report.</li>
-</ul>
-
-<h2>Health &amp; Events</h2>
-<p><strong>Thresholds</strong> set the bounds on a twin's metric. <strong>Business events</strong> are the order and inventory events Agora has raised for sites you can read.</p>
-<p><strong>Notifications</strong> names where an alert is sent. <strong>Targets</strong> are the addresses. <strong>Routing</strong> binds a threshold to a target.</p>
-
-<h2>Configure</h2>
-<p><strong>Devices</strong> is the catalog. From that screen you add and edit devices, and you open device types, gateways, and sensors. Those are part of Devices, not separate menus.</p>
-<p><strong>Conduits</strong> is how a device connects.</p>
-<ul>
-  {% if owner %}<li><strong>MQTT</strong> is one screen: the broker files (passwd and acl) and the credential you issue for a device. A credential is shown once and is not stored.</li>
-  <li><strong>Webhooks</strong> registers a source key on a device.</li>{% else %}
-  <li>Use the connection settings to connect a device and check how it reports.</li>{% endif %}
-</ul>
-
-<h2>Organizations</h2>
-<p><strong>Users</strong> is where an authorized person invites someone, grants a role at a company or a site, and retires an account. <strong>Sites</strong> and <strong>Companies</strong> are the places those grants attach to. A site sits under the tenant or under a client company. A client company is not a site.</p>
-
-<h2>Account menu</h2>
-<p>Choose <strong>Account</strong> from the account menu for appearance, the color palette, and your password. Changing the password signs out your other sessions.</p>
-<p>The account menu at the top of the rail has <strong>Account</strong>, <strong>Security</strong>, and <strong>Log out</strong>.</p>
-
-<h2>{% if system_guide %}References{% else %}Data{% endif %}</h2>
-<ul class="help-reference-links">
-  <li><a href="{% url 'core:schema_dictionary' %}">Data dictionary</a></li>
-  {% if schema_maps %}
-  <li><a href="{% url 'core:schema_maps' %}">Schema maps</a></li>
-  {% endif %}
-  {% if owner %}
-  <li><a href="{% url 'dashboard_examples' %}">Dashboard examples</a> shows how to build a dashboard from Websites data.</li>
-  <li><a href="{% url 'component_library' %}">Component library</a></li>
-  {% endif %}
-  {% if system_guide %}
-  <li><a href="{% url 'style_guide' %}">Style guide</a></li>
-  <li><span class="muted" role="link" aria-disabled="true">Floorplans</span></li>
-  <li><span class="muted" role="link" aria-disabled="true">Wiki</span></li>
-  {% endif %}
-</ul>
+<h1>User Guide</h1>
 {% endblock %}

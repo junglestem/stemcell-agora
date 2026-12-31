@@ -1,7 +1,10 @@
 {% extends "core/base.html" %}
 {% block title %}Component library · Agora{% endblock %}
+{% block breadcrumb %}
+<nav class="shell-crumbs crumbs" aria-label="Breadcrumb">/ <a href="{% url 'core:wiki_index' %}">Wiki Index</a> / Component Library</nav>
+{% endblock %}
 {% block content %}
-<h1>Component library</h1>
+<h1>Component Library</h1>
 <p>{{ count }} OpenUI components in registry version {{ version }}. <a href="{% url 'dashboard_examples' %}">Dashboard examples</a> shows worked Websites prompts that land on an exact layout, with the Lang each one produces.</p>
 {% for surface, components in groups.items %}
 {% if components %}

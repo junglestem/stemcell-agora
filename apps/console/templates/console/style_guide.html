@@ -8,8 +8,11 @@
   <script src="{% static 'intake/form.js' %}" defer></script>
 {% endblock %}
 {% block title %}Style guide · {{ tenant.name }}{% endblock %}
+{% block breadcrumb %}
+<nav class="shell-crumbs crumbs" aria-label="Breadcrumb">/ <a href="{% url 'core:wiki_index' %}">Wiki Index</a> / Style Guide</nav>
+{% endblock %}
 {% block content %}
-<h1>Style guide</h1>
+<h1>Style Guide</h1>
 <p>Measure ABOS components against these live examples in the default theme, in light and dark.</p>
 <p>The Analytics composer row follows this guide. Other Analytics components use a separate library.</p>
 

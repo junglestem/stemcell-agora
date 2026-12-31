@@ -1,0 +1,17 @@
+{% extends "core/base.html" %}
+{% block title %}Wiki Index · Agora{% endblock %}
+{% block content %}
+<h1>Wiki Index</h1>
+{# Set this UTC timestamp when the index is updated. #}
+{% with updated="2026-12-31T02:15:30Z" %}
+<p class="muted">Updated <time datetime="{{ updated }}" data-local="iso-seconds" title="{{ updated }}">{{ updated|slice:":10" }} {{ updated|slice:"11:19" }}</time></p>
+{% endwith %}
+<ul class="help-reference-links">
+  <li><a href="{% url 'core:schema_dictionary' %}">Data Dictionary</a></li>
+  <li><a href="{% url 'core:schema_maps' %}">Schema</a></li>
+  <li><span class="muted" role="link" aria-disabled="true">Floorplan</span></li>
+  <li><a href="{% url 'component_library' %}">Component Library</a></li>
+  <li><a href="{% url 'dashboard_examples' %}">Dashboard Examples</a></li>
+  <li><a href="{% url 'style_guide' %}">Style Guide</a></li>
+</ul>
+{% endblock %}

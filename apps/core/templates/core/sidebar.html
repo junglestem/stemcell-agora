@@ -33,7 +33,7 @@
     <input type="search" id="shell-search-input" placeholder="Search" aria-label="Search navigation">
     <form method="dialog"><button type="submit" aria-label="Close search">Esc</button></form>
   </div>
-  <ul>{% for item in shell_search %}<li><a href="{{ item.url }}">{{ item.label }} <small>{{ item.trail }}</small></a></li>{% endfor %}</ul>
+  <ul>{% for item in shell_search %}<li><a href="{{ item.url }}"{% if item.new_tab %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ item.label }} <small>{{ item.trail }}</small></a></li>{% endfor %}</ul>
   {% include "core/empty_state.html" with id="shell-search-empty" hidden=True icon="search" heading="No results" body="Try a different search term." only %}
   <footer><kbd>Esc</kbd> Close <kbd>Enter</kbd> Go</footer>
 </dialog>

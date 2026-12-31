@@ -14,13 +14,16 @@ from config.testkit import World
 class ComponentHelpTests(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.owner = World().olive
+        world = World()
+        world.acme.slug = "junglestem"
+        world.acme.save(update_fields=["slug"])
+        cls.owner = world.olive
 
     def test_guide_links_to_signed_in_library_with_every_component(self):
         url = reverse("component_library")
         self.assertEqual(self.client.get(url).status_code, 302)
         self.client.force_login(self.owner)
-        self.assertContains(self.client.get(reverse("core:app_help_view")), f'href="{url}"')
+        self.assertContains(self.client.get(reverse("core:wiki_index")), f'href="{url}"')
 
         response = self.client.get(url)
         names = {path.stem for path in descriptors.DESCRIPTOR_DIR.glob("[!_]*.json")}

@@ -368,10 +368,11 @@ def _is_tenant_owner(request):
     return access.has_tenant_owner_tier(request.user)
 
 
+@never_cache
 @tenant_scope
 @require_safe
 def style_guide(request):
-    if not _is_tenant_owner(request):
+    if not access.can_view_wiki(request.user):
         raise Http404("Not found.")
 
     # The stock ABOS tokens are the measurement surface even when the tenant

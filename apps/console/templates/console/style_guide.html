@@ -95,7 +95,7 @@
   <ul>
     <li><strong>Context chip.</strong> Use a fixed-width rounded rectangle with a centered context name and semantic fill. Removable contexts have a bare × glyph.</li>
     <li><strong>Target, Add and Play.</strong> Use circular icon buttons with accessible names and a visible keyboard focus outline.</li>
-    <li><strong>Ask.</strong> Use a filled primary button with standard button corners and an up arrow.</li>
+    <li><strong>Ask.</strong> Use a filled primary button with standard button corners and an up arrow. During a query, disable the button, use the grey control treatment, and show a spinner with the accessible name “Query running”. Restore Ask when the query finishes.</li>
     <li><strong>Clear board.</strong> Use the bordered secondary button with a text label.</li>
     <li><strong>Question box.</strong> Fill the available space with a 46 px field outline, standard field corners and a 40 px editor.</li>
   </ul>
@@ -106,6 +106,7 @@
       <button type="button" class="add" aria-label="Upload documents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       <input aria-label="Question" placeholder="Question">
       <button type="button" class="send" aria-label="Ask"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+      <button type="button" class="send" aria-label="Query running" title="Query running" disabled data-running><svg viewBox="0 0 24 24" aria-hidden="true"><g class="send-running"><path d="M20 12a8 8 0 1 1-8-8"/></g></svg></button>
     </div>
     <button type="button">Clear board</button>
     <button type="button" class="rotation-toggle" aria-label="Play"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></button>

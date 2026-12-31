@@ -18,6 +18,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 
+from ..query_protection import read_budget
 from .. import composer_client as composer
 from apps.core.services import utcnow
 
@@ -254,7 +255,9 @@ def steer(utterance: str, key, raw_queries, lang: str, summary: str, params: dic
         return Steered("not_for_board")  # no model: the question box answers as it always does
     params = copy.deepcopy(params) if isinstance(params, dict) else {}
     layout = list(layout) if isinstance(layout, list) else []
-    base, _ = generate.rerun(key, raw_queries, lang, summary, {}, scope, layout=layout)  # nothing chosen: every control's own values, and the layout as the viewer has it
+    # Read each control's available values against the viewer's current layout.
+    with read_budget():
+        base, _ = generate.rerun(key, raw_queries, lang, summary, {}, scope, layout=layout)
     if not base.ok:
         return Steered("refused", reply=base.refusal)
     selected = base.integrations if len(base.integrations) > 1 else base.integration
@@ -294,7 +297,8 @@ def steer(utterance: str, key, raw_queries, lang: str, summary: str, params: dic
                 if problems:
                     break
             if not problems:
-                made, accepted = generate.rerun(key, raw_queries, lang, summary, state["params"], scope, layout=state["layout"], strict=True)
+                with read_budget():
+                    made, accepted = generate.rerun(key, raw_queries, lang, summary, state["params"], scope, layout=state["layout"], strict=True)
                 if not made.ok:
                     problems = [made.refusal]
                 elif any(accepted.get(k) != state["params"].get(k) for k in BOARD_PARAMS):

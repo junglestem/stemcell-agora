@@ -364,22 +364,35 @@ def moab_staged_facts(*, integration, dataset, domain, grants, fields=None):
     return records
 
 
-def moab_staged_page(*, integration, dataset, domain, grants, fields=None, limit=None):
+def moab_staged_page(*, integration, dataset, domain, grants, fields=None, limit=None, exclude_objects_with_only=None):
     if "moab_ro" not in connections or not (nodes := _fact_read_nodes(grants)):
         return [], 0, None
     # Untagged GitHub facts predate wide intake and passed the old intake gate.
     accounts = _github_read_accounts() if integration == "github" else []
+    # Check the original object before projection, counting, and LIMIT.
+    detail = sql.SQL("")
+    params = [integration, dataset, sorted(nodes), accounts, accounts]
+    if exclude_objects_with_only == ():
+        detail = sql.SQL("AND payload <> '{}'::jsonb")
+    elif exclude_objects_with_only:
+        detail = sql.SQL("""
+                  AND CASE WHEN jsonb_typeof(payload) = 'object'
+                           THEN payload = '{}'::jsonb OR payload - %s::text[] <> '{}'::jsonb
+                           ELSE true END""")
+        params.append(list(exclude_objects_with_only))
+    params.extend((domain, limit))
     with transaction.atomic(using="moab_ro"), connections["moab_ro"].cursor() as cursor:
         _bind_department_grants(cursor, grants)
         started = time.monotonic()
         cursor.execute(sql.SQL("""
             WITH visible AS NOT MATERIALIZED (
-                SELECT endpoint_id, source_record, observed_at, staged_at, {} AS projected, rbac_domain
+                SELECT endpoint_id, source_record, observed_at, staged_at, {projection} AS projected, rbac_domain
                 FROM public.v_shared_current_facts
                 WHERE integration_key = %s AND dataset = %s
                   AND org_node_id = ANY(%s::uuid[])
                   AND (cardinality(%s::text[]) = 0 OR payload->>'_collector_account' IS NULL
                        OR payload->>'_collector_account' = ANY(%s::text[]))
+                  {detail}
             ), chosen_domain AS (
                 SELECT rbac_domain FROM visible
                 ORDER BY (rbac_domain = %s) DESC, endpoint_id, source_record
@@ -394,7 +407,7 @@ def moab_staged_page(*, integration, dataset, domain, grants, fields=None, limit
             SELECT source_record, observed_at, staged_at, projected, total, newest_stage
             FROM page
             ORDER BY endpoint_id, source_record
-        """).format(_fact_projection(fields)), (integration, dataset, sorted(nodes), accounts, accounts, domain, limit))
+        """).format(projection=_fact_projection(fields), detail=detail), params)
         fetched = cursor.fetchall()
         latency_ms = int((time.monotonic() - started) * 1000)
     note_staged_read(integration, latency_ms)

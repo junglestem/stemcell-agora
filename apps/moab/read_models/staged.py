@@ -109,10 +109,22 @@ def _quickbooks_projections():
     return book
 
 
-# ap, gw, and site report GETs stage {o, oid, site}. The byte series needs a typed POST
-# this collector does not send. user reports have no staged rows and keep the series fields.
-_UNIFI_REPORT_ROLLUP = "object:o object_id:oid site"
+# Typed POST /stat/report/<interval>.<scope> stages this series. The attrs are
+# time, bytes, tx_bytes, and rx_bytes.
 _UNIFI_REPORT_SERIES = "time:i bytes:n tx_bytes:n rx_bytes:n"
+# Bare GET left {} on the DPI datasets and {o, oid, site} on these twelve reports.
+# An empty typed poll writes _empty.<dataset> and does not replace that current
+# fact, and this poller does not retire a shorter window. Client (.user) reports
+# stay on GET, so they are not in this set.
+_UNIFI_TYPED_DETAIL = frozenset({
+    "stat_dpi",
+    "stat_sitedpi",
+    *(
+        f"stat_report_{period}.{suffix}"
+        for period in ("5minutes", "hourly", "daily", "monthly")
+        for suffix in ("ap", "gw", "site")
+    ),
+})
 
 
 PROJECTIONS = {
@@ -241,6 +253,8 @@ PROJECTIONS = {
         "known_rogue_access_point": ("rest_rogueknown", "id:_id ssid"),
         "current_channel": ("stat_current-channel", "code name"),
         "country_code": ("stat_ccode", "code name"),
+        "traffic_category": ("stat_dpi", "category:cat application:app tx_bytes:n rx_bytes:n"),
+        "site_traffic_category": ("stat_sitedpi", "category:cat application:app tx_bytes:n rx_bytes:n"),
         "dashboard_status": ("stat_dashboard", "time:i"),
         "speed_test": ("stat_report_archive.speedtest", "time:i download:n:xput_download upload:n:xput_upload latency:n"),
         "firewall_rule": ("rest_firewallrule", "id:_id name enabled:b action"),
@@ -265,7 +279,7 @@ PROJECTIONS = {
         **{
             f"{period}_{entity}_report": (
                 f"stat_report_{dataset_period}.{suffix}",
-                _UNIFI_REPORT_SERIES if suffix == "user" else _UNIFI_REPORT_ROLLUP,
+                _UNIFI_REPORT_SERIES,
             )
             for period, dataset_period in (("five_minute", "5minutes"), ("hourly", "hourly"), ("daily", "daily"), ("monthly", "monthly"))
             for entity, suffix in (("site", "site"), ("access_point", "ap"), ("client", "user"), ("gateway", "gw"))
@@ -358,8 +372,9 @@ SCHEMA_NOTES = {
         "current_channel is the site country's allowed-channel table (code and name). The channels_* "
         "lists stay on the payload. dashboard_status carries the sample time. firmware_update is the "
         "controller update check: latest version, download link, and whether the controller can be upgraded.",
-        "Access-point, gateway, and site report rows are the rollup identity the classic GET stages: "
-        "object, object id, and site. They do not carry the byte series.",
+        "Access-point, gateway, site, and client report rows carry the byte series: time, bytes, "
+        "tx_bytes, and rx_bytes. Traffic category rows (stat_dpi and stat_sitedpi) carry category, "
+        "application, tx_bytes, and rx_bytes from the typed by_app read.",
     ),
     "quickbooks": (
         "invoice, payment, and account keep their bookkeeping fields. "
@@ -852,6 +867,14 @@ def _legacy_rule_airports(scope):
     return airports
 
 
+def _legacy_unifi_filter(key, dataset):
+    """Exclude the bare-GET object shape for the affected UniFi datasets."""
+    if key != "unifi_home" or dataset not in _UNIFI_TYPED_DETAIL:
+        return {}
+    identity_keys = () if dataset in {"stat_dpi", "stat_sitedpi"} else ("o", "oid", "site")
+    return {"exclude_objects_with_only": identity_keys}
+
+
 def _stored(key, dataset, scope, fields=None):
     """Latest rows on the integration's domain, then on any other domain this viewer can read."""
     primary = DOMAINS.get(key, "operations")
@@ -896,15 +919,26 @@ def _project(key, entity, scope, name, dataset, query_spec=None):
     # The recurring transaction wrapper key varies with the transaction type.
     unwraps = key in _QUICKBOOKS_KEYS and dataset == "recurringtransaction"
     projected = None if expands or unwraps else sorted(paths)
-    if limit is None:
+    legacy_filter = _legacy_unifi_filter(key, dataset)
+    if limit is None and not legacy_filter:
         records = _stored(key, dataset, scope, projected)
-        staged = max((staged for _, _, staged, _ in records), default=None)
         total = None
+        staged = max((staged for _, _, staged, _ in records), default=None)
     else:
         records, total, staged = shared.moab_staged_page(
             integration=key, dataset=dataset, domain=DOMAINS.get(key, "operations"),
-            grants=scope.fact_grants, fields=projected, limit=limit,
+            grants=scope.fact_grants, fields=projected, limit=limit, **legacy_filter,
         )
+
+    if not records and legacy_filter:
+        # Current facts remain, but none of them are typed detail. That is a
+        # zero, not a grant miss: empty_read would say the rows cannot be seen.
+        _, leftover_total, leftover_staged = shared.moab_staged_page(
+            integration=key, dataset=dataset, domain=DOMAINS.get(key, "operations"),
+            grants=scope.fact_grants, limit=1,
+        )
+        if leftover_total and leftover_staged is not None:
+            return _settled_read(key, dataset, [], leftover_staged, utcnow(), 0 if limit is not None else None)
     if not records:
         return empty_read(key, dataset, name)
     now = utcnow()
@@ -918,7 +952,7 @@ def _project(key, entity, scope, name, dataset, query_spec=None):
     ]
     if limit is not None:
         rows = [{field: row[field] for field in query_spec.select} for row in rows]
-    return _settled_read(key, dataset, rows, staged, now, total)
+    return _settled_read(key, dataset, rows, staged, now, total if limit is not None else None)
 
 
 def _project_qbo_profit(key, scope, name, fields):

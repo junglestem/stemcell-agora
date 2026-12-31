@@ -29,6 +29,7 @@ from apps.moab.components.composition import violations
 from apps.moab.composer_client import Completion
 from apps.moab.integrations import Integration
 from apps.moab.integrations.generation import Generation, _check, _execute, _generate, payload
+from apps.moab.integrations.query import Query
 from apps.moab.integrations.prompt import ASSIST_DIVIDER, LITERAL_POLICY, assisted
 from apps.moab.integrations.schema import Entity, Field, Schema
 from apps.moab.models import QueryPlan
@@ -1033,10 +1034,119 @@ class AskReadTests(TestCase):
         }
         expected = classic | {"site", "device", "client", "device_detail", "device_statistics"}
         held = {dataset for key, dataset in EXCLUSIONS if key == "unifi_home"}
-        self.assertEqual(held, {"stat_dpi", "stat_sitedpi"})
+        self.assertEqual(held, set())
         surface = staged.SURFACES["unifi_home"]
         entities = integrations.get("unifi_home").schema.describe()["entities"]
-        self.assertEqual({surface[entity["name"]][0] for entity in entities}, expected - held)
+        shown = {surface[entity["name"]][0] for entity in entities}
+        self.assertEqual(shown, expected)
+        self.assertIn("stat_dpi", shown)
+        self.assertIn("stat_sitedpi", shown)
+
+    def test_legacy_bare_get_facts_do_not_fill_the_composer_after_an_empty_typed_poll(self):
+        """A current {} or {o, oid, site} fact survives an empty typed poll and must not take a page slot.
+
+        The empty observation is ``_empty.<dataset>``. It does not replace the
+        bare-GET row, and the poller does not retire it. The composer still
+        counts only rows that carry a typed scalar.
+        """
+        site = {"site": "default"}
+        _stage("unifi_home", [
+            Record("stat_dpi", "default:0", {}, scope=site, snapshot=True),
+            Record("stat_dpi", "default:a", {
+                "cat": 4, "app": 7, "tx_bytes": 10, "rx_bytes": 20,
+            }, scope=site, snapshot=True),
+            Record("stat_dpi", "default:b", {
+                "cat": 9, "app": 8, "tx_bytes": 11, "rx_bytes": 21,
+            }, scope=site, snapshot=True),
+            Record("stat_sitedpi", "default:0", {}, scope=site, snapshot=True),
+            Record("stat_report_hourly.ap", "default:0", {
+                "o": "ap", "oid": "old", "site": "default",
+            }, scope=site, snapshot=True),
+            Record("stat_report_hourly.ap", "default:real", {
+                "o": "ap", "oid": "obj-1", "site": "default",
+                "time": 1735689600000, "bytes": 9000, "tx_bytes": 3000, "rx_bytes": 6000,
+            }, scope=site, snapshot=True),
+        ])
+
+        def handler(method, url, kwargs):
+            if url.endswith("/api/login"):
+                return 200, {"meta": {"rc": "ok"}}, {"cookies": {"unifises": "session-secret"}}
+            if url.endswith("/logout"):
+                return 200, {}, None
+            if url.endswith("/api/self/sites"):
+                return 200, {"meta": {"rc": "ok"}, "data": [{"name": "default", "desc": "Home"}]}, None
+            if url.endswith("/stat/dpi") or url.endswith("/stat/sitedpi"):
+                self.assertEqual(method, "POST")
+                self.assertEqual(kwargs["json"], {"type": "by_app"})
+                return 200, {"meta": {"rc": "ok"}, "data": {}}, None
+            return 200, {"meta": {"rc": "ok"}, "data": []}, None
+
+        outcome, _calls = run(unifi_home.poll, {
+            "UNIFI_HOME_USERNAME": "admin", "UNIFI_HOME_PASSWORD": "pw",
+        }, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler)
+        for dataset in ("stat_dpi", "stat_sitedpi", "stat_report_hourly.ap"):
+            polled = [record for record in outcome.records if record.dataset == dataset]
+            self.assertTrue(polled, dataset)
+            self.assertTrue(all(record.empty for record in polled), dataset)
+        _stage("unifi_home", outcome.records)
+
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT endpoint.dataset, current.source_record, fact.payload
+                FROM public.facts_record_current AS current
+                JOIN public.facts_endpoint AS endpoint ON endpoint.id = current.endpoint_id
+                JOIN public.facts_fact AS fact ON fact.id = current.fact_id
+                WHERE endpoint.integration_key = 'unifi_home'
+                  AND endpoint.dataset IN (
+                    'stat_dpi', 'stat_sitedpi', '_empty.stat_dpi', '_empty.stat_sitedpi',
+                    'stat_report_hourly.ap'
+                  )
+                ORDER BY endpoint.dataset, current.source_record
+            """)
+            current = cursor.fetchall()
+        by_dataset = {}
+        for dataset, source, payload in current:
+            if isinstance(payload, str):
+                payload = json.loads(payload)
+            by_dataset.setdefault(dataset, []).append((source, payload))
+        self.assertEqual(
+            [source for source, _payload in by_dataset["stat_dpi"]],
+            ["default:0", "default:a", "default:b"],
+        )
+        self.assertEqual(by_dataset["stat_dpi"][0][1], {})
+        self.assertEqual(by_dataset["stat_sitedpi"], [("default:0", {})])
+        self.assertEqual(by_dataset["stat_report_hourly.ap"][0], (
+            "default:0", {"o": "ap", "oid": "old", "site": "default"},
+        ))
+        self.assertIn("_empty.stat_dpi", by_dataset)
+        self.assertIn("_empty.stat_sitedpi", by_dataset)
+
+        queries = [
+            Query("dpi", "traffic_category", ("category", "application", "tx_bytes", "rx_bytes"), limit=1),
+            Query("site", "site_traffic_category", ("category", "application", "tx_bytes", "rx_bytes"), limit=1),
+            Query("ap", "hourly_access_point_report", ("time", "bytes", "tx_bytes", "rx_bytes"), limit=1),
+        ]
+        with self._patched()[0], self._patched()[1], self._patched()[2]:
+            datasets = _execute(queries, integrations.get("unifi_home"), document_views.scope_for(self.owner))
+        self.assertEqual(datasets["dpi"]["rows"], [{
+            "category": "4", "application": "7", "tx_bytes": 10.0, "rx_bytes": 20.0,
+        }])
+        self.assertEqual(datasets["dpi"]["total"], 2)
+        self.assertTrue(datasets["dpi"]["truncated"])
+        self.assertEqual(datasets["dpi"]["source"]["outcome"], "matched")
+        self.assertEqual(datasets["site"]["rows"], [])
+        self.assertEqual(datasets["site"]["total"], 0)
+        self.assertFalse(datasets["site"]["truncated"])
+        self.assertEqual(datasets["site"]["source"]["state"], "settled")
+        self.assertEqual(datasets["site"]["source"]["outcome"], "zero")
+        self.assertEqual(datasets["ap"]["rows"], [{
+            "time": 1735689600000, "bytes": 9000.0, "tx_bytes": 3000.0, "rx_bytes": 6000.0,
+        }])
+        self.assertEqual(datasets["ap"]["total"], 1)
+        self.assertFalse(datasets["ap"]["truncated"])
+        for part in datasets.values():
+            for row in part["rows"]:
+                self.assertTrue(any(value is not None for value in row.values()), row)
 
     def test_unifi_fresh_ask_binds_health_devices_and_alarms_in_both_modes(self):
         records = [

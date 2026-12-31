@@ -21,6 +21,15 @@ routes stay in ``CONTROLLER_EXCLUSIONS`` and are not requested: this controller 
 for the deployment's view-only login. A failure of one dataset does not drop the other
 reads from that cycle. Session cookies are kept for the persistence guard and are not
 staged.
+
+``stat/dpi`` and ``stat/sitedpi`` are typed POSTs ``{"type": "by_app"}``. That is the
+read in this controller family whose rows carry ``cat``, ``app``, ``tx_bytes``, and
+``rx_bytes`` (``list_dpi_stats_filtered`` on ``stat/sitedpi``; the same body on
+``stat/dpi``). A ``by_app`` table is flattened to those rows. The twelve
+access-point, gateway, and site reports are typed POSTs to
+``/stat/report/<interval>.<scope>`` with ``attrs``, ``start``, and ``end``. The
+attrs are ``time``, ``bytes``, ``tx_bytes``, and ``rx_bytes``. Client reports and
+every other classic read stay a bare GET.
 """
 from apps.commondata.collector.errors import BudgetExhausted, NotConfigured, PollError, propagate_throttle
 from apps.commondata.collector.http import status_error
@@ -86,6 +95,29 @@ CLASSIC_ENDPOINTS = CLASSIC_BASE + CLASSIC_SURFACE + CLASSIC_READS
 # The bare request is the GET ``_classic_get`` sends, with no query and no body.
 # Evidence: agora-collector job job-dclo61m1egvs73cn1d5g, posted on PR #367.
 # https://github.com/junglestem/stemcell-agora/pull/367#issuecomment-7985179071
+# Typed reads. Everything else in CLASSIC_ENDPOINTS stays the bare GET.
+DPI_READS = (
+    "/api/s/{site}/stat/dpi",
+    "/api/s/{site}/stat/sitedpi",
+)
+# by_app rows carry both cat and app. by_cat rows do not, so one declaration cannot
+# promise app for that body. The site and client tables use the same type.
+DPI_BODY = {"type": "by_app"}
+# Access-point, gateway, and site. Client (.user) and the speed-test archive stay GET.
+REPORT_SERIES_SCOPES = frozenset({"ap", "gw", "site"})
+REPORT_ATTRS = ("time", "bytes", "tx_bytes", "rx_bytes")
+# Windows the Art-of-WiFi stat_*_site / stat_*_aps / stat_*_gateway reads send.
+# Daily and monthly end on the hour, the same way those methods do.
+_HOUR_MS = 3600 * 1000
+REPORT_SPAN_MS = {
+    "5minutes": 12 * _HOUR_MS,
+    "hourly": 7 * 24 * _HOUR_MS,
+    "daily": 52 * 7 * 24 * _HOUR_MS,
+    "monthly": 52 * 7 * 24 * _HOUR_MS,
+}
+REPORT_HOUR_ALIGNED = frozenset({"daily", "monthly"})
+
+
 CONTROLLER_EXCLUSIONS = {
     "/api/s/{site}/stat/session": (
         "Controller returns 400 to the bare request. Parameter rejection, not a missing route. "
@@ -148,7 +180,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         username = str(credentials.get("UNIFI_HOME_USERNAME") or "").strip()
         password = str(credentials.get("UNIFI_HOME_PASSWORD") or "")
         try:
-            classic = _classic(http, root, username, password, verify)
+            classic = _classic(http, root, username, password, verify, now)
         except PollError as exc:
             propagate_throttle(exc)
             if not records:
@@ -224,7 +256,7 @@ def _cookie_secrets(cookies):
     return secrets
 
 
-def _classic(http, root, username, password, verify):
+def _classic(http, root, username, password, verify, now):
     response = http.request(
         "POST", root + LOGIN_PATH, json={"username": username, "password": password},
         headers={"Accept": "application/json"}, verify=verify,
@@ -250,10 +282,12 @@ def _classic(http, root, username, password, verify):
                     if record.state == "settled" and not record.empty and record.scope
                 ]
                 continue
-            records.extend(_classic_records(http, root, headers, cookies, verify, template, dataset))
+            records.extend(_classic_records(http, root, headers, cookies, verify, template, dataset, now=now))
         for ref in discovered:
             for template, dataset in CLASSIC_SITE_READS:
-                records.extend(_classic_records(http, root, headers, cookies, verify, template, dataset, site=ref))
+                records.extend(_classic_records(
+                    http, root, headers, cookies, verify, template, dataset, site=ref, now=now,
+                ))
         return Outcome(records, secrets=_cookie_secrets(cookies))
     finally:
         try:
@@ -284,15 +318,20 @@ def _discovery_records(http, root, headers, cookies, verify):
     return records
 
 
-def _classic_records(http, root, headers, cookies, verify, template, dataset, *, site=None):
+def _classic_records(http, root, headers, cookies, verify, template, dataset, *, site=None, now=None):
     scope = {"site": site} if site else None
     source = site or "controller"
     try:
         parts = {"site": site} if site else {}
-        data = _classic_data(_classic_get(http, root, headers, cookies, verify, template, **parts))
+        body = _typed_body(template, now)
+        data = _classic_data(_classic_get(http, root, headers, cookies, verify, template, body=body, **parts))
     except PollError as exc:
         propagate_throttle(exc)
         return [Record(dataset, source, state="failed", error_class=exc.error_class, scope=scope)]
+    if template in DPI_READS:
+        data = _detail_rows(data)
+    elif body is not None:
+        data = [row for row in data if row != {}]
     if not data:
         return _empty_observation(dataset, site=site)
 
@@ -356,11 +395,58 @@ def _api_get(http, base, headers, verify, template, params=None, **parts):
     return body
 
 
-def _classic_get(http, root, headers, cookies, verify, template, **parts):
+def _typed_body(template, now):
+    """JSON body for a typed read, or None when the route stays a bare GET."""
+    if template in DPI_READS:
+        return dict(DPI_BODY)
+    marker = "/stat/report/"
+    if marker not in template or template.endswith(".speedtest"):
+        return None
+    period, _, scope = template.rsplit("/", 1)[-1].partition(".")
+    span = REPORT_SPAN_MS.get(period)
+    if scope not in REPORT_SERIES_SCOPES or span is None or now is None:
+        return None
+    end = int(now.timestamp() * 1000)
+    if period in REPORT_HOUR_ALIGNED:
+        end -= end % _HOUR_MS
+    return {"attrs": list(REPORT_ATTRS), "start": end - span, "end": end}
+
+
+def _detail_rows(rows):
+    """Flatten a DPI table. Flat rows pass through. A ``by_app`` table becomes its rows.
+
+    An empty object is not a detail row. The client table's ``mac`` stays on each
+    row so the station identity is not dropped with the wrapper.
+    """
+    detailed = []
+    for item in rows:
+        if not isinstance(item, dict) or not item:
+            continue
+        nested = item.get("by_app")
+        if isinstance(nested, list):
+            mac = item.get("mac")
+            for entry in nested:
+                if not isinstance(entry, dict) or not entry:
+                    continue
+                row = dict(entry)
+                if mac not in (None, "") and "mac" not in row:
+                    row["mac"] = mac
+                detailed.append(row)
+            continue
+        detailed.append(item)
+    return detailed
+
+
+def _classic_get(http, root, headers, cookies, verify, template, body=None, **parts):
     if template not in CLASSIC_ENDPOINTS:
         raise PollError("refused_path")
     path = template.format(**{key: segment(value, SITE_REF) for key, value in parts.items()})
-    response = http.request("GET", root + path, headers=headers, cookies=cookies, verify=verify)
+    kwargs = {"headers": headers, "cookies": cookies, "verify": verify}
+    method = "GET"
+    if body is not None:
+        method = "POST"
+        kwargs["json"] = body
+    response = http.request(method, root + path, **kwargs)
     if response.status_code != 200:
         raise status_error(response)
     body = response.json()

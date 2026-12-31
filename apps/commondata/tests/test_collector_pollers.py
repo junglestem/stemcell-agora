@@ -3261,6 +3261,104 @@ class UniFiTests(SimpleTestCase):
         with self.assertRaises(NotConfigured):
             run(unifi_home.poll, {}, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler)
 
+    def test_typed_dpi_and_report_reads_stage_the_detail(self):
+        """POST by_app and the report series. Client reports and other reads stay GET."""
+        from apps.commondata.tests.unifi_typed_fixtures import (
+            DPI_PROMISED, DPI_RESPONSE, REPORT_PERIODS, REPORT_PROMISED, REPORT_SERIES_SCOPES,
+            SITEDPI_RESPONSE, report_response,
+        )
+        from apps.moab.read_models.exposure import withholds_empty_object
+
+        def handler(method, url, kwargs):
+            if url.endswith("/api/login"):
+                self.assertEqual(method, "POST")
+                return 200, {"meta": {"rc": "ok"}}, {"cookies": {"unifises": "session-secret"}}
+            if url.endswith("/logout"):
+                return 200, {}, None
+            if url.endswith("/api/self/sites"):
+                return 200, {"meta": {"rc": "ok"}, "data": [{"name": "default", "desc": "Home"}]}, None
+            if url.endswith("/stat/dpi"):
+                self.assertEqual(method, "POST")
+                self.assertEqual(kwargs["json"], {"type": "by_app"})
+                return 200, DPI_RESPONSE, None
+            if url.endswith("/stat/sitedpi"):
+                self.assertEqual(method, "POST")
+                self.assertEqual(kwargs["json"], {"type": "by_app"})
+                return 200, SITEDPI_RESPONSE, None
+            for period in REPORT_PERIODS:
+                for scope in (*REPORT_SERIES_SCOPES, "user"):
+                    if not url.endswith(f"/stat/report/{period}.{scope}"):
+                        continue
+                    if scope == "user":
+                        self.assertEqual(method, "GET")
+                        self.assertNotIn("json", kwargs)
+                        return 200, {"meta": {"rc": "ok"}, "data": []}, None
+                    self.assertEqual(method, "POST")
+                    body = kwargs["json"]
+                    self.assertEqual(body["attrs"], ["time", "bytes", "tx_bytes", "rx_bytes"])
+                    end = int(NOW.timestamp() * 1000)
+                    if period in unifi_home.REPORT_HOUR_ALIGNED:
+                        end -= end % unifi_home._HOUR_MS
+                    self.assertEqual(body["end"], end)
+                    self.assertEqual(body["start"], end - unifi_home.REPORT_SPAN_MS[period])
+                    return 200, report_response(scope), None
+            if url.endswith("/stat/report/archive.speedtest"):
+                self.assertEqual(method, "GET")
+                return 200, {"meta": {"rc": "ok"}, "data": []}, None
+            self.assertEqual(method, "GET")
+            return 200, {"meta": {"rc": "ok"}, "data": [{"_id": "1", "name": "row"}]}, None
+
+        outcome, calls = run(unifi_home.poll, {
+            "UNIFI_HOME_USERNAME": "admin", "UNIFI_HOME_PASSWORD": "pw",
+        }, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler)
+        dpi = [record for record in outcome.records if record.dataset == "stat_dpi" and not record.empty]
+        sitedpi = [record for record in outcome.records if record.dataset == "stat_sitedpi" and not record.empty]
+        self.assertEqual(len(dpi), 1)
+        self.assertEqual(len(sitedpi), 2)
+        self.assertEqual(dpi[0].payload["mac"], "aa:bb:cc:dd:ee:ff")
+        for record in dpi + sitedpi:
+            self.assertFalse(withholds_empty_object(record.payload))
+            self.assertTrue(set(DPI_PROMISED) <= set(record.payload))
+            self.assertNotEqual(record.payload, {})
+        for period in REPORT_PERIODS:
+            for scope in REPORT_SERIES_SCOPES:
+                dataset = f"stat_report_{period}.{scope}"
+                rows = [record for record in outcome.records if record.dataset == dataset and not record.empty]
+                self.assertEqual(len(rows), 1, dataset)
+                self.assertTrue(set(REPORT_PROMISED) <= set(rows[0].payload), dataset)
+                self.assertNotEqual(set(rows[0].payload), {"o", "oid", "site"})
+        posted = [url for method, url, _kwargs in calls if method == "POST" and "/stat/" in url]
+        self.assertEqual(len(posted), 14)
+        self.assertTrue(any(url.endswith("/stat/report/hourly.user") for url in urls(calls)))
+
+    def test_an_empty_dpi_object_is_not_staged_as_detail(self):
+        """A controller that still answers ``{}`` does not settle a detail row."""
+        from apps.moab.read_models.exposure import withholds_empty_object
+
+        def handler(method, url, kwargs):
+            if url.endswith("/api/login"):
+                return 200, {"meta": {"rc": "ok"}}, {"cookies": {"unifises": "session-secret"}}
+            if url.endswith("/logout"):
+                return 200, {}, None
+            if url.endswith("/api/self/sites"):
+                return 200, {"meta": {"rc": "ok"}, "data": [{"name": "default"}]}, None
+            if url.endswith("/stat/dpi") or url.endswith("/stat/sitedpi"):
+                self.assertEqual(method, "POST")
+                self.assertEqual(kwargs["json"], {"type": "by_app"})
+                return 200, {"meta": {"rc": "ok"}, "data": {}}, None
+            return 200, {"meta": {"rc": "ok"}, "data": []}, None
+
+        outcome, _calls = run(unifi_home.poll, {
+            "UNIFI_HOME_USERNAME": "admin", "UNIFI_HOME_PASSWORD": "pw",
+        }, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler)
+        self.assertTrue(withholds_empty_object({}))
+        for dataset in ("stat_dpi", "stat_sitedpi"):
+            rows = [record for record in outcome.records if record.dataset == dataset]
+            self.assertEqual(len(rows), 1, dataset)
+            self.assertTrue(rows[0].empty, dataset)
+            self.assertEqual(rows[0].payload, {"data": []})
+            self.assertNotEqual(rows[0].payload, {})
+
 
 class _Page:
     def __init__(self, status=200, body=b"<html></html>", location=None, encoding=None, fail=None):

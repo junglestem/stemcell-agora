@@ -53,6 +53,7 @@ from apps.commondata.collector.compression import account_skipped_beats, remembe
 from apps.commondata.collector.heartbeat import (
     FIRST_WAIT, ask, effective_cadence, read_beat, snap_down,
 )
+from apps.commondata.collector.memory import log_memory
 from apps.commondata.collector.pollers import REGISTRY
 from apps.commondata.collector.schedule import (
     DISPATCH_LOCK as LOCK_KEY,
@@ -119,14 +120,23 @@ def dispatch_due(connection, *, now=None, environ=None, registry=None, log=None,
     # ``running`` call must not drop the time those take.
     if wall is None:
         wall = ElapsedClock(now)
-    return _cover_wake(
-        connection, now,
-        environ=os.environ if environ is None else environ,
-        registry=REGISTRY if registry is None else registry,
-        log=log, transport=transport, sleep=sleep, prober=prober, clock=clock,
-        completed=completed, pause=pause or _pause, wall=wall,
-        answers={} if answers is None else answers,
-    )
+    started = time.monotonic()
+    record_counts = {}
+    try:
+        return _cover_wake(
+            connection, now,
+            environ=os.environ if environ is None else environ,
+            registry=REGISTRY if registry is None else registry,
+            log=log, transport=transport, sleep=sleep, prober=prober, clock=clock,
+            completed=completed, pause=pause or _pause, wall=wall,
+            answers={} if answers is None else answers, record_counts=record_counts,
+        )
+    finally:
+        log_memory(
+            log, "dispatch_cycle", integration=",".join(record_counts) or "none",
+            records=sum(record_counts.values()), correlation=f"wake={now.isoformat()}",
+            elapsed=time.monotonic() - started,
+        )
 
 
 def _pause(seconds):

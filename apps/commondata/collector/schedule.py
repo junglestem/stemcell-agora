@@ -35,6 +35,7 @@ from apps.commondata.collector.heartbeat import (
     DEFAULT_BEAT, MAX_SECONDS, TOLERANCE, ask, effective_cadence, floor_due, nearest_beat, next_auto_due,
     read_beat, read_max_threads, snap_down, snap_up,
 )
+from apps.commondata.collector.memory import settlement_memory
 from apps.commondata.collector.http import Http
 from apps.commondata.collector.pollers import DEFAULT_RUN_ORDER
 from apps.commondata.collector.pollers.qbo_auth import CLIENT_ENV, INTEGRATION_KEYS, KEY_ENV
@@ -462,7 +463,7 @@ def housekeep(connection, now, log=None):
             cursor.execute("SELECT pg_advisory_unlock(%s)", (HOUSEKEEP_LOCK,))
 
 
-def cycle(connection, *, now, environ, registry, transport=None, sleep=None, prober=None, log=None, clock=None, completed=None, wall=None, warmed=None):
+def cycle(connection, *, now, environ, registry, transport=None, sleep=None, prober=None, log=None, clock=None, completed=None, wall=None, warmed=None, record_counts=None):
     """Poll every integration the keeper accepts. Returns whether any was selected.
 
     ``now`` is the ask. The wall clock is the guard and is not a second ask.
@@ -519,6 +520,11 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
         except Exception as exc:
             if log:
                 log(f"collector cohort failed {type(exc).__name__}")
+    if record_counts is not None:
+        for row in due:
+            if "settlement_records" in row:
+                key = row["key"]
+                record_counts[key] = record_counts.get(key, 0) + row["settlement_records"]
     if missed:
         # Inside the window this would no-op. The wall clock has left it, so the
         # next boundary is the one stored.
@@ -1184,8 +1190,9 @@ def _close_poll(ctx, outcome, exc, finished):
     budget_limited = bool(getattr(outcome, "budget_limited", False))
     failed = bool(outcome.failed) and not budget_limited
     error_class = outcome.error_class if failed else None
+    record_count = len(outcome.records)
     try:
-        with transaction.atomic(using=connection.alias):
+        with settlement_memory(log, row, run_id, record_count), transaction.atomic(using=connection.alias):
             with connection.cursor() as cursor:
                 cursor.execute("""
                     SELECT capture_generation FROM public.collector_integration
@@ -1311,7 +1318,7 @@ def _close_poll(ctx, outcome, exc, finished):
         log(f"collector {key} {'failed ' + error_class if failed and error_class else 'failed' if failed else 'settled'}")
         log(
             f"collector {key} run={run_id} settlement_seconds={monotonic() - settle_started:.3f} "
-            f"records={len(outcome.records)} staged={staged} "
+            f"records={record_count} staged={staged} "
             f"partial={bool(getattr(outcome, 'partial', False))} "
             f"resume_after={getattr(outcome, 'resume_after', None)}"
         )
@@ -1319,7 +1326,7 @@ def _close_poll(ctx, outcome, exc, finished):
 
 def _fail(connection, row, run_id, now, exc, log, *, completed=None, finished=None, wall=None):
     record = Record("_attempt", "poll", state="failed", error_class=exc.error_class)
-    with transaction.atomic(using=connection.alias):
+    with settlement_memory(log, row, run_id, 1), transaction.atomic(using=connection.alias):
         with connection.cursor() as cursor:
             stage_records(cursor, row, [record], now)
             _finish_cursor(

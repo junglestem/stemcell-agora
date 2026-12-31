@@ -1,6 +1,7 @@
 """Hidden query snapshots: compiled plans, replayed on the current rows."""
 import json
 from contextlib import ExitStack
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone as dt_timezone
 from importlib import import_module
 from io import StringIO
@@ -15,14 +16,15 @@ from psycopg.types.json import Jsonb
 
 from apps.commondata.collector.stage import Record
 from apps.commondata.services import assign_integration_department
-from apps.moab import query_history, query_snapshot, query_views, smart_board
+from apps.moab import integrations, query_history, query_snapshot, query_views, smart_board
 from apps.moab.documents.services import upload
 from apps.moab.boards.models import Pin, UserPreference
 from apps.moab.components import descriptors
 from apps.moab.composer_client import Completion
+from apps.moab.integrations.query import Query
 from apps.moab.models import QueryHistory, QueryPlan, SelectedContext
 from apps.moab.read_models import staged, websites
-from apps.moab.tests.test_ask_158 import HOST, _stage
+from apps.moab.tests.test_ask_158 import HOST, _qbo_record, _stage
 from apps.tenancy import services as tenancy
 from config.testkit import World, member
 
@@ -140,6 +142,97 @@ class QuerySnapshotTests(TestCase):
                     "description": "Agora", "default_branch": "main", "private": False,
                 })],
             )
+
+    def test_schema_change_recompiles_the_ask_and_preserves_the_pin(self):
+        self._stage_repo("stemcell-agora")
+        source = integrations.get("github")
+        repo = source.schema.entity("repository")
+        old_repo = replace(repo, fields=tuple(f for f in repo.fields if f.name != "description"))
+        old_schema = replace(source.schema, entities=tuple(
+            old_repo if entity is repo else entity for entity in source.schema.entities
+        ))
+        body = {"question": "Show repos", "integration": "github"}
+        old_board = self._github_board()
+        with patch.dict(integrations._registered, {"github": replace(source, schema=old_schema)}):
+            first, calls = self._post(body, old_board)
+            original = self._plan(body)
+            replay, calls = self._post(body, old_board, calls=calls)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(replay["lang"], first["lang"])
+            self.assertEqual(replay["datasets"]["repos"]["rows"], first["datasets"]["repos"]["rows"])
+            self.assertEqual(replay["interpretation"], first["interpretation"])
+            self.assertEqual(self._plan(body).spec, original.spec)
+            with ExitStack() as stack:
+                for reader in self._staged_reads():
+                    stack.enter_context(reader)
+                response = self.client.post(
+                    "/monitor/pinned-views/pins", {"answer": replay["feedback_token"]},
+                    content_type="application/json", HTTP_HOST=HOST,
+                )
+                self.assertEqual(response.status_code, 201, response.content)
+                pin = Pin.objects.get(pk=response.json()["pin"]["id"])
+                original_pin = self.client.get(f"/monitor/pinned-views/pins/{pin.pk}", HTTP_HOST=HOST)
+                self.assertEqual(original_pin.status_code, 200, original_pin.content)
+
+        new_board = self._github_board()
+        new_board["queries"][0]["select"].append("description")
+        new_board["lang"] = new_board["lang"].replace('["name"]', '["name", "description"]')
+        current, calls = self._post(body, new_board, calls=calls)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(current["datasets"]["repos"]["rows"], [
+            {"name": "stemcell-agora", "description": "Agora"},
+        ])
+        refreshed = self._plan(body)
+        self.assertEqual(refreshed.pk, original.pk)
+        self.assertNotEqual(refreshed.schema_version, original.schema_version)
+
+        with ExitStack() as stack:
+            for reader in self._staged_reads():
+                stack.enter_context(reader)
+            composer = stack.enter_context(patch("apps.moab.composer_client.complete"))
+            opened = self.client.get(f"/monitor/pinned-views/pins/{pin.pk}", HTTP_HOST=HOST)
+        self.assertEqual(opened.status_code, 200, opened.content)
+        self.assertEqual(opened.json()["datasets"]["repos"]["rows"], [{"name": "stemcell-agora"}])
+        self.assertEqual(opened.json()["lang"], original_pin.json()["lang"])
+        self.assertEqual(Pin.objects.get(pk=pin.pk).spec, pin.spec)
+        composer.assert_not_called()
+
+    def test_unversioned_quickbooks_show_expenses_plan_recompiles(self):
+        _stage("quickbooks", [
+            _qbo_record("purchase", "purchase:expenses", {
+                "CurrencyRef": {"value": "USD"},
+                "Line": [{"Amount": 10, "Description": "Office supplies"}],
+            }, {"account": "live"}),
+        ], {"account": ["live"]})
+        body = {"question": "Show expenses", "integrations": ["quickbooks"]}
+        columns = ["document", "date", "account_type", "amount", "signed_amount", "currency"]
+
+        def board(fields):
+            return {
+                "queries": [{"id": "expenses", "entity": "profit_line", "select": fields}],
+                "lang": (
+                    'root = Stack([title, expenses])\n'
+                    'title = SectionTitle("Expenses")\n'
+                    f'expenses = DataTable("Expenses", "expenses", {json.dumps(fields)})'
+                ),
+            }
+
+        old = board(columns)
+        legacy = QueryPlan.objects.create(
+            owner_sub=str(self.owner.pk), key=query_snapshot.plan_key("Show expenses", ["quickbooks"]),
+            spec={
+                "keys": ["quickbooks"], "lang": old["lang"], "summary": "Expenses.",
+                "queries": [Query("expenses", "profit_line", tuple(columns)).compiled()],
+            },
+        )
+        self.assertEqual(legacy.schema_version, "")
+        current, calls = self._post(body, board([*columns, "description"]))
+        self.assertEqual(len(calls), 1, current)
+        self.assertEqual(current["datasets"]["expenses"]["rows"][0]["description"], "Office supplies")
+        updated = self._plan(body)
+        self.assertEqual(updated.pk, legacy.pk)
+        self.assertTrue(updated.schema_version)
+        self.assertEqual(updated.spec["queries"][0]["select"], [*columns, "description"])
 
     def test_a_repeat_rereads_current_rows_without_calling_the_model(self):
         self._stage_repo("stemcell-agora")

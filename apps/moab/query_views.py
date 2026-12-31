@@ -147,7 +147,8 @@ def _ask(request, body, scope):
             changed = _steer(scope, question, binding, selected if has_source else keys)
             if changed is not None:
                 return changed
-        stored = query_snapshot.find(scope.owner_sub, plan_key) if plan_key else None
+        version = query_snapshot.schema_version(selected, scope) if plan_key else None
+        stored = query_snapshot.find(scope.owner_sub, plan_key, version) if version else None
         # On a hit the token and the board identity stay the stored artifact, including
         # the key order it was compiled with, rather than the order of this request.
         generated = None
@@ -161,10 +162,10 @@ def _ask(request, body, scope):
                 correction=amendment, previous=previous, template=template, explicit=explicit, budgeted=True,
             )
         replayed = None
-        if plan_key and generated.ok and generated.queries:
+        if version and generated.ok and generated.queries:
             replayed = stored if stored is not None else query_snapshot.spec_of(keys, generated)
             if stored is None and query_snapshot.has_rows(generated):
-                query_snapshot.keep(scope.owner_sub, plan_key, replayed)
+                query_snapshot.keep(scope.owner_sub, plan_key, version, replayed)
         payload = integrations.payload(generated, scope)
         if generated.ok and scope.owner_sub:
             spec = replayed if replayed is not None else {

@@ -177,6 +177,30 @@ def dictionary_sections(integrations, *, full):
     return sections
 
 
+def projection_sections(integrations, *, full):
+    """The published read-model shape, including paths and explicit origins."""
+    sections = []
+    for integration in sorted(integrations, key=lambda item: item.display_name.casefold()):
+        entries = []
+        for entity in sorted(integration.schema.entities, key=lambda item: item.name):
+            if not entity.dataset:
+                continue
+            entries.append({
+                "label": entity.name,
+                "dataset": entity.dataset,
+                "description": entity.description,
+                "fields": entity.fields,
+            })
+        if entries:
+            sections.append({
+                "key": integration.key,
+                "label": integration.display_name,
+                "entries": entries,
+                "notes": integration.schema.notes,
+            })
+    return sections
+
+
 def _plain_endpoint(schema, endpoint):
     entity_name, dot, field_name = endpoint.partition(".")
     entity = schema.entity(entity_name)

@@ -10,6 +10,7 @@ from apps.core.services import utcnow
 
 from .. import integrations
 from ..integrations import query
+from ..integrations.schema import Origin, OriginKind
 from . import sites as site_table
 from .outcomes import empty_read, unavailable
 from .sites import CADENCE_SECONDS, LEVELS
@@ -21,19 +22,22 @@ KEY = "websites"
 STATES = ("up", "responding", "down")
 LEVEL_STATES = (*STATES, "unknown")
 HISTORY_DAYS = 3
+_SITE_ORIGIN = Origin(OriginKind.BOOKKEEPING, "Configured watched-site name, resolved from the staged record slug.")
+_JSON_ORIGIN = Origin(OriginKind.DERIVED, "Serialize the staged value as JSON text.")
+
 PROBE_FIELDS = (
     integrations.Field("state", "enum", "Health of this probe level.", values=LEVEL_STATES),
     integrations.Field("latency_ms", "integer", "Probe duration in milliseconds, when measured."),
     integrations.Field("detail", "string", "The probe's one-line account of the result."),
 )
 ATTEMPT_FIELDS = (
-    integrations.Field("initial_attempt", "string", "Initial probe evidence as JSON when a retry ran."),
+    integrations.Field("initial_attempt", "string", "Initial probe evidence as JSON when a retry ran.", origin=_JSON_ORIGIN),
     integrations.Field("retry_error", "string", "Error class when an unexpected retry failure left the initial result current."),
 )
 EVIDENCE_FIELDS = {
-    "dns": integrations.Field("addresses", "string", "All resolver results as JSON, including address families and socket addresses."),
-    "tls": integrations.Field("peer_certificates", "string", "Peer certificates for each HTTPS hop as JSON, including parsed fields and base64 DER."),
-    "http": integrations.Field("responses", "string", "HTTP responses in request order as JSON, with URL, status, ordered headers and base64 body bytes."),
+    "dns": integrations.Field("addresses", "string", "All resolver results as JSON, including address families and socket addresses.", origin=_JSON_ORIGIN),
+    "tls": integrations.Field("peer_certificates", "string", "Peer certificates for each HTTPS hop as JSON, including parsed fields and base64 DER.", origin=_JSON_ORIGIN),
+    "http": integrations.Field("responses", "string", "HTTP responses in request order as JSON, with URL, status, ordered headers and base64 body bytes.", origin=_JSON_ORIGIN),
 }
 JSON_FIELDS = {"initial_attempt", *(field.name for field in EVIDENCE_FIELDS.values())}
 PROBE_EXTRAS = {
@@ -56,60 +60,65 @@ SCHEMA = integrations.Schema(
         *(
             integrations.Entity(
                 f"{level}_status", f"Latest {level.upper()} probe result per watched website.",
-                (integrations.Field("site", "string", "The watched website's public hostname."),
+                (integrations.Field("site", "string", "The watched website's public hostname.", origin=_SITE_ORIGIN),
                  *PROBE_FIELDS, *fields, *ATTEMPT_FIELDS,
                  *((EVIDENCE_FIELDS[level],) if level in EVIDENCE_FIELDS else ())),
+                dataset=level,
             )
             for level, fields in PROBE_EXTRAS.items()
         ),
         integrations.Entity(
             "http_status", "One row per watched website: the HTTP level of its health, from the most recent probe: does the site answer, with what status and how fast.",
             (
-                integrations.Field("site", "string", "The website's public name (its hostname), for example junglestem.com."),
+                integrations.Field("site", "string", "The website's public name (its hostname), for example junglestem.com.", origin=_SITE_ORIGIN),
                 integrations.Field("state", "enum", "The HTTP level's health: up (answered fast with a status below 400), responding (answered, but with an error status of 400 or more, or slowly), down (no answer), or unknown (timed out or not reached).", values=LEVEL_STATES),
-                integrations.Field("up", "boolean", "True when state is up."),
-                integrations.Field("responding", "boolean", "True when the site answered at all, that is state is up or responding."),
+                integrations.Field("up", "boolean", "True when state is up.", origin=Origin(OriginKind.DERIVED, "True when state is up.")),
+                integrations.Field("responding", "boolean", "True when the site answered at all, that is state is up or responding.", origin=Origin(OriginKind.DERIVED, "True when state is up or responding.")),
                 integrations.Field("latency_ms", "integer", "How long the HTTP probe took, in milliseconds: the answer time, or for a site that did not answer the time the probe waited before it failed (a timeout shows as a long wait); empty only when the HTTP probe was not reached (for example DNS is down)."),
                 integrations.Field("detail", "string", "The probe's one-line account of the answer, for example the status it returned."),
                 EVIDENCE_FIELDS["http"],
                 *ATTEMPT_FIELDS,
                 integrations.Field("status_code", "integer", "The HTTP status code the site answered with; empty when it did not answer."),
             ),
+            dataset=DATASET_OF["http_status"],
         ),
         integrations.Entity(
             "verdict", "One row per watched website: the overall health of its whole stack (DNS, TLS, HTTP, application) as the adapter judges it from the most recent probe.",
             (
-                integrations.Field("site", "string", "The website's public name (its hostname), for example junglestem.com.", plain_label="Website"),
+                integrations.Field("site", "string", "The website's public name (its hostname), for example junglestem.com.", plain_label="Website", origin=_SITE_ORIGIN),
                 integrations.Field("state", "enum", "Overall health: up, responding (degraded), down, or unknown when the probe could not confirm health.", values=LEVEL_STATES,
                                    plain_label="Overall health",
                                    plain_description="Whether people can reach the website."),
                 *ATTEMPT_FIELDS,
                 integrations.Field("failing_level", "enum", "The lowest level in the stack (dns, tls, http, app) that is down, else the first that is only responding; empty when no level is down or responding.", values=LEVELS),
                 integrations.Field("latency_ms", "integer", "How long the HTTP probe took, in milliseconds: the answer time, or for a site that did not answer the time the probe waited before it failed; empty only when the HTTP probe was not reached (for example DNS is down)."),
-                integrations.Field("disagreement", "boolean", "True when a higher level reports healthy while a lower one it depends on reports down: contradictory evidence."),
-                integrations.Field("dns_state", "enum", "Health of the DNS level: does the hostname resolve.", values=LEVEL_STATES),
-                integrations.Field("tls_state", "enum", "Health of the TLS level: does the handshake complete with a valid, unexpired certificate (responding when the certificate is close to expiring).", values=LEVEL_STATES),
-                integrations.Field("http_state", "enum", "Health of the HTTP level: does the site answer, with what status and latency.", values=LEVEL_STATES),
-                integrations.Field("app_state", "enum", "Health of the application level: does the response body look like a real web page.", values=LEVEL_STATES),
+                integrations.Field("disagreement", "boolean", "True when a higher level reports healthy while a lower one it depends on reports down: contradictory evidence.", origin=Origin(OriginKind.DERIVED, "Convert staged disagreement to a boolean; missing means false.")),
+                integrations.Field("dns_state", "enum", "Health of the DNS level: does the hostname resolve.", values=LEVEL_STATES, origin=Origin(OriginKind.RENAMED, "levels.dns")),
+                integrations.Field("tls_state", "enum", "Health of the TLS level: does the handshake complete with a valid, unexpired certificate (responding when the certificate is close to expiring).", values=LEVEL_STATES, origin=Origin(OriginKind.RENAMED, "levels.tls")),
+                integrations.Field("http_state", "enum", "Health of the HTTP level: does the site answer, with what status and latency.", values=LEVEL_STATES, origin=Origin(OriginKind.RENAMED, "levels.http")),
+                integrations.Field("app_state", "enum", "Health of the application level: does the response body look like a real web page.", values=LEVEL_STATES, origin=Origin(OriginKind.RENAMED, "levels.app")),
             ),
             plain_label="Website health",
             plain_description="The latest health assessment for each watched website.",
+            dataset=DATASET_OF["verdict"],
         ),
         integrations.Entity(
             "http_latency", "One row per watched website: how long the most recent HTTP probe took: the answer time, or for a site that did not answer the time the probe waited before it failed. A website with no settled measurement yet has no row. When a later probe does not reach HTTP (for example DNS is down), the row keeps the last measured value from the earlier probe, and the latest attempt shows as failed.",
             (
-                integrations.Field("site", "string", "The website's public name (its hostname), for example junglestem.com."),
+                integrations.Field("site", "string", "The website's public name (its hostname), for example junglestem.com.", origin=_SITE_ORIGIN),
                 integrations.Field("latency_ms", "integer", "Response time of the site in milliseconds."),
             ),
+            dataset=DATASET_OF["http_latency"],
         ),
         integrations.Entity(
             "http_latency_history", f"One row per HTTP probe of a watched website over the last {HISTORY_DAYS} days: when it ran, how long it took and the HTTP level's health at that moment. This is the timestamped history of the HTTP level, for questions over time (ping time over the past hours, slow or failing stretches, how often the site was up). A website has many rows here, one per probe, about one every five minutes; the other entities have one row per website.",
             (
-                integrations.Field("site", "string", "The website's public name (its hostname), for example junglestem.com."),
-                integrations.Field("observed_at", "string", "When the probe ran, an ISO 8601 UTC timestamp such as 2026-12-10T14:05:00+00:00. Order by it for oldest or newest first; it cannot be filtered by hour, so to take the past few hours order newest first and set the limit (about twelve probes an hour)."),
+                integrations.Field("site", "string", "The website's public name (its hostname), for example junglestem.com.", origin=_SITE_ORIGIN),
+                integrations.Field("observed_at", "string", "When the probe ran, an ISO 8601 UTC timestamp such as 2026-12-10T14:05:00+00:00. Order by it for oldest or newest first; it cannot be filtered by hour, so to take the past few hours order newest first and set the limit (about twelve probes an hour).", origin=Origin(OriginKind.BOOKKEEPING, "Staged observation timestamp formatted as ISO 8601 UTC.")),
                 integrations.Field("latency_ms", "integer", "How long the HTTP probe took, in milliseconds: the answer time, or for a site that did not answer the time the probe waited before it failed; empty when the probe did not reach HTTP (a gap, not zero)."),
                 integrations.Field("state", "enum", "The HTTP level's health at that probe: up, responding (answered with an error status, or slowly), down (no answer) or unknown. The share of a site's rows that are up is its HTTP uptime over the period.", values=LEVEL_STATES),
             ),
+            dataset=DATASET_OF["http_latency_history"],
         ),
     ),
     relationships=(

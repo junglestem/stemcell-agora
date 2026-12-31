@@ -61,6 +61,12 @@ def schema_maps(request, *, owner_check, integration_catalog):
     return _wiki_metadata(request, owner_check, integration_catalog, guides.schema_sections, "core/schema_maps.html")
 
 
+@never_cache
+@require_safe
+def wiki_projections(request, *, owner_check, integration_catalog):
+    return _wiki_metadata(request, owner_check, integration_catalog, guides.projection_sections, "core/projections.html")
+
+
 def _wiki_metadata(request, owner_check, integration_catalog, sections, template):
     if integration_catalog is None or not owner_check(request.user):
         raise Http404

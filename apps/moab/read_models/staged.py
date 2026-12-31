@@ -12,6 +12,7 @@ from apps.commondata import services as shared
 from apps.core.services import utcnow
 
 from .. import integrations
+from ..integrations.schema import Origin, OriginKind
 from ..services import INTEGRATION_NAMES, integration_names
 from .outcomes import empty_read, settled_source, unavailable
 
@@ -45,6 +46,7 @@ class DerivedProjection:
 
     fields: str
     documents: dict
+    origins: dict[str, Origin]
 
 
 _QBO_PROFIT_ENTITY = "profit_line"
@@ -59,8 +61,24 @@ _QBO_SALES = (
     ("account_type", _QBO_ACCOUNT),
 )
 _QBO_DIRECT = (("account_type", _QBO_ACCOUNT),)
+_PROFIT_ORIGINS = {
+    "source_record": Origin(OriginKind.BOOKKEEPING, "Staged record identifier plus the zero-based line index."),
+    "document": Origin(OriginKind.DERIVED, "Name of the staged dataset containing the posting document."),
+    "date": Origin(OriginKind.RENAMED, "TxnDate"),
+    "amount": Origin(OriginKind.RENAMED, "Line[].Amount"),
+    "currency": Origin(OriginKind.RENAMED, "CurrencyRef.value"),
+    "description": Origin(OriginKind.FALLBACK, "Line[].Description → PrivateNote → empty string (first nonempty value)"),
+    "signed_amount": Origin(
+        OriginKind.DERIVED,
+        "Sign Line[].Amount positive for income and negative for expenses. Reverse that sign for "
+        "debits to income or credits to expenses on journal entries, and reverse document "
+        "direction for credit memos, refund receipts and vendor credits. Empty when the amount, "
+        "supported account type or required journal posting type is unavailable.",
+    ),
+}
 _QBO_PROFIT_LINE = DerivedProjection(
     fields="document date:d account_type amount:n signed_amount:n currency description",
+    origins=_PROFIT_ORIGINS,
     documents={
         "invoice": (_QBO_SALES, 1),
         "salesreceipt": (_QBO_SALES, 1),
@@ -492,13 +510,133 @@ PLAIN["quickbooks_demo"] = PLAIN["quickbooks"]
 TYPES = {"i": "integer", "n": "decimal", "b": "boolean", "s": "string", "d": "date"}
 
 
+_AGING_ORIGIN = Origin(
+    OriginKind.DERIVED,
+    "Days from DueDate to the current UTC date: Current when not overdue, then 1–30, 31–60, "
+    "61–90, or 91+. Empty when Balance is missing or nonpositive, or DueDate is missing or invalid.",
+)
+_UNIFI_ID_ORIGIN = Origin(OriginKind.FALLBACK, "id → _id (first truthy value)")
+_UNIFI_STATE_ORIGIN = Origin(
+    OriginKind.DERIVED, "Trim and lowercase state. Map 0 to offline and 1 to online.",
+)
+_SOURCE_RECORD_ORIGIN = Origin(OriginKind.BOOKKEEPING, "Staged record identifier.")
+_PORKBUN_JSON = Origin(OriginKind.DERIVED, "Serialize arrays and objects as JSON text with sorted keys.")
+_GRAFANA_ORIGINS = {
+    "alert_state": {
+        **{
+            field: Origin(OriginKind.RENAMED, f"data.groups[].rules[].{path} in a rules envelope; {path} otherwise")
+            for field, path in (
+                ("uid", "uid"), ("name", "name"), ("state", "state"),
+                ("health", "health"), ("last_evaluation", "lastEvaluation"),
+            )
+        },
+        "group": Origin(OriginKind.FALLBACK, "In a Prometheus rules envelope, data.groups[].name; otherwise group."),
+        "folder_uid": Origin(
+            OriginKind.FALLBACK, "In a Prometheus rules envelope, rule.folderUid → group.folderUid; otherwise folder_uid.",
+        ),
+        "airport": Origin(
+            OriginKind.FALLBACK, "In a rules envelope, stored airport → labels.airport → labels.airport_name "
+            "→ labels.site → last segment of group.file. Otherwise use the stored airport.",
+        ),
+    },
+    "alert_rule": {
+        **{
+            field: Origin(OriginKind.RENAMED, f"<folder>[].rules[].grafana_alert.{field} in ruler data; [].{field} in provisioning data")
+            for field in ("uid", "title", "condition")
+        },
+        "airport": Origin(
+            OriginKind.FALLBACK, "For legacy ruler rules, stored airport → merged labels.airport → "
+            "labels.airport_name → labels.site → folder key → alert title. Provisioning rows use stored airport.",
+        ),
+    },
+    "alert_history": {
+        "uid": Origin(OriginKind.FALLBACK, "For history frames, the staged record identifier before its last colon; otherwise uid."),
+        "timestamp_ms": Origin(OriginKind.FALLBACK, "For history frames, data.values[0][]; otherwise timestamp_ms."),
+        "previous_state": Origin(OriginKind.RENAMED, "data.values[1][].previous in a history frame; previous otherwise"),
+        "current_state": Origin(OriginKind.RENAMED, "data.values[1][].current in a history frame; current otherwise"),
+        "airport": Origin(
+            OriginKind.FALLBACK, "Stored airport → legacy grafana_rules lookup by UID for history frames → empty string.",
+        ),
+    },
+}
+
+
+def _derived_origins(entry):
+    # Describe the same lookup steps the resolver runs. Intermediate outputs
+    # appear in the chain even when the final projection does not expose them.
+    origins = dict(entry.origins)
+    chains = dict.fromkeys(steps for steps, _ in entry.documents.values())
+    for output in dict.fromkeys(output for chain in chains for output, _ in chain):
+        details = []
+        for chain in chains:
+            prefix = []
+            for name, lookup in chain:
+                prefix.append(f"{lookup.dataset}.{lookup.take} (match {lookup.dataset}.{lookup.target} to {lookup.source})")
+                if name == output:
+                    details.append(" → ".join(prefix))
+                    break
+        origins[output] = Origin(OriginKind.LOOKUP, " or ".join(details))
+    return origins
+
+
+def _field_origins(key, entity):
+    if entity in DERIVED_PROJECTIONS.get(key, {}):
+        return _derived_origins(DERIVED_PROJECTIONS[key][entity])
+    if key in _QUICKBOOKS_KEYS:
+        if entity in {"invoice", "bill"}:
+            return {"aging_bucket": _AGING_ORIGIN}
+        if entity == "recurringtransaction":
+            return {
+                name: Origin(
+                    OriginKind.FALLBACK,
+                    f"Top-level {path} when Id is present → {path} inside the single Id-bearing child "
+                    f"→ top-level {path} if the wrapper cannot be resolved.",
+                )
+                for name, path in (("id", "Id"), ("updated", "MetaData.LastUpdatedTime"))
+            }
+    if key == "unifi_home":
+        origins = {}
+        if entity in {"site", "device", "device_detail", "client"}:
+            origins["id"] = _UNIFI_ID_ORIGIN
+        if entity in {"device", "device_detail", "device_basic"}:
+            origins["state"] = _UNIFI_STATE_ORIGIN
+        return origins
+    if key == "grafana":
+        return _GRAFANA_ORIGINS.get(entity, {})
+    if key == "porkbun":
+        return dict.fromkeys({
+            "domain": ("labels",),
+            "nameservers": ("nameservers",),
+            "url_forwarding": ("forwards",),
+            "email_forwarding": ("forwards", "limits"),
+            "glue": ("glue", "hosts"),
+            "dnssec": ("records",),
+        }.get(entity, ()), _PORKBUN_JSON)
+    return {}
+
+
+def _projection_fields(key, entity, spec):
+    origins = _field_origins(key, entity)
+    yield integrations.Field(
+        "source_record", "string", "Collector record identifier.",
+        origin=origins.get("source_record", _SOURCE_RECORD_ORIGIN),
+    )
+    for field, _ in _fields(spec):
+        if entity in DERIVED_PROJECTIONS.get(key, {}):
+            # A field on a synthesized row must identify the way it was built.
+            origin = origins[field.name]
+        else:
+            origin = origins.get(field.name, field.origin)
+        yield replace(field, origin=origin)
+
 def _fields(spec):
     for item in spec.split():
         parts = item.split(":")
         name = parts[0]
         kind = parts[1] if len(parts) == 3 or (len(parts) == 2 and parts[1] in TYPES) else "s"
         path = parts[-1] if len(parts) == 3 or (len(parts) == 2 and parts[1] not in TYPES) else name
-        yield integrations.Field(name, TYPES[kind], name.replace("_", " ").capitalize()), path
+        origin = Origin(OriginKind.RENAMED, path) if path != name else None
+        yield integrations.Field(name, TYPES[kind], name.replace("_", " ").capitalize(), origin=origin), path
 
 
 def _plain_fields(projected, field_notes):
@@ -938,17 +1076,17 @@ def register():
         name = INTEGRATION_NAMES[key]
         plain = PLAIN.get(key, {})
         entities = []
-        for entity, (_, spec) in surface.items():
+        for entity, (dataset, spec) in surface.items():
             note = plain.get(entity, {})
-            projected = tuple(field for field, _ in _fields(spec))
+            projected = tuple(_projection_fields(key, entity, spec))
             entities.append(integrations.Entity(
                 entity, f"{name} {entity.replace('_', ' ')} records staged by the collector.",
-                (integrations.Field("source_record", "string", "Collector record identifier."),
-                 *_plain_fields(projected, note.get("fields", {}))),
+                tuple(_plain_fields(projected, note.get("fields", {}))),
                 currency_field="currency" if key in {"plaid", "plaid_demo", "quickbooks", "quickbooks_demo"} and
                 any(field.name == "currency" for field in projected) else "",
                 plain_label=note.get("plain_label", ""),
                 plain_description=note.get("plain_description", ""),
+                dataset=dataset,
             ))
         schema = integrations.Schema(entities=tuple(entities), notes=(
             "Reads the latest settled observation of each record. Dataset freshness follows the latest verification.",

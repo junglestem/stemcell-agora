@@ -12,14 +12,14 @@
 <section>
   <h2>{{ section.label }}</h2>
   {% if section.description %}<p>{{ section.description }}</p>{% endif %}
-  {% if section.gloss %}<p>{{ section.gloss }}</p>{% endif %}
+  {% if not full and section.gloss %}<p>{{ section.gloss }}</p>{% endif %}
   {% for note in section.notes %}<p>{{ note }}</p>{% endfor %}
   {% for entry in section.entries %}
   <section>
     <h3>{% if full and not entry.identifier %}<code>{{ entry.label }}</code>{% else %}{{ entry.label }}{% endif %}</h3>
     {% if entry.table %}<p><code>{{ entry.identifier }}</code> · <code>{{ entry.table }}</code></p>{% endif %}
     {% if entry.description %}<p>{{ entry.description }}</p>{% endif %}
-    {% if entry.gloss %}<p>{{ entry.gloss }}</p>{% endif %}
+    {% if not full and entry.gloss %}<p>{{ entry.gloss }}</p>{% endif %}
     {% if entry.qualifier %}<p>Currency field <code>{{ entry.qualifier }}</code></p>{% endif %}
     <div class="list-card"><div class="list-table">
       <table aria-label="{{ entry.label }} fields">
@@ -33,7 +33,7 @@
               <td>{% if field.technical.related %}<code>{{ field.technical.related }}</code>{% else %}—{% endif %}</td>
               {% if entry.table %}<td>{{ field.technical.null|yesno:"Yes,No" }}</td>{% endif %}
             {% endif %}
-            <td>{% if field.technical.description %}<div>{{ field.technical.description }}</div>{% endif %}{{ field.gloss }}</td>
+            <td>{% if full %}{{ field.technical.description }}{% else %}{{ field.gloss }}{% endif %}</td>
           </tr>
         {% empty %}
           <tr><td class="empty-state-cell" colspan="{% if full %}{% if entry.table %}5{% else %}4{% endif %}{% else %}2{% endif %}">{% include "core/empty_state.html" with icon="table" heading="No fields listed" body="Field descriptions appear here when available." only %}</td></tr>
@@ -47,7 +47,7 @@
   {% endfor %}
   {% if section.relationships %}
   <h3>Relationships</h3>
-  <ul>{% for relation in section.relationships %}<li>{% if full %}<code>{{ relation.source }}</code> → <code>{{ relation.target }}</code> {{ relation.description }} {% endif %}{{ relation.gloss }}</li>{% endfor %}</ul>
+  <ul>{% for relation in section.relationships %}<li>{% if full %}<code>{{ relation.source }}</code> → <code>{{ relation.target }}</code> {{ relation.description }} {% else %}{{ relation.gloss }}{% endif %}</li>{% endfor %}</ul>
   {% endif %}
 </section>
 {% endfor %}

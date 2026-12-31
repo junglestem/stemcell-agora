@@ -9,6 +9,8 @@ from lxml import html
 
 from apps.accounts import services as accounts
 from apps.moab import integrations
+from apps.moab.integrations.schema import Origin, OriginKind
+from apps.moab.read_models import staged
 from config.testkit import World, member
 
 
@@ -16,6 +18,7 @@ class WikiTests(TestCase):
     pages = {
         "Data Dictionary": "/help/wiki/data-dictionary/",
         "Schema": "/help/wiki/schema/",
+        "Projections": "/help/wiki/projections/",
         "Component Library": "/help/wiki/component-library/",
         "Dashboard Examples": "/help/wiki/dashboard-examples/",
         "Style Guide": "/help/wiki/style-guide/",
@@ -97,6 +100,9 @@ class WikiTests(TestCase):
         self.assertRegex(commit, r"^[0-9a-f]{7}$")
         self.assertIn(f'"head":"{commit}'.encode(), artifact)
 
+    def test_anonymous_cannot_open_projections(self):
+        self.assertEqual(self.client.get(self.pages["Projections"]).status_code, 404)
+
     def test_anonymous_cannot_open_floorplan(self):
         self.assertEqual(self.client.get(self.floorplan_url).status_code, 404)
 
@@ -130,7 +136,7 @@ class WikiTests(TestCase):
         self.client.force_login(self.owner)
         accounts.set_active(self.owner, False)
         for url in ("/help/user-guide/", "/help/wiki/", *self.pages.values(), *self.legacy_routes):
-            self.assertEqual(self.client.get(url).status_code, 302)
+            self.assertEqual(self.client.get(url).status_code, 404 if url == self.pages["Projections"] else 302)
 
     def test_both_metadata_pages_show_disabled_api_declarations_without_reading_data(self):
         forbidden = Mock(side_effect=AssertionError("Wiki tried to read integration data"))
@@ -158,6 +164,60 @@ class WikiTests(TestCase):
                 self.assertContains(response, "Integration information is temporarily unavailable.")
                 self.assertContains(response, "tenancy.OrgNode")
                 self.assertNotContains(response, "Fixture catalog failure")
+
+    def test_projections_render_every_declared_origin(self):
+        self.client.force_login(self.owner)
+        response = self.client.get(self.pages["Projections"])
+        self.assertContains(response, "<h1>Projections</h1>")
+        page = html.fromstring(response.content)
+        for key, surfaces in staged.CATALOG_SURFACES.items():
+            entities = {entity.name: entity for entity in integrations.get(key).schema.entities}
+            self.assertEqual(set(entities), set(surfaces))
+            for name, (_, spec) in surfaces.items():
+                self.assertEqual(
+                    {field.name for field in entities[name].fields},
+                    {"source_record", *(field.name for field, _ in staged._fields(spec))},
+                )
+        for integration in integrations.catalog():
+            for entity in integration.schema.entities:
+                if not entity.dataset:
+                    continue
+                with self.subTest(integration=integration.key, projection=entity.name):
+                    rows = page.xpath("//section[@id=$projection]//tbody/tr", projection=f"{integration.key}-{entity.name}")
+                    displayed = {
+                        row.findtext("th/code"): tuple(cell.text_content() for cell in row.findall("td"))
+                        for row in rows
+                    }
+                    self.assertEqual(displayed, {
+                        field.name: (field.origin.kind, field.origin.detail) if field.origin else ("source", field.name)
+                        for field in entity.fields
+                    })
+        self.assertContains(response, "Days from DueDate to the current UTC date")
+        self.assertContains(response, "<td>bookkeeping</td>")
+        self.assertContains(response, "<td><code>MetaData.LastUpdatedTime</code></td>")
+
+    def test_projection_fixture_and_technical_dictionary_description(self):
+        entity = integrations.Entity("fixture_projection", "Fixture projection", (
+            integrations.Field("score", "integer", "Technical score description", plain_label="Score",
+                               plain_description="Plain score gloss",
+                               origin=Origin(OriginKind.DERIVED, "Double the score.")),
+            integrations.Field("team", "string", "Team description",
+                               origin=Origin(OriginKind.LOOKUP, "teams.name")),
+            integrations.Field("title", "string", "Title description",
+                               origin=Origin(OriginKind.FALLBACK, "headline → subject → empty string")),
+        ), dataset="fixture_dataset")
+        self.client.force_login(self.owner)
+        with patch.dict(integrations._registered):
+            original = integrations.get("websites")
+            integrations.register(replace(original, schema=integrations.Schema((entity,))))
+            projections = self.client.get(self.pages["Projections"])
+            self.assertContains(projections, "<code>fixture_dataset</code>")
+            for field in entity.fields:
+                self.assertContains(projections, f"<td>{field.origin.kind}</td>")
+                self.assertContains(projections, f"<td>{field.origin.detail}</td>")
+            dictionary = self.client.get(self.pages["Data Dictionary"])
+            self.assertContains(dictionary, "Technical score description")
+            self.assertNotContains(dictionary, "Plain score gloss")
 
     def test_edges_and_declaration_refresh(self):
         source = integrations.Entity("sample_source", "Technical source", (

@@ -5,10 +5,30 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from enum import StrEnum
 
 TYPES = ("string", "decimal", "integer", "date", "boolean", "enum")
 NUMERIC = ("decimal", "integer")
 NAME = re.compile(r"^[a-z_]{1,40}$")  # letters and underscores only: names travel inside Lang, which carries no digits
+
+
+class OriginKind(StrEnum):
+    SOURCE = "source"
+    RENAMED = "renamed"
+    DERIVED = "derived"
+    LOOKUP = "lookup"
+    FALLBACK = "fallback"
+    BOOKKEEPING = "bookkeeping"
+
+
+@dataclass(frozen=True)
+class Origin:
+    kind: OriginKind
+    detail: str
+
+    def __post_init__(self):
+        if not isinstance(self.kind, OriginKind) or self.kind == OriginKind.SOURCE or not self.detail.strip():
+            raise ValueError("An explicit origin must name a non-source kind and provide its detail.")
 
 
 @dataclass(frozen=True)
@@ -20,6 +40,7 @@ class Field:
     ref: str = ""  # "entity.field" this field points at, when it names a record of another entity
     plain_label: str = ""
     plain_description: str = ""
+    origin: Origin | None = None
 
     def __post_init__(self):
         if not NAME.match(self.name):
@@ -38,6 +59,7 @@ class Entity:
     currency_field: str = ""  # the field naming the currency of this entity's decimal amounts: amounts are never added across currencies
     plain_label: str = ""
     plain_description: str = ""
+    dataset: str = ""  # Staged read-model dataset, when declared.
 
     def __post_init__(self):
         if not NAME.match(self.name):

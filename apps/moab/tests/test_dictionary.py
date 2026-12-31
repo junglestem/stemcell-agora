@@ -217,8 +217,8 @@ class WikiTests(TestCase):
         abos, integration = page.xpath("//main/section")
         self.assertEqual(abos.findtext("h2"), "Agora Business Operating System (ABOS)")
         self.assertEqual(integration.findtext("h2"), "Application Integrations")
-        region, first_text_section = abos[1:3]
-        diagram, = region.xpath('./svg[@class="schema-diagram-canvas"]')
+        stage, first_text_section = abos[1:3]
+        diagram, = stage.xpath('.//svg[@class="schema-diagram-canvas"]')
         self.assertIsNotNone(first_text_section.find("h3"))
         self.assertFalse(integration.xpath('.//svg[@class="schema-diagram-canvas"]'))
         self.assertFalse(page.xpath("//main//*[@download]"))
@@ -238,6 +238,10 @@ class WikiTests(TestCase):
                     ) if applies),
                 ))
             self.assertEqual([text.text or "" for text in box.findall("text")], expected)
+
+        for group in diagram.xpath('.//g[@class="schema-diagram-group"]'):
+            boxes = group.xpath('.//rect[@class="schema-diagram-box"]')
+            self.assertEqual(len({box.get("x") for box in boxes}), min(2, len(boxes)))
 
         connectors = diagram.xpath(".//*[@data-kind]")
         rendered = [

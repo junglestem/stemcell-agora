@@ -238,8 +238,9 @@
 </section>
 <section id="entity-relationship-diagrams" aria-labelledby="entity-relationship-diagrams-heading">
   <h2 id="entity-relationship-diagrams-heading">Entity-relationship diagrams</h2>
-  <p>Group models within dashed, labeled application boundaries. Tint each group’s model header bands with the theme’s series colors on the panel surface. List field names, types, and PK and FK markers inside each model box.</p>
+  <p>Group models within dashed, labeled application boundaries. Tint each group’s model header bands with the theme’s series colors on the panel surface. Arrange models across rows of two columns in registry order. List field names, types, and PK and FK markers inside each model box.</p>
   <p>Connect declared relations with crow’s-foot terminals. A circle marks zero, a bar marks one, and a fork marks many. Put the relation type beside its declaring end. Keep the equivalent text relationships directly below the diagram.</p>
+  <p>Use the dashboards’ bare-glyph Present full screen button to expand the diagram. Present the diagram stage through the browser’s fullscreen API, or fill the viewport in-page when fullscreen is unavailable. Close or Escape returns to the inline diagram.</p>
   <p><a href="{% url 'core:schema_maps' %}">View the ABOS Schema diagram</a>.</p>
 </section>
 {% endblock %}

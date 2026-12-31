@@ -273,27 +273,6 @@
   // reserved dock (and the glyph in it) stays inside the fullscreen subtree and the board ends above it.
   let shellFullscreen = false;
   const ROTATE_MS = 20000;
-  const EXPAND_PATH = "M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M16 21h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3";
-
-  function svgButton(cls, label, path) {
-    const button = el("button", cls);
-    button.type = "button";
-    button.setAttribute("aria-label", label);
-    button.title = label;
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("aria-hidden", "true");
-    svg.setAttribute("fill", "none");
-    svg.setAttribute("stroke", "currentColor");
-    svg.setAttribute("stroke-width", "1.8");
-    svg.setAttribute("stroke-linecap", "round");
-    svg.setAttribute("stroke-linejoin", "round");
-    const shape = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    shape.setAttribute("d", path);
-    svg.append(shape);
-    button.append(svg);
-    return button;
-  }
 
   function presentedStage() {
     const full = document.fullscreenElement;
@@ -320,19 +299,12 @@
       return;
     }
     shellFullscreen = false;
-    const request = typeof stage.requestFullscreen === "function" ? stage.requestFullscreen() : null;
-    if (request && typeof request.catch === "function") request.catch(() => { stage.classList.add("board-stage-present"); syncKiosk(); });
-    else { stage.classList.add("board-stage-present"); syncKiosk(); }
+    window.ABOSPresentation.present(stage, syncKiosk);
   }
 
   function dismissStage(stage) {
-    stage.classList.remove("board-stage-present");
-    const full = document.fullscreenElement;
     shellFullscreen = false;
-    if (full && document.exitFullscreen && full.contains(stage)) {
-      const leaving = document.exitFullscreen();
-      if (leaving && typeof leaving.catch === "function") leaving.catch(() => {});
-    }
+    window.ABOSPresentation.dismiss(stage);
     window.MoabRotation?.interrupt?.();
     syncKiosk();
   }
@@ -357,7 +329,7 @@
     stage.setAttribute("aria-label", "Board");
     if (kiosk) stage.setAttribute("data-kiosk", "");
     const frame = el("div", "board-stage-frame");
-    const expand = svgButton("shell-dismiss board-expand", "Present full screen", EXPAND_PATH);
+    const expand = window.ABOSPresentation.expandButton();
     const close = document.getElementById("board-stage-back").content.firstElementChild.cloneNode(true);
     canvas.replaceWith(stage);
     frame.append(expand, close, canvas);

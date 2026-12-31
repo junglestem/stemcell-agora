@@ -1,48 +1,53 @@
 {% load l10n %}
 {% localize off %}
-<div class="schema-diagram" role="region" aria-label="ABOS model relationships" tabindex="0">
-  <svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="schema-diagram-title schema-diagram-description"
-       width="{{ diagram.width }}" height="{{ diagram.height }}" class="schema-diagram-canvas">
-    <title id="schema-diagram-title">ABOS model relationships</title>
-    <desc id="schema-diagram-description">Model boxes list fields, types and keys. Dashed boundaries group models by app. A circle marks zero, a bar marks one, and a fork marks many. Text relationships follow the diagram.</desc>
-    <defs>
-      <marker id="schema-diagram-one" viewBox="0 0 20 16" refX="20" refY="8" markerWidth="20" markerHeight="16" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
-        <path d="M 7 2 V 14 M 15 2 V 14"/>
-      </marker>
-      <marker id="schema-diagram-zero-one" viewBox="0 0 20 16" refX="20" refY="8" markerWidth="20" markerHeight="16" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
-        <circle cx="5" cy="8" r="4"/><path d="M 15 2 V 14"/>
-      </marker>
-      <marker id="schema-diagram-zero-many" viewBox="0 0 20 16" refX="20" refY="8" markerWidth="20" markerHeight="16" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
-        <circle cx="5" cy="8" r="4"/><path d="M 20 2 L 12 8 L 20 14"/>
-      </marker>
-    </defs>
-    <g class="schema-diagram-groups">
-      {% for group in diagram.groups %}
-      <g class="schema-diagram-group">
-        <rect class="schema-diagram-boundary" x="{{ diagram.group_x }}" y="{{ group.y }}" width="{{ diagram.group_width }}" height="{{ group.height }}"/>
-        <text class="schema-diagram-group-title" x="{{ diagram.box_x }}" y="{{ group.label_y }}">{{ group.label }}</text>
-        {% for node in group.nodes %}
-        <g id="schema-model-{{ node.label }}" data-model="{{ node.label }}">
-          <rect class="schema-diagram-box" x="{{ diagram.box_x }}" y="{{ node.y }}" width="{{ diagram.box_width }}" height="{{ node.height }}"/>
-          <rect class="schema-diagram-band" x="{{ diagram.box_x }}" y="{{ node.y }}" width="{{ diagram.box_width }}" height="{{ diagram.header_height }}"/>
-          <text class="schema-diagram-model-title" x="{{ diagram.field_x }}" y="{{ node.header_y }}">{{ node.label }}</text>
-          {% for field in node.fields %}
-          <text x="{{ diagram.field_x }}" y="{{ field.y }}">{{ field.name }}</text>
-          <text x="{{ diagram.type_x }}" y="{{ field.y }}">{{ field.kind }}</text>
-          <text x="{{ diagram.marker_x }}" y="{{ field.y }}">{{ field.marker }}</text>
+<div class="schema-stage" data-schema-stage>
+  <div class="schema-stage-controls" hidden>
+    <button type="button" class="shell-dismiss schema-stage-close" data-shell-back aria-label="Close" title="Close">{% include "core/icon.html" with icon="back" only %}</button>
+  </div>
+  <div class="schema-diagram" role="region" aria-label="ABOS model relationships" tabindex="0">
+    <svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="schema-diagram-title schema-diagram-description"
+         width="{{ diagram.width }}" height="{{ diagram.height }}" class="schema-diagram-canvas">
+      <title id="schema-diagram-title">ABOS model relationships</title>
+      <desc id="schema-diagram-description">Model boxes list fields, types and keys. Dashed boundaries group models by app. A circle marks zero, a bar marks one, and a fork marks many. Text relationships follow the diagram.</desc>
+      <defs>
+        <marker id="schema-diagram-one" viewBox="0 0 20 16" refX="20" refY="8" markerWidth="20" markerHeight="16" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+          <path d="M 7 2 V 14 M 15 2 V 14"/>
+        </marker>
+        <marker id="schema-diagram-zero-one" viewBox="0 0 20 16" refX="20" refY="8" markerWidth="20" markerHeight="16" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+          <circle cx="5" cy="8" r="4"/><path d="M 15 2 V 14"/>
+        </marker>
+        <marker id="schema-diagram-zero-many" viewBox="0 0 20 16" refX="20" refY="8" markerWidth="20" markerHeight="16" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+          <circle cx="5" cy="8" r="4"/><path d="M 20 2 L 12 8 L 20 14"/>
+        </marker>
+      </defs>
+      <g class="schema-diagram-groups">
+        {% for group in diagram.groups %}
+        <g class="schema-diagram-group">
+          <rect class="schema-diagram-boundary" x="{{ diagram.group_x }}" y="{{ group.y }}" width="{{ diagram.group_width }}" height="{{ group.height }}"/>
+          <text class="schema-diagram-group-title" x="{{ diagram.box_x }}" y="{{ group.label_y }}">{{ group.label }}</text>
+          {% for node in group.nodes %}
+          <g id="schema-model-{{ node.label }}" data-model="{{ node.label }}">
+            <rect class="schema-diagram-box" x="{{ node.x }}" y="{{ node.y }}" width="{{ diagram.box_width }}" height="{{ node.height }}"/>
+            <rect class="schema-diagram-band" x="{{ node.x }}" y="{{ node.y }}" width="{{ diagram.box_width }}" height="{{ diagram.header_height }}"/>
+            <text class="schema-diagram-model-title" x="{{ node.field_x }}" y="{{ node.header_y }}">{{ node.label }}</text>
+            {% for field in node.fields %}
+            <text x="{{ node.field_x }}" y="{{ field.y }}">{{ field.name }}</text>
+            <text x="{{ node.type_x }}" y="{{ field.y }}">{{ field.kind }}</text>
+            <text x="{{ node.marker_x }}" y="{{ field.y }}">{{ field.marker }}</text>
+            {% endfor %}
+          </g>
           {% endfor %}
         </g>
         {% endfor %}
       </g>
+      {% for edge in diagram.edges %}
+      <g class="schema-diagram-relation" data-source="{{ edge.source }}" data-target="{{ edge.target }}" data-kind="{{ edge.kind }}">
+        <title>{{ edge.source }} → {{ edge.target }} ({{ edge.kind }})</title>
+        <path d="{{ edge.path }}" marker-start="url(#schema-diagram-{{ edge.start }})" marker-end="url(#schema-diagram-{{ edge.end }})"/>
+        <text x="{{ edge.label_x }}" y="{{ edge.label_y }}">{{ edge.kind }}</text>
+      </g>
       {% endfor %}
-    </g>
-    {% for edge in diagram.edges %}
-    <g class="schema-diagram-relation" data-source="{{ edge.source }}" data-target="{{ edge.target }}" data-kind="{{ edge.kind }}">
-      <title>{{ edge.source }} → {{ edge.target }} ({{ edge.kind }})</title>
-      <path d="{{ edge.path }}" marker-start="url(#schema-diagram-{{ edge.start }})" marker-end="url(#schema-diagram-{{ edge.end }})"/>
-      <text x="{{ diagram.label_x }}" y="{{ edge.label_y }}">{{ edge.kind }}</text>
-    </g>
-    {% endfor %}
-  </svg>
+    </svg>
+  </div>
 </div>
 {% endlocalize %}

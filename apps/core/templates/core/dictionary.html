@@ -11,14 +11,19 @@
 {% if stamp %}<p class="muted">{% include "core/updated_stamp.html" with stamp=stamp only %}</p>{% endif %}
 <p class="muted">The kinds of information this deployment uses.</p>
 {% if unavailable %}{% include "core/callout.html" with tone="warning" body="Integration information is temporarily unavailable. Reload the page to try again." only %}{% endif %}
-{% for section in sections %}
+{% for group in sections %}
+{% if group.sections %}
 <section>
-  <h2>{{ section.label }}</h2>
+  <h2>{{ group.label }}</h2>
+{% for section in group.sections %}
+{% with level=section.label|yesno:"4,3" %}
+<section>
+  {% if section.label %}<h3>{{ section.label }}</h3>{% endif %}
   {% if section.description %}<p>{{ section.description }}</p>{% endif %}
   {% for note in section.notes %}<p>{{ note }}</p>{% endfor %}
   {% for entry in section.entries %}
   <section>
-    <h3><code>{{ entry.label }}</code></h3>
+    <h{{ level }}><code>{{ entry.label }}</code></h{{ level }}>
     {% if entry.table %}<p><code>{{ entry.table }}</code></p>{% endif %}
     {% if entry.description %}<p>{{ entry.description }}</p>{% endif %}
     {% if entry.qualifier %}<p>Currency field <code>{{ entry.qualifier }}</code></p>{% endif %}
@@ -48,9 +53,13 @@
     {% include "core/empty_state.html" with icon="table" heading="No entries listed" body="Information appears here when available." only %}
   {% endfor %}
   {% if section.relationships %}
-  <h3>Relationships</h3>
+  <h4>Relationships</h4>
   <ul>{% for relation in section.relationships %}<li><code>{{ relation.source }}</code> → <code>{{ relation.target }}</code> {{ relation.description }}</li>{% endfor %}</ul>
   {% endif %}
 </section>
+{% endwith %}
+{% endfor %}
+</section>
+{% endif %}
 {% endfor %}
 {% endblock %}

@@ -12,6 +12,7 @@ from apps.accounts import services as accounts
 from apps.moab import integrations
 from apps.moab.integrations.schema import Origin, OriginKind
 from apps.moab.read_models import staged
+from apps.moab.services import deployment_dictionary_catalog
 from config.testkit import World, member
 from tools.refresh_wiki_provenance import SECTION_INPUTS, git, source_stamp
 
@@ -196,13 +197,31 @@ class WikiTests(TestCase):
                 with self.subTest(title=title), CaptureQueriesContext(connection) as queries:
                     page = self.client.get(self.pages[title])
                     self.assertContains(page, "tenancy.OrgNode")
-                    self.assertContains(page, "<h2>Porkbun</h2>")
+                    self.assertContains(page, "<h3>Porkbun</h3>")
                     self.assertTrue(original.schema.entities)
                     self.assertContains(page, original.schema.entities[0].name)
                     self.assertIn("private", page["Cache-Control"])
                     self.assertIn("no-store", page["Cache-Control"])
                     self.assertFalse(any("staged_fact" in q["sql"] or "observation" in q["sql"] for q in queries))
         forbidden.assert_not_called()
+
+    def test_catalog_groups_include_every_integration_in_stable_display_order(self):
+        catalog = sorted(deployment_dictionary_catalog(), key=lambda item: item.display_name.casefold())
+        expected = [(integration.key, integration.display_name) for integration in catalog]
+        self.assertTrue(expected)
+        self.client.force_login(self.owner)
+        for title in ("Data Dictionary", "Schema", "Projections"):
+            with self.subTest(title=title):
+                response = self.client.get(self.pages[title])
+                self.assertEqual(response.status_code, 200)
+                abos, integrations_group = response.context["sections"]
+                self.assertEqual(abos["label"], "Agora Business Operating System (ABOS)")
+                self.assertEqual(integrations_group["label"], "Application Integrations")
+                self.assertEqual(
+                    [(section["key"], section["label"]) for section in integrations_group["sections"]],
+                    expected,
+                )
+                self.assertEqual(bool(abos["sections"]), title != "Projections")
 
     def test_unavailable_catalog_keeps_abos_metadata(self):
         self.client.force_login(self.owner)
@@ -255,7 +274,7 @@ class WikiTests(TestCase):
         response = self.client.get(self.pages["Data Dictionary"])
         self.assertEqual(response.status_code, 200)
         descriptions = html.fromstring(response.content).xpath(
-            '//section[h2="QuickBooks"]//table[@aria-label="invoice fields"]'
+            '//section[h3="QuickBooks"]//table[@aria-label="invoice fields"]'
             '//tr[th/code="due_date"]/td[last()]/text()'
         )
         # The deployment Dictionary lists both QuickBooks keys under the same display name.

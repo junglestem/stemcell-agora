@@ -1,5 +1,6 @@
 import json
 from dataclasses import replace
+from datetime import datetime, timezone
 from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase
@@ -52,3 +53,29 @@ class HomeAssistantComposerTests(SimpleTestCase):
             return
         self.assertLess(system.index("Show devices"), system.index(ASSIST_DIVIDER))
         self.assertLess(system.index(ASSIST_DIVIDER), system.index(policy))
+
+
+class HomeAssistantLogbookReadTests(SimpleTestCase):
+    def test_logbook_projects_normalized_staged_rows(self):
+        scope = Scope("owner", frozenset({"devops"}))
+        observed_at = datetime(2026, 12, 30, 12, tzinfo=timezone.utc)
+        payloads = [
+            {"entity_id": "light.office", "name": "Office light", "state": "on",
+             "when": "2026-12-30T11:58:00+00:00"},
+            {"entity_id": "sensor.office_temperature", "name": "Office temperature", "state": "21.5",
+             "when": "2026-12-30T11:59:00+00:00"},
+        ]
+        records = [(str(i), observed_at, observed_at, payload) for i, payload in enumerate(payloads)]
+
+        with (
+            patch("apps.moab.read_models.staged._readable", return_value=True),
+            patch("apps.moab.read_models.staged._stored", return_value=records) as stored,
+            patch("apps.moab.read_models.staged.shared.moab_publication",
+                  return_value={"cadence_seconds": 300}),
+        ):
+            result = integrations.get("homeassistant").read("logbook", scope)
+
+        stored.assert_called_once_with("homeassistant", "logbook", scope, ["entity_id", "name", "state", "when"])
+        self.assertEqual(result.rows, [
+            {"source_record": str(i), **payload} for i, payload in enumerate(payloads)
+        ])

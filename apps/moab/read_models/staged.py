@@ -137,7 +137,7 @@ PROJECTIONS = {
         "calendar": ("calendar", "entity_id name"),
         "calendar_event": ("calendar_event", "calendar_entity_id summary start_at:start.dateTime end_at:end.dateTime start_date:d:start.date end_date:d:end.date"),
         "history": ("history", "entity_id state last_changed last_updated name:attributes.friendly_name"),
-        "logbook": ("logbook", "entity_id name state message when domain"),
+        "logbook": ("logbook", "entity_id name state when"),
     },
     "plaid": {
         "item": ("item", "item_id institution_id consent_expiration_time update_type error_code:error.error_code"),
@@ -337,7 +337,7 @@ SCHEMA_NOTES = {
         "Device-related readings are represented by state rows, one per Home Assistant entity. "
         "Use state for a device overview with entity_id, name (friendly name), and state (current value). "
         "A physical device can expose multiple entities, and the Home Assistant device registry is not staged.",
-        "Use history for entity state observations and logbook for activity messages. "
+        "Use history for entity state observations and logbook for activity entries. "
         "Both query the previous 24 hours on each poll. The event dataset lists event types and listener counts. "
         "Calendar events cover the next 24 hours.",
     ),

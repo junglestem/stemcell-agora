@@ -614,10 +614,10 @@ def system_beat_seconds():
     return system_beat()
 
 
-def source_http(timeout):
+def source_http(timeout, *, deadline, clock):
     """The collector's HTTP client, for one source read. The gate stays unbound."""
     from apps.commondata.collector.http import Http
-    return Http(timeout=timeout)
+    return Http(timeout=timeout, deadline=deadline, clock=clock)
 
 
 def source_fact(key, dataset):

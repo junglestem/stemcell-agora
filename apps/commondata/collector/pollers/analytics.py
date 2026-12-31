@@ -239,7 +239,10 @@ def read_bounded(credentials, settings, *, http, now, dataset, start, end, deadl
     ids = _property_ids(require_setting(settings, "GA_PROPERTY_IDS"))
     email, private_key = _key(credentials["GOOGLE_APPLICATION_CREDENTIALS"], allow_legacy_path=False)
     observed = now if isinstance(now, datetime) else datetime.now(timezone.utc)
-    token, _assertion = _access_token(http, email, private_key, observed)
+    try:
+        token, _assertion = _access_token(http, email, private_key, observed)
+    except BudgetExhausted:
+        return [], False, "budget"
     del private_key
     wanted = [item for item in REPORTS if item[0] == dataset]
     if len(wanted) != 1:
@@ -253,7 +256,11 @@ def read_bounded(credentials, settings, *, http, now, dataset, start, end, deadl
     kind, dimensions, metrics = wanted[0]
     for property_id in ids:
         plan["offset"] = 0
-        _report(http, token, property_id, kind, dimensions, metrics, plan, records)
+        try:
+            _report(http, token, property_id, kind, dimensions, metrics, plan, records)
+        except BudgetExhausted:
+            plan["finished"] = False
+            plan["stop"] = "budget"
         if not plan["finished"]:
             break
     kept = [record for record in records if record.dataset == dataset]

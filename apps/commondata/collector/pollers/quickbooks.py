@@ -777,9 +777,12 @@ def read_bounded(credentials, settings, *, http, now, dataset, start, end, deadl
     host = HOSTS.get(environment)
     if host is None:
         raise PollError("refused_environment")
-    pair = access_pair(
-        connection, credentials, str(realm), now, http, environment=environment,
-    )
+    try:
+        pair = access_pair(
+            connection, credentials, str(realm), now, http, environment=environment,
+        )
+    except BudgetExhausted:
+        return [], False, "budget"
     headers = {"Authorization": f"Bearer {pair['access_token']}", "Accept": "application/json"}
     pause = sleep or _pause
     seen = set()
@@ -792,13 +795,16 @@ def read_bounded(credentials, settings, *, http, now, dataset, start, end, deadl
         if pages >= page_cap:
             return records, False, "pages"
         if pages:
-            pause(PACE_SECONDS)
+            pause(min(PACE_SECONDS, max(0, deadline - monotonic())))
             if monotonic() >= deadline:
                 return records, False, "budget"
         statement = _bounded_statement(entity, start, end, position)
-        page, position, done = _query_statement(
-            http, host, headers, entity, realm, statement, position, seen,
-        )
+        try:
+            page, position, done = _query_statement(
+                http, host, headers, entity, realm, statement, position, seen,
+            )
+        except BudgetExhausted:
+            return records, False, "budget"
         for record in page:
             day = _catalog_day(entity, record.payload)
             if day is None or ((start is None or day >= start) and (end is None or day <= end)):

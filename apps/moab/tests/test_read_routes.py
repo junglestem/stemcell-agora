@@ -1,13 +1,13 @@
 """Two read routes. An in-window query stays on the shed. A query whose explicit end asks for a day before the barrier is read from the source and is not staged."""
 import json
 from datetime import date, datetime, timedelta, timezone
-from time import monotonic
+from time import monotonic, sleep
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
 from apps.commondata.collector.date_bound import fact, reader, reads_live
-from apps.commondata.collector.errors import PollError
+from apps.commondata.collector.errors import BudgetExhausted, PollError
 from apps.commondata.collector.http import Http, Response
 from apps.commondata.collector.pollers import REGISTRY, analytics, quickbooks
 from apps.commondata.collector.stage import Record
@@ -326,6 +326,56 @@ class SourceReadTests(SimpleTestCase):
         self.assertEqual(read.source["cadence_seconds"], 0)
         self.assertEqual(read.source["age_seconds"], 0)
         self.assertIn("Read from Analytics as of", read.source["statement"])
+
+    def test_source_token_and_report_share_one_deadline(self):
+        elapsed = 0
+        calls = []
+
+        def clock():
+            return elapsed
+
+        def transport(method, url, *, timeout, **kwargs):
+            nonlocal elapsed
+            calls.append((url, timeout[1]))
+            elapsed += min(18, timeout[1])
+            if timeout[1] < 18:
+                raise TimeoutError
+            if url == analytics.TOKEN_URL:
+                return Response(200, '{"access_token": "sample"}')
+            return Response(200, '{"rows": []}')
+
+        credentials = {"GOOGLE_APPLICATION_CREDENTIALS": "sample"}
+        with patch("apps.moab.read_models.live.monotonic", clock), \
+                patch.object(analytics, "monotonic", clock), \
+                patch("apps.commondata.collector.http._live", transport), \
+                patch("apps.moab.read_models.live._load", return_value=(credentials, {"GA_PROPERTY_IDS": "123"}, None)), \
+                patch.object(analytics, "_key", return_value=("sample@example.com", "sample")), \
+                patch.object(analytics.jwt, "encode", return_value="assertion"):
+            read = live_read(
+                _owner(), _query((Condition("date", "lte", "2020-01-01"),)), _entity(), _scope(), now=NOW,
+            )
+
+        self.assertEqual(elapsed, 20)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0], (analytics.TOKEN_URL, 20))
+        self.assertTrue(calls[1][0].endswith(":runReport"))
+        self.assertEqual(calls[1][1], 2)
+        self.assertEqual(read.rows, [])
+        self.assertIn("The read stopped when its time budget ended.", read.source["statement"])
+
+    def test_source_deadline_interrupts_a_blocking_transport(self):
+        completed = False
+
+        def transport(*args, **kwargs):
+            nonlocal completed
+            sleep(0.5)
+            completed = True
+            return Response(200)
+
+        http = Http(transport=transport, deadline=monotonic() + 0.05)
+        with self.assertRaises(BudgetExhausted):
+            http.request("GET", "https://example.com")
+        self.assertFalse(completed)
 
     def test_a_stopped_poll_says_the_budget_ended(self):
         def fake_read(*args, **kwargs):

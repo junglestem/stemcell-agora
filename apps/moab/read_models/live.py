@@ -45,8 +45,8 @@ def read(owner, query, entity, scope, *, now):
     start, end, substituted = _prepare(key, window, now.astimezone(timezone.utc).date())
     if start is not None and end is not None and end < start:
         return _answered(owner, dataset, [], True, "", start, end, substituted, _stamp())
-    http = Http(timeout=_POLL_BUDGET_SECONDS)
     deadline = monotonic() + _POLL_BUDGET_SECONDS
+    http = Http(timeout=_POLL_BUDGET_SECONDS, deadline=deadline)
     try:
         credentials, source_settings, connection = _load(key)
         records, finished, stop = source_reader(key)(
@@ -156,6 +156,6 @@ def _load(key):
     return resolve_collector_credentials(connection, key, names, os.environ), source_settings, connection
 
 
-def Http(timeout):
+def Http(timeout, *, deadline):
     """The name tests patch. The client itself stays in the collector."""
-    return source_http(timeout)
+    return source_http(timeout, deadline=deadline, clock=monotonic)

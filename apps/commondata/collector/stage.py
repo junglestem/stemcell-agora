@@ -108,7 +108,7 @@ class Outcome:
 
 
 def stage_records(cursor, integration, records, now, *, complete=True, complete_datasets=(), present_sources=None,
-                  prune_before=None, prune_datasets=()):
+                  prune_before=None, prune_datasets=(), gate_counts=None):
     """Insert admitted facts and point each touched endpoint at its newest settled fact.
 
     Visibility (org node, domain, public) is assigned here. A reader sees a fact only when
@@ -121,6 +121,8 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
     rows the unique key already held are not counted. A settled run stores that count so
     Health & Events does not infer staging from live table sizes.
 
+    The caller can collect per-dataset staging and refusal counts in gate_counts.
+
     A complete capture is a ditto when every admitted observation emitted a Ditto
     marker and no source was retired.
     """
@@ -130,7 +132,16 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
     touched = {}
     staged = 0
     admitted_count = 0
-    admitted = [record for record in records if _admits(integration, target_scope, record)]
+    admitted = []
+    for record in records:
+        in_scope = _admits(integration, target_scope, record)
+        if in_scope:
+            admitted.append(record)
+        if gate_counts is not None and _counts_as_staged(record):
+            counts = gate_counts.setdefault(record.dataset, Counter())
+            counts["returned"] += 1
+            if not in_scope:
+                counts["scope"] += 1
     # A scope drop means this batch is not the poll the caller described. A failed row
     # that did not opt into capture is an isolated fact: QuickBooks records a validation
     # fault per type and continues, and that fault does not make the finished lists incomplete.
@@ -138,13 +149,17 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
     complete = complete and len(admitted) == len(records) and all(
         record.state == "settled" or not record.snapshot for record in records
     )
-    from apps.commondata.collector.catalog import admits_record_date
+    from apps.commondata.collector.catalog import admission_refusal
 
     threshold = cutoff(now)
-    within_window = [
-        record for record in admitted
-        if not _counts_as_staged(record) or admits_record_date(integration["key"], record, threshold)
-    ]
+    within_window = []
+    for record in admitted:
+        countable = _counts_as_staged(record)
+        reason = admission_refusal(integration["key"], record, threshold) if countable else None
+        if reason is None:
+            within_window.append(record)
+        elif gate_counts is not None:
+            gate_counts[record.dataset][reason] += 1
     if len(within_window) != len(admitted):
         logging.getLogger("collector.retention").info(
             "Collector %s refused %d records at the record-date gate (cutoff %s)",
@@ -191,6 +206,8 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
         )
         if fact_id and _counts_as_staged(record):
             staged += 1
+            if gate_counts is not None:
+                gate_counts[record.dataset]["staged"] += 1
             if marker == "ditto":
                 capture.dittos += 1
             elif digest is not None:

@@ -1,0 +1,220 @@
+{
+  "github": {
+    "pull": {
+      "body_html": {
+        "minimum_presence": 0.0325,
+        "path": "body_html"
+      },
+      "body_text": {
+        "minimum_presence": 0.0325,
+        "path": "body_text"
+      },
+      "merged_at": {
+        "minimum_presence": 0.475,
+        "path": "merged_at"
+      }
+    },
+    "repository": {
+      "description": {
+        "minimum_presence": 0.35714285714285715,
+        "path": "description"
+      }
+    },
+    "workflow_job": {
+      "completed_at": {
+        "minimum_presence": 0.47,
+        "path": "completed_at"
+      },
+      "conclusion": {
+        "minimum_presence": 0.47,
+        "path": "conclusion"
+      }
+    }
+  },
+  "homeassistant": {
+    "logbook": {
+      "entity_id": {
+        "minimum_presence": 0.4975,
+        "path": "entity_id"
+      },
+      "state": {
+        "minimum_presence": 0.4975,
+        "path": "state"
+      }
+    },
+    "state": {
+      "name": {
+        "minimum_presence": 0.495,
+        "path": "attributes.friendly_name"
+      },
+      "unit": {
+        "minimum_presence": 0.0375,
+        "path": "attributes.unit_of_measurement"
+      }
+    }
+  },
+  "plaid": {
+    "balance": {
+      "limit": {
+        "minimum_presence": 0.3333333333333333,
+        "path": "balances.limit"
+      }
+    }
+  },
+  "plaid_demo": {
+    "account": {
+      "available": {
+        "minimum_presence": 0.25,
+        "path": "balances.available"
+      }
+    },
+    "balance": {
+      "available": {
+        "minimum_presence": 0.25,
+        "path": "balances.available"
+      },
+      "limit": {
+        "minimum_presence": 0.10714285714285714,
+        "path": "balances.limit"
+      }
+    },
+    "liability": {
+      "interest_rate": {
+        "minimum_presence": 0.3,
+        "path": "interest_rate.percentage"
+      },
+      "interest_rate_percentage": {
+        "minimum_presence": 0.1,
+        "path": "interest_rate_percentage"
+      },
+      "is_overdue": {
+        "minimum_presence": 0.2,
+        "path": "is_overdue"
+      },
+      "last_statement_balance": {
+        "minimum_presence": 0.3,
+        "path": "last_statement_balance"
+      },
+      "last_statement_issue_date": {
+        "minimum_presence": 0.3,
+        "path": "last_statement_issue_date"
+      },
+      "minimum_payment_amount": {
+        "minimum_presence": 0.3,
+        "path": "minimum_payment_amount"
+      },
+      "next_monthly_payment": {
+        "minimum_presence": 0.1,
+        "path": "next_monthly_payment"
+      },
+      "next_payment_amount": {
+        "minimum_presence": 0.2,
+        "path": "next_payment_amount"
+      }
+    }
+  },
+  "render": {
+    "service": {
+      "url": {
+        "minimum_presence": 0.2,
+        "path": "serviceDetails.url"
+      }
+    }
+  },
+  "unifi_home": {
+    "list_user": {
+      "hostname": {
+        "minimum_presence": 0.38235294117647056,
+        "path": "hostname"
+      },
+      "name": {
+        "minimum_presence": 0.014705882352941176,
+        "path": "name"
+      }
+    },
+    "rest_networkconf": {
+      "enabled": {
+        "minimum_presence": 0.2857142857142857,
+        "path": "enabled"
+      },
+      "vlan": {
+        "minimum_presence": 0.21428571428571427,
+        "path": "vlan"
+      }
+    },
+    "stat_alluser": {
+      "hostname": {
+        "minimum_presence": 0.38235294117647056,
+        "path": "hostname"
+      },
+      "name": {
+        "minimum_presence": 0.014705882352941176,
+        "path": "name"
+      }
+    },
+    "stat_device-basic": {
+      "name": {
+        "minimum_presence": 0.45,
+        "path": "name"
+      }
+    },
+    "stat_fwupdate_latest-version": {
+      "download_link": {
+        "minimum_presence": 0.25,
+        "path": "download_link"
+      },
+      "latest": {
+        "minimum_presence": 0.25,
+        "path": "latest"
+      }
+    },
+    "stat_health": {
+      "access_points": {
+        "minimum_presence": 0.1,
+        "path": "num_ap"
+      },
+      "gateways": {
+        "minimum_presence": 0.1,
+        "path": "num_gw"
+      },
+      "guests": {
+        "minimum_presence": 0.1,
+        "path": "num_guest"
+      },
+      "users": {
+        "minimum_presence": 0.1,
+        "path": "num_user"
+      }
+    },
+    "stat_report_hourly.ap": {
+      "bytes": {
+        "minimum_presence": 0.46153846153846156,
+        "path": "bytes"
+      },
+      "rx_bytes": {
+        "minimum_presence": 0.46153846153846156,
+        "path": "rx_bytes"
+      },
+      "time": {
+        "minimum_presence": 0.46153846153846156,
+        "path": "time"
+      },
+      "tx_bytes": {
+        "minimum_presence": 0.46153846153846156,
+        "path": "tx_bytes"
+      }
+    },
+    "stat_report_hourly.gw": {
+      "time": {
+        "minimum_presence": 0.46153846153846156,
+        "path": "time"
+      }
+    },
+    "stat_report_hourly.site": {
+      "time": {
+        "minimum_presence": 0.46153846153846156,
+        "path": "time"
+      }
+    }
+  }
+}

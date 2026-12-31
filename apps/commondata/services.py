@@ -670,3 +670,10 @@ def enabled_deployment_integration_keys():
             WHERE n.tenant_id = %s AND i.enabled
         """, (tenant.pk,))
         return frozenset(key for key, in cursor.fetchall())
+
+
+def wrapped_projection_paths(fields, path):
+    """Resolve a staged path through the observed raw wrapper structure."""
+    from apps.commondata.collector.declarations import resolve
+
+    return resolve(fields, path, wrapper_relative=True)

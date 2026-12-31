@@ -7,6 +7,8 @@ class CommonDataConfig(AppConfig):
     def ready(self):
         from django.test import TransactionTestCase
 
+        from . import checks  # noqa: F401
+
         if getattr(TransactionTestCase, "_agora_budget_reset", False):
             return
         # Django 5.2 calls this classmethod once before each test. The bound

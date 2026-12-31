@@ -22,10 +22,44 @@ Preferred label: object identifier
 Synonyms: QuickBooks id
 Alignment: https://schema.org/identifier
 
-### updated
+### name
 
-`MetaData.LastUpdatedTime` supplies this projection. Latest modification timestamp from Intuit metadata when present.
+`Name` supplies the tax classification name.
 
-Preferred label: last modified time
-Synonyms: last update timestamp
-Alignment: https://purl.org/dc/terms/modified
+Preferred label: tax classification name
+Synonyms: classification name
+
+### code
+
+`Code` supplies the tax classification code.
+
+Preferred label: tax classification code
+Synonyms: classification code
+
+### description
+
+`Description` supplies the tax classification description.
+
+Preferred label: tax classification description
+Synonyms: classification description
+
+### level
+
+`Level` supplies the tax classification level.
+
+Preferred label: tax classification level
+Synonyms: classification level
+
+### parent_name
+
+`ParentRef.name` supplies the parent tax classification name.
+
+Preferred label: parent tax classification name
+Synonyms: parent classification name
+
+### parent_id
+
+`ParentRef.value` supplies the parent tax classification identifier.
+
+Preferred label: parent tax classification identifier
+Synonyms: parent classification ID

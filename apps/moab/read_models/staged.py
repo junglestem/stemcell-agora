@@ -634,6 +634,33 @@ def _qbo_profit_rows(record, dataset, payload, resolver, documents):
         yield row
 
 
+def project_records(key, entity, records, *, now=None):
+    """Rows for a live poll, in the same shape a staged read projects.
+
+    The payload is the source record, so paths are dotted. A dataset other than
+    this entity's, a row that did not settle, or a payload that is not an object
+    is left out. Profit is not one of these records.
+    """
+    surface = CATALOG_SURFACES.get(key, {})
+    if entity not in surface or entity == _QBO_PROFIT_ENTITY:
+        return []
+    dataset, spec = surface[entity]
+    fields = tuple(_fields(spec))
+    now = now or utcnow()
+    rows = []
+    for record in records:
+        if record.dataset != dataset or record.state != "settled" or record.empty:
+            continue
+        payload = record.payload
+        if not isinstance(payload, dict):
+            continue
+        for row in _payload_rows(key, dataset, record.source_record, payload, now):
+            rows.append({"source_record": record.source_record, **{
+                field.name: _value(row, path, field.type, projected=False) for field, path in fields
+            }})
+    return rows
+
+
 def _payload_rows(key, dataset, record, payload, now, rule_airports=None):
     if key in _QUICKBOOKS_KEYS and dataset == "recurringtransaction":
         return (shared.quickbooks_record_payload(key, payload),)

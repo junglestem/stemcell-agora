@@ -1,0 +1,405 @@
+"""Two read routes. An in-window query stays on the shed. A query that asks for a day before the barrier is read from the source and is not staged."""
+import json
+from datetime import date, datetime, timedelta, timezone
+from time import monotonic
+from unittest.mock import patch
+
+from django.test import SimpleTestCase, override_settings
+
+from apps.commondata.collector.date_bound import fact, reader, reads_live
+from apps.commondata.collector.errors import PollError
+from apps.commondata.collector.http import Http, Response
+from apps.commondata.collector.pollers import REGISTRY, analytics, quickbooks
+from apps.commondata.collector.stage import Record
+from apps.commondata.collector.window import barrier_date, cutoff
+from apps.moab.integrations import DOCUMENT, INTEGRATION, EntityRead, Integration
+from apps.moab.integrations.generation import _execute
+from apps.moab.integrations.query import Condition, Query, RelativeDay
+from apps.moab.integrations.read_route import SHED, SOURCE, choose
+from apps.moab.integrations.schema import Entity, Field, Schema
+from apps.moab.read_models.live import read as live_read
+from apps.moab.read_models.staged import CATALOG_SURFACES
+from apps.moab.scope import Scope
+
+NOW = datetime(2028, 2, 29, 12, tzinfo=timezone.utc)
+BARRIER = date(2027, 2, 28)
+TODAY = date(2026, 12, 30)
+YEAR_AGO = datetime(2026, 12, 30, 15, tzinfo=timezone.utc)
+
+
+def _entity():
+    return Entity("daily_traffic", "Daily traffic.", (
+        Field("source_record", "string", "Collector record identifier."),
+        Field("date", "date", "Date."),
+        Field("sessions", "integer", "Sessions."),
+    ))
+
+
+def _query(where):
+    return Query("traffic", "daily_traffic", ("date", "sessions"), where=tuple(where))
+
+
+def _owner(key="analytics", name="Analytics", kind=INTEGRATION, read_query=None):
+    return Integration(
+        key=key, display_name=name, domain="sales_marketing", description="Staged data",
+        schema=Schema(entities=(_entity(),)), read=lambda entity, scope: EntityRead([], None),
+        read_query=read_query, kind=kind,
+    )
+
+
+def _scope():
+    return Scope(role="member", read_domains=frozenset({"sales_marketing"}))
+
+
+def _row(day, sessions):
+    return {"date": day, "sessions": sessions, "source_record": day}
+
+
+class BarrierTests(SimpleTestCase):
+    def test_barrier_is_the_cutoff_day(self):
+        self.assertEqual(barrier_date(NOW), cutoff(NOW).date())
+        self.assertEqual(barrier_date(NOW), BARRIER)
+        self.assertEqual(barrier_date(YEAR_AGO), date(2025, 12, 30))
+
+
+class RouteTests(SimpleTestCase):
+    def test_no_date_bound_stays_on_the_shed(self):
+        self.assertEqual(choose(_query(()), _entity(), now=NOW), SHED)
+
+    def test_explicit_end_on_the_barrier_stays_on_the_shed(self):
+        query = _query((
+            Condition("date", "gte", "2027-02-28"),
+            Condition("date", "lte", "2027-02-28"),
+        ))
+        self.assertEqual(choose(query, _entity(), now=NOW), SHED)
+
+    def test_in_window_range_stays_on_the_shed(self):
+        query = _query((
+            Condition("date", "gte", "2027-02-28"),
+            Condition("date", "lte", "2028-02-29"),
+        ))
+        self.assertEqual(choose(query, _entity(), now=NOW), SHED)
+
+    def test_lower_bound_inside_the_window_has_no_source_route(self):
+        query = _query((Condition("date", "gte", RelativeDay(7)),))
+        self.assertEqual(choose(query, _entity(), now=YEAR_AGO), SHED)
+
+    def test_end_before_the_barrier_uses_the_source(self):
+        query = _query((Condition("date", "lte", "2027-02-27"),))
+        self.assertEqual(choose(query, _entity(), now=NOW), SOURCE)
+
+    def test_a_range_that_crosses_is_one_source_route(self):
+        query = _query((
+            Condition("date", "gte", "2027-02-27"),
+            Condition("date", "lte", "2028-02-29"),
+        ))
+        self.assertEqual(choose(query, _entity(), now=NOW), SOURCE)
+
+    def test_an_open_end_on_the_barrier_includes_earlier_days(self):
+        query = _query((Condition("date", "lte", "2027-02-28"),))
+        self.assertEqual(choose(query, _entity(), now=NOW), SOURCE)
+
+    def test_a_relative_day_before_the_barrier_uses_the_source(self):
+        query = _query((Condition("date", "gte", RelativeDay(400)),))
+        self.assertEqual(choose(query, _entity(), now=YEAR_AGO), SOURCE)
+
+    def test_a_contradiction_stays_on_the_shed(self):
+        query = _query((
+            Condition("date", "gte", "2028-01-01"),
+            Condition("date", "lte", "2020-01-01"),
+        ))
+        self.assertEqual(choose(query, _entity(), now=NOW), SHED)
+
+    def test_other_operators_do_not_select_the_source(self):
+        entity = _entity()
+        for op, value in (("ne", "2020-01-01"), ("is_null", None), ("not_null", None)):
+            with self.subTest(op=op):
+                self.assertEqual(choose(_query((Condition("date", op, value),)), entity, now=NOW), SHED)
+
+
+class ExecuteRouteTests(SimpleTestCase):
+    def _run(self, where, *, kind=INTEGRATION):
+        shed, source = [], []
+
+        def read_query(query, scope):
+            shed.append(query)
+            return EntityRead([_row("2027-02-28", 1)], {"outcome": "matched", "stale": False, "mode": "polled"})
+
+        def read_source(owner, query, entity, scope, *, now):
+            source.append(query)
+            return EntityRead([_row("2027-02-27", 2)], {
+                "outcome": "matched", "stale": False, "mode": "source", "cadence_seconds": 0,
+                "age_seconds": 0, "staged_at": None, "date_bounded": True,
+                "statement": "Read from Analytics as of 2028-02-29T12:00:00+00:00.",
+            })
+
+        owner = _owner(kind=kind, read_query=read_query)
+        with patch("apps.moab.integrations.generation.utcnow", return_value=NOW), \
+                patch("apps.moab.integrations.generation.read_live", read_source), \
+                patch("apps.commondata.collector.stage.stage_records") as stage:
+            datasets = _execute([_query(where)], owner, _scope())
+        stage.assert_not_called()
+        return datasets, shed, source
+
+    def test_an_in_window_end_is_read_from_the_shed(self):
+        datasets, shed, source = self._run((
+            Condition("date", "gte", "2027-02-28"),
+            Condition("date", "lte", "2028-02-29"),
+        ))
+        self.assertEqual(len(shed), 1)
+        self.assertEqual(source, [])
+        self.assertEqual(datasets["traffic"]["rows"], [{"date": "2027-02-28", "sessions": 1}])
+
+    def test_a_barrier_crossing_end_is_read_from_the_source(self):
+        datasets, shed, source = self._run((
+            Condition("date", "gte", "2027-01-01"),
+            Condition("date", "lte", "2027-02-27"),
+        ))
+        self.assertEqual(shed, [])
+        self.assertEqual(len(source), 1)
+        self.assertEqual(datasets["traffic"]["source"]["mode"], "source")
+        self.assertIn("Read from Analytics", datasets["traffic"]["source"]["statement"])
+        self.assertFalse(datasets["traffic"]["source"]["stale"])
+
+    def test_a_document_keeps_its_reader(self):
+        datasets, shed, source = self._run((Condition("date", "lte", "2020-01-01"),), kind=DOCUMENT)
+        self.assertEqual(len(shed), 1)
+        self.assertEqual(source, [])
+        self.assertEqual(datasets["traffic"]["source"]["mode"], "polled")
+
+
+class SourceReadTests(SimpleTestCase):
+    def test_analytics_poll_uses_the_asked_dates_and_does_not_stage(self):
+        bodies = []
+
+        def transport(method, url, **kwargs):
+            bodies.append(kwargs.get("json"))
+            payload = {"rows": [
+                {"dimensionValues": [{"value": "20240115"}], "metricValues": [{"value": "3"}, {"value": "1"}]},
+                {"dimensionValues": [{"value": "20260601"}], "metricValues": [{"value": "9"}, {"value": "1"}]},
+            ], "rowCount": 2}
+            return Response(200, json.dumps(payload).encode())
+
+        with patch.object(analytics, "_key", return_value=("collector@example.test", "pem")), \
+                patch.object(analytics, "_access_token", return_value=("token", "assertion")), \
+                patch("apps.commondata.collector.stage.stage_records") as stage:
+            records, finished, stop = analytics.read_bounded(
+                {"GOOGLE_APPLICATION_CREDENTIALS": "{}"}, {"GA_PROPERTY_IDS": "123"},
+                http=Http(transport=transport, timeout=90), now=YEAR_AGO, dataset="daily_traffic",
+                start=date(2024, 1, 1), end=date(2024, 6, 1), deadline=monotonic() + 30,
+            )
+        stage.assert_not_called()
+        self.assertTrue(finished)
+        self.assertEqual(stop, "")
+        self.assertEqual(len(bodies), 1)
+        self.assertEqual(bodies[0]["dateRanges"], [{"startDate": "2024-01-01", "endDate": "2024-06-01"}])
+        self.assertEqual([record.dataset for record in records], ["daily_traffic"])
+        self.assertEqual(records[0].payload["dimensions"]["date"], "20240115")
+
+    def test_quickbooks_statement_uses_calendar_dates(self):
+        invoice = quickbooks._bounded_statement("Invoice", date(2024, 1, 2), date(2024, 3, 4), 1)
+        self.assertIn("TxnDate >= '2024-01-02'", invoice)
+        self.assertIn("TxnDate <= '2024-03-04'", invoice)
+        self.assertNotIn("Active", invoice)
+        self.assertIn("ORDERBY Id", invoice)
+        account = quickbooks._bounded_statement("Account", date(2024, 1, 2), date(2024, 3, 4), 1)
+        self.assertIn("MetaData.LastUpdatedTime >= '2024-01-02T00:00:00-00:00'", account)
+        self.assertIn("MetaData.LastUpdatedTime < '2024-03-05T00:00:00-00:00'", account)
+        self.assertIn("Active IN (true, false)", account)
+        self.assertIn("ORDERBY Name", account)
+        rate = quickbooks._bounded_statement("ExchangeRate", date(2024, 1, 2), date(2024, 1, 2), 1)
+        self.assertIn("AsOfDate >= '2024-01-02'", rate)
+        self.assertNotIn("ORDERBY", rate)
+        self.assertEqual(len({name.lower() for name in quickbooks.SCHEMA_ENTITIES}), len(quickbooks.SCHEMA_ENTITIES))
+
+    def test_quickbooks_poll_does_not_stage(self):
+        def transport(method, url, **kwargs):
+            self.assertIn("TxnDate >= '2024-01-01'", kwargs["params"]["query"])
+            self.assertIn("TxnDate <= '2024-06-01'", kwargs["params"]["query"])
+            payload = {"QueryResponse": {"Invoice": [
+                {"Id": "1", "TxnDate": "2024-03-01"},
+                {"Id": "2", "TxnDate": "2024-12-01"},
+            ], "startPosition": 1}}
+            return Response(200, json.dumps(payload).encode())
+
+        with patch.object(quickbooks, "access_pair", return_value={"access_token": "a", "refresh_token": "r"}), \
+                patch("apps.commondata.collector.stage.stage_records") as stage:
+            records, finished, stop = quickbooks.read_bounded(
+                {}, {"QBO_REALM_ID": "913", "QBO_ENVIRONMENT": "sandbox"},
+                http=Http(transport=transport), now=YEAR_AGO, dataset="invoice",
+                start=date(2024, 1, 1), end=date(2024, 6, 1), deadline=monotonic() + 5,
+                connection=object(), sleep=lambda seconds: None,
+            )
+        stage.assert_not_called()
+        self.assertTrue(finished)
+        self.assertEqual(stop, "")
+        self.assertEqual([record.source_record for record in records], ["1"])
+
+    def test_a_source_that_cannot_date_bound_says_so(self):
+        def explode(*args, **kwargs):
+            raise AssertionError("Http")
+
+        with patch("apps.moab.read_models.live.Http", explode):
+            read = live_read(
+                _owner("godaddy", "GoDaddy"), _query((Condition("date", "lte", "2020-01-01"),)),
+                _entity(), _scope(), now=NOW,
+            )
+        self.assertFalse(read.source["date_bounded"])
+        self.assertNotEqual(read.source["outcome"], "unavailable")
+        self.assertEqual(read.rows, [])
+        self.assertIn("GoDaddy", read.source["statement"])
+        self.assertIn("does not accept a date range", read.source["statement"])
+
+    def test_demo_data_is_not_a_live_poll(self):
+        def explode(*args, **kwargs):
+            raise AssertionError("Http")
+
+        with patch("apps.moab.read_models.live.Http", explode), \
+                patch.object(quickbooks, "read_bounded", side_effect=AssertionError("live")):
+            read = live_read(
+                _owner("quickbooks_demo", "QuickBooks demo"),
+                _query((Condition("date", "lte", "2020-01-01"),)), _entity(), _scope(), now=NOW,
+            )
+        self.assertIn("sample data", read.source["statement"])
+        self.assertIn("no live company API", read.source["statement"])
+        self.assertFalse(read.source["date_bounded"])
+
+    @override_settings(SOURCE_READ_TIMEOUT_SECONDS=17)
+    def test_the_source_budget_is_its_own_setting(self):
+        seen = {}
+
+        def fake_http(*args, **kwargs):
+            seen["timeout"] = kwargs.get("timeout")
+
+            class Guard:
+                def request(self, *args, **kwargs):
+                    raise AssertionError("request")
+
+            return Guard()
+
+        def fake_read(*args, **kwargs):
+            seen["read"] = True
+            return [], True, ""
+
+        with patch("apps.moab.read_models.live.Http", fake_http), \
+                patch("apps.moab.read_models.live._load", return_value=({}, {"GA_PROPERTY_IDS": "123"}, None)), \
+                patch.object(analytics, "read_bounded", fake_read):
+            read = live_read(
+                _owner(), _query((
+                    Condition("date", "gte", "2020-01-01"),
+                    Condition("date", "lte", "2020-06-01"),
+                )), _entity(), _scope(), now=NOW,
+            )
+        self.assertEqual(seen["timeout"], 17)
+        self.assertTrue(seen["read"])
+        self.assertTrue(read.source["date_bounded"])
+        self.assertIsNone(read.source["staged_at"])
+        self.assertFalse(read.source["stale"])
+        self.assertEqual(read.source["cadence_seconds"], 0)
+        self.assertEqual(read.source["age_seconds"], 0)
+        self.assertIn("Read from Analytics as of", read.source["statement"])
+
+    def test_a_stopped_poll_says_the_budget_ended(self):
+        def fake_read(*args, **kwargs):
+            return [], False, "budget"
+
+        with patch("apps.moab.read_models.live.Http", lambda *args, **kwargs: object()), \
+                patch("apps.moab.read_models.live._load", return_value=({}, {}, None)), \
+                patch.object(analytics, "read_bounded", fake_read):
+            read = live_read(
+                _owner(), _query((Condition("date", "lte", "2020-01-01"),)), _entity(), _scope(), now=NOW,
+            )
+        self.assertIn("The read stopped when its time budget ended.", read.source["statement"])
+        self.assertFalse(read.source["stale"])
+
+    def test_an_open_start_states_the_substituted_range(self):
+        def fake_read(*args, **kwargs):
+            self.assertEqual(kwargs["start"], date(2015, 8, 14))
+            self.assertEqual(kwargs["end"], date(2027, 2, 27))
+            return [Record("daily_traffic", "123:20240115", {
+                "property_id": "123",
+                "dimensions": {"date": "20240115"},
+                "metrics": {"sessions": 4, "totalUsers": 2},
+            })], True, ""
+
+        with patch("apps.moab.read_models.live.Http", lambda *args, **kwargs: object()), \
+                patch("apps.moab.read_models.live._load", return_value=({}, {}, None)), \
+                patch.object(analytics, "read_bounded", fake_read), \
+                patch("apps.moab.read_models.live.datetime") as clock:
+            clock.now.return_value = NOW
+            read = live_read(
+                _owner(), _query((Condition("date", "lte", "2027-02-27"),)), _entity(), _scope(), now=NOW,
+            )
+        self.assertIn("for 2015-08-14 through 2027-02-27", read.source["statement"])
+        self.assertIn("as of 2028-02-29T12:00:00+00:00", read.source["statement"])
+        self.assertEqual(read.rows[0]["date"], "2024-01-15")
+        self.assertEqual(read.rows[0]["sessions"], 4)
+        self.assertIsNone(read.total)
+        self.assertFalse(read.source["stale"])
+
+    def test_a_quickbooks_token_the_web_cannot_open_is_a_fact(self):
+        def explode(*args, **kwargs):
+            raise AssertionError("request")
+
+        def denied(*args, **kwargs):
+            raise PollError("qbo_token_store_failed")
+
+        with patch("apps.moab.read_models.live.Http", lambda *args, **kwargs: type("H", (), {"request": staticmethod(explode)})()), \
+                patch("apps.moab.read_models.live._load", return_value=({}, {"QBO_REALM_ID": "913", "QBO_ENVIRONMENT": "sandbox"}, object())), \
+                patch.object(quickbooks, "access_pair", denied):
+            read = live_read(
+                _owner("quickbooks", "QuickBooks"),
+                Query("bills", "invoice", ("date",), where=(Condition("date", "lte", "2020-01-01"),)),
+                Entity("invoice", "Invoices.", (Field("date", "date", "Date."),)),
+                _scope(), now=NOW,
+            )
+        self.assertFalse(read.source["date_bounded"])
+        self.assertNotEqual(read.source["outcome"], "unavailable")
+        self.assertIn("company token is held by the collector", read.source["statement"])
+        self.assertEqual(read.rows, [])
+
+    def test_every_dataset_is_live_or_states_a_fact(self):
+        capable = {"square", "plaid", "github", "meta", "homeassistant", "grafana", "proxmox", "unifi_home"}
+        for key, module in REGISTRY.items():
+            for dataset in module.DATASETS:
+                with self.subTest(key=key, dataset=dataset):
+                    if reads_live(key, dataset):
+                        self.assertIsNone(fact(key, dataset))
+                        self.assertTrue(callable(reader(key)))
+                    else:
+                        note = fact(key, dataset)
+                        self.assertTrue(note and note.strip())
+                        self.assertIsNone(reader(key) if key not in {"analytics", "quickbooks"} else None)
+            if key in capable:
+                self.assertIn("this route does not call", fact(key, "unused"))
+        for key, surface in CATALOG_SURFACES.items():
+            for entity, (dataset, _spec) in surface.items():
+                with self.subTest(surface=key, entity=entity):
+                    if reads_live(key, dataset):
+                        self.assertIsNone(fact(key, dataset))
+                    else:
+                        self.assertTrue(fact(key, dataset))
+        self.assertFalse(reads_live("quickbooks", "profit_line"))
+        self.assertFalse(reads_live("quickbooks", "companyinfo"))
+        self.assertFalse(reads_live("quickbooks", "preferences"))
+        self.assertIn("staged documents", fact("quickbooks", "profit_line"))
+        self.assertIsNone(reader("quickbooks_demo"))
+        self.assertIsNone(reader("plaid_demo"))
+
+
+class ShedTimeoutTests(SimpleTestCase):
+    def test_the_shed_does_not_take_the_source_budget(self):
+        def read_query(query, scope):
+            return EntityRead([_row("2028-02-01", 1)], {"outcome": "matched", "stale": False})
+
+        def explode(*args, **kwargs):
+            raise AssertionError("Http")
+
+        owner = _owner(read_query=read_query)
+        with patch("apps.moab.integrations.generation.utcnow", return_value=NOW), \
+                patch("apps.moab.read_models.live.Http", explode):
+            datasets = _execute([_query((
+                Condition("date", "gte", "2027-02-28"),
+                Condition("date", "lte", "2028-02-29"),
+            ))], owner, _scope())
+        self.assertEqual(datasets["traffic"]["rows"][0]["sessions"], 1)

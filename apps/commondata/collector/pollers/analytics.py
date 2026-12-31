@@ -9,7 +9,8 @@ its property scope. Report and metadata failures are isolated so successful read
 """
 import json
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from time import monotonic
 
 import jwt
 
@@ -221,19 +222,74 @@ def _read(http, token, property_id, suffix, body=None):
     return payload
 
 
+def read_bounded(credentials, settings, *, http, now, dataset, start, end, deadline, connection=None,
+                 sleep=None, page_cap=50):
+    """The named report for ``[start, end]``. Nothing is staged, and no page snapshot is kept.
+
+    ``endDate`` is the asked day. The collector poll leaves it unset and still asks for ``today``.
+    """
+    del connection, sleep
+    if not isinstance(start, date) or not isinstance(end, date):
+        raise PollError("invalid_settings")
+    if end < start:
+        return [], True, ""
+    if monotonic() >= deadline:
+        return [], False, "budget"
+    require_credentials(credentials, "GOOGLE_APPLICATION_CREDENTIALS")
+    ids = _property_ids(require_setting(settings, "GA_PROPERTY_IDS"))
+    email, private_key = _key(credentials["GOOGLE_APPLICATION_CREDENTIALS"], allow_legacy_path=False)
+    observed = now if isinstance(now, datetime) else datetime.now(timezone.utc)
+    token, _assertion = _access_token(http, email, private_key, observed)
+    del private_key
+    wanted = [item for item in REPORTS if item[0] == dataset]
+    if len(wanted) != 1:
+        raise PollError("invalid_settings")
+    records = []
+    plan = {
+        "window_start": start.isoformat(), "window_end": end.isoformat(), "live": True,
+        "deadline": deadline, "page_cap": page_cap, "finished": True, "stop": "",
+        "offset": 0, "pages": 0,
+    }
+    kind, dimensions, metrics = wanted[0]
+    for property_id in ids:
+        plan["offset"] = 0
+        _report(http, token, property_id, kind, dimensions, metrics, plan, records)
+        if not plan["finished"]:
+            break
+    kept = [record for record in records if record.dataset == dataset]
+    return kept, plan["finished"], plan["stop"]
+
+
+def _stopped(plan):
+    if not plan.get("live"):
+        return False
+    if monotonic() >= plan["deadline"]:
+        plan["finished"] = False
+        plan["stop"] = "budget"
+        return True
+    if plan.get("pages", 0) >= plan["page_cap"]:
+        plan["finished"] = False
+        plan["stop"] = "pages"
+        return True
+    return False
+
+
 def _report(http, token, property_id, kind, dimensions, metrics, plan, records):
     scope = {"account": property_id}
     offset = plan["offset"]
     query = ",".join((*dimensions, *metrics))
     body = {
-        "dateRanges": [{"startDate": plan["window_start"], "endDate": "today"}],
+        "dateRanges": [{"startDate": plan["window_start"], "endDate": plan.get("window_end") or "today"}],
         "dimensions": [{"name": name} for name in dimensions],
         "metrics": [{"name": name} for name in metrics],
         "orderBys": [{"dimension": {"dimensionName": name}} for name in dimensions],
         "limit": PAGE_SIZE,
         "returnPropertyQuota": True,
     }
+    live = bool(plan.get("live"))
     while True:
+        if _stopped(plan):
+            return
         payload = _read(http, token, property_id, ":runReport", {**body, "offset": offset})
         rows = payload.get("rows", [])
         count = payload.get("rowCount", offset + len(rows) if isinstance(rows, list) else 0)
@@ -243,6 +299,7 @@ def _report(http, token, property_id, kind, dimensions, metrics, plan, records):
             or (not rows and count > offset)
         ):
             raise PollError("invalid_response")
+        typed = rows
         if "date" in dimensions and rows:
             date_index = dimensions.index("date")
             floor = plan["window_start"].replace("-", "")
@@ -251,15 +308,27 @@ def _report(http, token, property_id, kind, dimensions, metrics, plan, records):
             except (KeyError, IndexError, TypeError):
                 raise PollError("invalid_response") from None
             payload = {**payload, "rows": current_rows}
-        records.append(Record(
-            "report_page", f"{property_id}:{kind}:{query}:{offset}",
-            {"property_id": property_id, "report": kind, "request": {**body, "offset": offset},
-             "response": payload},
-            scope=scope, snapshot=True,
-        ))
-        _typed_records(kind, property_id, rows, dimensions, metrics, offset, records)
+            if live and plan.get("window_end"):
+                ceiling = plan["window_end"].replace("-", "")
+                try:
+                    typed = [
+                        row for row in rows
+                        if floor <= row["dimensionValues"][date_index]["value"] <= ceiling
+                    ]
+                except (KeyError, IndexError, TypeError):
+                    raise PollError("invalid_response") from None
+        if not live:
+            records.append(Record(
+                "report_page", f"{property_id}:{kind}:{query}:{offset}",
+                {"property_id": property_id, "report": kind, "request": {**body, "offset": offset},
+                 "response": payload},
+                scope=scope, snapshot=True,
+            ))
+        _typed_records(kind, property_id, typed if live else rows, dimensions, metrics, offset, records)
         offset += len(rows)
         plan["offset"] = offset
+        if live:
+            plan["pages"] = plan.get("pages", 0) + 1
         if offset >= count:
             return
 

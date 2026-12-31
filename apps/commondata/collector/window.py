@@ -1,4 +1,9 @@
-"""Calendar window shared by source admission and capture retention."""
+"""Calendar window shared by source admission, capture retention, and query routing.
+
+``cutoff`` is the only month arithmetic. The collector gate and the purge compare
+against that instant. ``barrier_date`` is its calendar day, the oldest day the
+shed holds. Query routing calls ``barrier_date`` and does not repeat the arithmetic.
+"""
 
 from calendar import monthrange
 from datetime import date, datetime, timezone
@@ -8,6 +13,11 @@ def cutoff(now):
     now = now.astimezone(timezone.utc)
     year = now.year - 1
     return now.replace(year=year, day=min(now.day, monthrange(year, now.month)[1]))
+
+
+def barrier_date(now):
+    """Oldest shed day B. This is the calendar day of ``cutoff(now)``."""
+    return cutoff(now).date()
 
 
 def record_in_window(payload, paths, threshold, *, observed=None, allow_unknown=False):

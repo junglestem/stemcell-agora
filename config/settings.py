@@ -392,3 +392,8 @@ COMPOSER_API_KEY = os.environ.get("COMPOSER_API_KEY") or os.environ.get("OPENROU
 COMPOSER_MODEL = os.environ.get("COMPOSER_MODEL", "")
 # Per-integration models are columns on collector_integration (#345), not a second map.
 COMPOSER_PROMPT_CACHE = _bool("COMPOSER_PROMPT_CACHE", True)
+# A barrier-crossing Analytics query polls the source. That poll's budget is its
+# own value. Shed reads stay on moab_ro's statement timeout and the collector
+# row's timeout_seconds; neither changes here. This is also not gunicorn's worker
+# timeout. Raising the worker timeout would hold a web worker the way #755 describes.
+SOURCE_READ_TIMEOUT_SECONDS = int(os.environ.get("SOURCE_READ_TIMEOUT_SECONDS", "90"))

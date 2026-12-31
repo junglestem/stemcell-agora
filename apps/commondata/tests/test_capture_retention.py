@@ -28,13 +28,15 @@ class CaptureRetentionTests(TestCase):
             Record("invoice", "old", {
                 "TxnDate": "2027-02-27", "MetaData": {"LastUpdatedTime": "2028-02-29T12:00:00Z"},
             }, scope={"account": "1234"}),
+            Record("invoice", "missing", {"MetaData": {"LastUpdatedTime": self.now.isoformat()}},
+                   scope={"account": "1234"}),
             Record("exchangerate", "boundary", {"AsOfDate": "2027-02-28"}, scope={"account": "1234"}),
         ]
         with self.assertLogs("collector.retention", "INFO") as evidence, connection.cursor() as cursor:
             self.assertEqual(stage_records(cursor, self.integration, rows, self.now), 1)
             cursor.execute("SELECT source_record FROM public.facts_fact")
             self.assertEqual(cursor.fetchall(), [("boundary",)])
-        self.assertIn("refused 1 records", evidence.output[0])
+        self.assertIn("refused 2 records", evidence.output[0])
 
     def test_purge_retires_dormant_records_and_preserves_surviving_ditto(self):
         old = self.threshold - timedelta(microseconds=1)
@@ -69,3 +71,41 @@ class CaptureRetentionTests(TestCase):
             self.assertEqual(cursor.fetchall(), [("dormant", "tombstone", None), ("resighted", "", "42")])
             cursor.execute("SELECT source_record FROM public.facts_record_current")
             self.assertEqual(cursor.fetchall(), [("resighted",)])
+
+    def test_complete_sweep_retires_invoice_that_aged_out_after_capture(self):
+        invoice = Record("invoice", "aged", {"TxnDate": "2027-02-27"},
+                         scope={"account": "1234"}, snapshot=True)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE public.collector_integration
+                SET rbac_domain = 'financial', target_scope = '{"account": ["1234"]}'
+                WHERE integration_key = 'quickbooks'
+            """)
+            self.assertEqual(stage_records(cursor, self.integration, [invoice], self.threshold), 1)
+            self.assertEqual(stage_records(
+                cursor, self.integration, [invoice], self.now, complete_datasets={"invoice"},
+            ), 0)
+            cursor.execute("SELECT source_record FROM public.facts_record_current")
+            self.assertEqual(cursor.fetchall(), [])
+        self.assertEqual(purge_captures(connection, self.now), (0, 0))
+
+    def test_dateless_snapshot_uses_capture_clock_for_both_quickbooks_keys(self):
+        old = self.threshold - timedelta(microseconds=1)
+        for key in ("quickbooks", "quickbooks_demo"):
+            integration = {**self.integration, "key": key}
+            with connection.cursor() as cursor:
+                for source, captured in (("expired", old), ("boundary", self.threshold)):
+                    record = Record("taxclassification", source, {"Id": source, "Name": "Fixture"},
+                                    observed_at=old, scope={"account": "1234"}, snapshot=True)
+                    self.assertEqual(stage_records(cursor, integration, [record], captured), 1)
+        self.assertEqual(purge_captures(connection, self.now), (2, 2))
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT endpoint.integration_key, current.source_record
+                FROM public.facts_record_current current
+                JOIN public.facts_endpoint endpoint ON endpoint.id = current.endpoint_id
+                ORDER BY endpoint.integration_key, current.source_record
+            """)
+            self.assertEqual(cursor.fetchall(), [
+                ("quickbooks", "boundary"), ("quickbooks_demo", "boundary"),
+            ])

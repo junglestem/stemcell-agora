@@ -155,6 +155,9 @@ READ_PATHS = {
 }
 READS = tuple((name, "read" if name in READ_PATHS else "query") for name in SCHEMA_ENTITIES)
 DATASETS = tuple(name.lower() for name in SCHEMA_ENTITIES)
+if len(set(DATASETS)) != len(SCHEMA_ENTITIES):
+    raise RuntimeError("quickbooks entity names are not unique when lowercased")
+DATASET_ENTITIES = {name.lower(): name for name in SCHEMA_ENTITIES}
 # Health reads the marker beside the dataset. A settled fact here is shape: the
 # query was answered and this realm has no rows, or the fault below says the
 # type is not part of this company. It is not a dataset failure.
@@ -684,10 +687,141 @@ def _statement(entity, start):
     return f"SELECT * FROM {entity}{where}{order} STARTPOSITION {start} MAXRESULTS {PAGE_SIZE}"
 
 
+def _date_column(entity):
+    """The catalog clock for this entity. The import stays local: catalog loads this module."""
+    from apps.commondata.collector.catalog import record_date_paths
+
+    column = next(iter(record_date_paths("quickbooks", entity.lower())), "")
+    if column not in ("TxnDate", "AsOfDate", "MetaData.LastUpdatedTime"):
+        raise PollError("invalid_settings")
+    return column
+
+
+def _bound_literals(column, start, end):
+    """Inclusive calendar bounds. The literals are ``date.isoformat`` only."""
+    if (start is not None and not isinstance(start, date)) or (end is not None and not isinstance(end, date)):
+        raise PollError("invalid_settings")
+    if column in ("TxnDate", "AsOfDate"):
+        low = f"'{start.isoformat()}'" if start is not None else None
+        high = f"'{end.isoformat()}'" if end is not None else None
+        return low, high, "<="
+    low = f"'{start.isoformat()}T00:00:00-00:00'" if start is not None else None
+    if end is None:
+        return low, None, "<"
+    return low, f"'{(end + timedelta(days=1)).isoformat()}T00:00:00-00:00'", "<"
+
+
+def _bounded_statement(entity, start, end, position):
+    """One page of a date-bounded query. No user text is interpolated."""
+    if isinstance(position, bool) or not isinstance(position, int) or position < 1:
+        raise PollError("invalid_settings")
+    column = _date_column(entity)
+    low, high, high_op = _bound_literals(column, start, end)
+    parts = []
+    if low is not None:
+        parts.append(f"{column} >= {low}")
+    if high is not None:
+        parts.append(f"{column} {high_op} {high}")
+    if not parts:
+        raise PollError("invalid_settings")
+    pred = " AND ".join(parts)
+    if entity in ALL_STATUS_ENTITIES:
+        pred = f"{pred} AND Active IN (true, false)"
+    order = "" if entity in UNORDERED_ENTITIES else f" ORDERBY {SORT_FIELD.get(entity, 'Id')}"
+    return (
+        f"SELECT * FROM {entity} WHERE {pred}{order} "
+        f"STARTPOSITION {position} MAXRESULTS {PAGE_SIZE}"
+    )
+
+
+def _catalog_day(entity, row):
+    from apps.commondata.collector.catalog import record_date_paths
+
+    payload = row if isinstance(row, dict) else {}
+    if entity != "ExchangeRate" and payload.get("Id") in (None, ""):
+        child = _wrapper_child(payload)
+        if child is not None:
+            _, payload = child
+    for path in record_date_paths("quickbooks", entity.lower()):
+        value = payload
+        for key in path.split("."):
+            value = value.get(key) if isinstance(value, dict) else None
+        if isinstance(value, str) and len(value) >= 10:
+            try:
+                return date.fromisoformat(value[:10])
+            except ValueError:
+                return None
+    return None
+
+
+def read_bounded(credentials, settings, *, http, now, dataset, start, end, deadline, connection=None,
+                 sleep=None, page_cap=50):
+    """One date-bounded query. Nothing is staged.
+
+    A token refresh may store the rotated OAuth pair. That is the existing
+    auth path. No fact is inserted.
+    """
+    if start is not None and end is not None and end < start:
+        return [], True, ""
+    entity = DATASET_ENTITIES.get(dataset)
+    if entity is None or entity in READ_PATHS:
+        raise PollError("invalid_settings")
+    if monotonic() >= deadline:
+        return [], False, "budget"
+    realm = setting(settings, "QBO_REALM_ID")
+    if not realm:
+        raise NotConfigured()
+    if not REALM.fullmatch(str(realm)):
+        raise PollError("invalid_settings")
+    environment = str(setting(settings, "QBO_ENVIRONMENT", "sandbox"))
+    host = HOSTS.get(environment)
+    if host is None:
+        raise PollError("refused_environment")
+    try:
+        pair = access_pair(
+            connection, credentials, str(realm), now, http, environment=environment,
+        )
+    except BudgetExhausted:
+        return [], False, "budget"
+    headers = {"Authorization": f"Bearer {pair['access_token']}", "Accept": "application/json"}
+    pause = sleep or _pause
+    seen = set()
+    records = []
+    position = 1
+    pages = 0
+    while True:
+        if monotonic() >= deadline:
+            return records, False, "budget"
+        if pages >= page_cap:
+            return records, False, "pages"
+        if pages:
+            pause(min(PACE_SECONDS, max(0, deadline - monotonic())))
+            if monotonic() >= deadline:
+                return records, False, "budget"
+        statement = _bounded_statement(entity, start, end, position)
+        try:
+            page, position, done = _query_statement(
+                http, host, headers, entity, realm, statement, position, seen,
+            )
+        except BudgetExhausted:
+            return records, False, "budget"
+        for record in page:
+            day = _catalog_day(entity, record.payload)
+            if day is None or ((start is None or day >= start) and (end is None or day <= end)):
+                records.append(record)
+        pages += 1
+        if done:
+            return records, True, ""
+
+
 def _query_page(http, host, headers, entity, realm, start, seen):
+    return _query_statement(http, host, headers, entity, realm, _statement(entity, start), start, seen)
+
+
+def _query_statement(http, host, headers, entity, realm, statement, start, seen):
     payload = _interpret(http.request(
         "GET", _url(host, realm, "query"), headers=headers,
-        params={"query": _statement(entity, start), "minorversion": MINOR_VERSION},
+        params={"query": statement, "minorversion": MINOR_VERSION},
     ), entity)
     if not isinstance(payload, dict):
         raise PollError("invalid_response")

@@ -3,11 +3,11 @@
     1. the viewer must be allowed to read the integration (its domain) and the model must be configured;
     2. the model is given the schema and the question (no tools, no data) and answers with queries and a dashboard;
     3. the queries are checked against the schema and the dashboard against the queries' fields; a reply that fails is sent back once with the problems named;
-    4. the queries run through the adapter's `read` over its staged facts, and the rows, trimmed to the selected fields, go to the canvas with the schema's field metadata. Before they do, the
+    4. the queries run through the adapter's `read` over its staged facts, except an integration query whose explicit end asks for a day before the shared 12-month barrier: that one query is read from the source and is not staged. The rows, trimmed to the selected fields, go to the canvas with the schema's field metadata. Before they do, the
        rows are held to the declared shape contract (#362, WS1): a field the dashboard binds that the staged rows do not carry, or carry as the wrong type, is a broken visual, and the answer
        is refused plainly instead (`ShapeDrift`; the model is not asked again, since nothing it wrote is wrong).
 
-Nothing is written at any step (no fact, no usage record, no cache): a generation is a pure read, so it can be repeated or abandoned freely."""
+Nothing is written at any step (no fact, no usage record, no cache). A source read does not stage what it polled. A generation is a pure read, so it can be repeated or abandoned freely."""
 from __future__ import annotations
 
 import copy
@@ -25,6 +25,8 @@ from ..components import services as registry
 
 from . import contract, prompt, query
 from .. import integrations as services
+from ..read_models.live import read as read_live
+from .read_route import SOURCE, choose
 from .schema import Entity
 
 logger = logging.getLogger(__name__)
@@ -180,8 +182,7 @@ def _failed_dataset(q: query.Query, owner: services.Integration, entity: Entity,
 
 
 def _execute(queries: list[query.Query], integration, scope: Scope, reads: dict | None = None) -> dict:
-    """Run validated queries over staged rows. Reuse entity reads and identical
-    query-aware reads across the main answer and its filter variants.
+    """Run validated queries. An integration query whose explicit end asks for a day before the barrier is read from the source. Every other query reads staged rows.
 
     A read or a filter that raises is that dataset unavailable, with the exception's class and not its message. ShapeDrift still refuses the whole answer: the declared shape is wrong."""
     reads = {} if reads is None else reads
@@ -193,14 +194,19 @@ def _execute(queries: list[query.Query], integration, scope: Scope, reads: dict 
         # Currency travels with selected amounts, including through projected reads.
         currency = entity.currency_field if any(entity.field(n).type == "decimal" for n in q.select) else ""
         carried = replace(q, select=(*q.select, currency)) if currency and currency not in q.select else q
+        now = utcnow()
+        route_source = owner.kind == services.INTEGRATION and choose(carried, entity, now=now) == SOURCE
         read_key = (owner.key, q.entity)
-        if owner.read_query:
+        if owner.read_query or route_source:
             compiled = carried.compiled()
             del compiled["id"]
             read_key += (json.dumps(compiled, sort_keys=True),)
         if read_key not in reads:
             try:
-                reads[read_key] = owner.read_query(carried, scope) if owner.read_query else owner.read(q.entity, scope)
+                if route_source:
+                    reads[read_key] = read_live(owner, carried, entity, scope, now=now)
+                else:
+                    reads[read_key] = owner.read_query(carried, scope) if owner.read_query else owner.read(q.entity, scope)
             except contract.ShapeDrift:
                 raise
             except Exception as exc:
@@ -642,9 +648,10 @@ def payload(g: Generation, scope: Scope) -> dict:
     options = g.options or _first_options(g)
     state = {"board_state": {"layout": g.layout_words, "note": g.layout_note}} if g.layout or g.layout_note else {}
     any_rows = any(dataset.get("rows") for dataset in g.datasets.values())
+    any_statement = any((dataset.get("source") or {}).get("statement") for dataset in g.datasets.values())
     any_unavailable = any((dataset.get("source") or {}).get("outcome") == "unavailable" for dataset in g.datasets.values())
-    if any_rows:
-        outcome = "matched"  # a partial answer stands: covered rows are not hidden by a sibling that failed
+    if any_rows or any_statement:
+        outcome = "matched"  # Keep the canvas visible for rows and source statements, including partial answers.
     elif any_unavailable:
         outcome = "unavailable"
     elif g.datasets:

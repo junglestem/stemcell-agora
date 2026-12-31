@@ -20,10 +20,13 @@ from apps.commondata.capture_health import (
     note_staged_read,
     staged_dataset_names,
 )
+from apps.commondata.collector.errors import NotConfigured as NotConfigured
+from apps.commondata.collector.errors import PollError as PollError
 from apps.commondata.collector.heartbeat import beat_badge as beat_badge
 from apps.commondata.collector.heartbeat import effective_cadence, read_beat
 from apps.commondata.collector.scope import scope_values
 from apps.commondata.collector.vault import VaultError
+from apps.commondata.collector.window import barrier_date as barrier_date
 from apps.commondata.collector.website_sites import rows_from_document
 from apps.commondata.integration_labels import ENVIRONMENT_SETTINGS, connection_label
 from apps.commondata.partner_integrations import (
@@ -622,6 +625,36 @@ def _tune_gaps(key, names, stored, document, fields):
 def system_beat_seconds():
     """Read the same deployment setting as the collector keeper."""
     return system_beat()
+
+
+def source_http(timeout, *, deadline, clock):
+    """The collector's HTTP client, for one source read. The gate stays unbound."""
+    from apps.commondata.collector.http import Http
+    return Http(timeout=timeout, deadline=deadline, clock=clock)
+
+
+def source_fact(key, dataset):
+    """The capability sentence when this route does not poll the dataset, else None."""
+    from apps.commondata.collector.date_bound import fact
+    return fact(key, dataset)
+
+
+def source_reader(key):
+    """The live poll for this integration, or None."""
+    from apps.commondata.collector.date_bound import reader
+    return reader(key)
+
+
+def resolve_collector_credentials(connection, key, names, environ):
+    """Decrypt one collector credential row. This does not stage a fact."""
+    from apps.commondata.collector.vault import resolve
+    return resolve(connection, key, names, environ)
+
+
+def quickbooks_credential_names(names):
+    """Add the client and vault names a QuickBooks source read resolves."""
+    from apps.commondata.collector.pollers.qbo_auth import CLIENT_ENV, KEY_ENV
+    return list(dict.fromkeys((*names, *CLIENT_ENV, KEY_ENV)))
 
 
 def enabled_deployment_integration_keys():

@@ -31,9 +31,9 @@ The window is half-open, **[B, ∞)**: a record is in the window when its declar
 
 Queries in Analytics are answered from the shed by default, across the rolling 12-month history.
 
-Each date belongs to one territory. The shed stores and serves dates on or after B, including B itself. Dates before B are reachable only through the source API bypass. Each query is answered wholly from one route. A query that asks for any date **before B** routes wholly to the source API, including a range that also contains dates on or after B.
+Each date belongs to one territory. The shed stores and serves dates on or after B, including B itself. Dates before B are reachable only through the source API bypass. Each query is answered wholly from one route. A query with an explicit end routes wholly to the source API when the end precedes B or the bounded range includes a day before B. A query without an explicit end stays on the shed.
 
-Bypass answers are never staged: the poll leaves nothing in the shed, and the front door is unchanged. A bypass answer states its source and its as-of plainly. Freshness is shown everywhere as the data's age or as-of time, never as a "stale" verdict. Where a source API cannot serve a date-bounded query, that is reported plainly. A bypass poll takes longer than a shed answer; a longer timeout for this route is under consideration, governed by the same barrier.
+Bypass answers are never staged: the poll leaves nothing in the shed, and the front door is unchanged. A bypass answer states its source and its as-of plainly. Freshness is shown everywhere as the data's age or as-of time, never as a "stale" verdict. Where a source API cannot serve a date-bounded query, that is reported plainly. The live bypass poll runs inside the web request under the existing Gunicorn worker timeout. A longer, separately configured source read budget remains under consideration in #757. Submit controls and query cancellation are tracked in #758.
 
 There is no switch for the bypass. Asking for a date outside the window is what routes the query — the ask is the switch.
 

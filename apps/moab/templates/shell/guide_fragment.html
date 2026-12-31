@@ -3,12 +3,7 @@
   {% for source in sources %}
     <h2>{{ source.display_name }}</h2>
     <p>{{ source.description }}</p>
-    <dl>
-      {% for entity in source.schema.entities %}
-        <dt>{{ entity.name }}</dt>
-        <dd>{{ entity.description }}</dd>
-      {% endfor %}
-    </dl>
+    {% include "core/guide_definitions.html" with entries=source.schema.entities overview=True only %}
   {% empty %}
     {% include "core/empty_state.html" with icon="book" heading="No integration readers" body="Available readers for this board appear here." only %}
   {% endfor %}

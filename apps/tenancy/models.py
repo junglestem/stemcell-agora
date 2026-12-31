@@ -45,6 +45,13 @@ class OrgNode(models.Model):
     The shape is enforced in the service layer and by a database trigger; the schema itself allows any depth, so relaxing
     the rule later needs no migration. Nodes never move and never change kind."""
 
+    plain_label = "Organization unit"
+    plain_description = "A company or site in the organization."
+    field_documentation = {
+        "tenant": {"plain_description": "Every company or site belongs to an organization."},
+        "parent": {"plain_description": "A company or site can sit under another organization unit."},
+    }
+
     CORPORATE, COMPANY, SITE = "corporate", "company", "site"
     KINDS = [(CORPORATE, "Tenant company"), (COMPANY, "Client company"), (SITE, "Site")]
     # The four classes a node falls into (`tenancy.node_class`): the scoping vocabulary of the catalog's placements.

@@ -23,20 +23,21 @@ def healthz(request, **kwargs):
 @never_cache
 @login_required
 @require_safe
-def app_help_view(request, *, owner_check=None, integration_catalog=None):
+def app_help_view(request, *, owner_check=None, integration_catalog=None, schema_catalog=None):
     if not request.user.is_active:
         raise Http404
     owner = owner_check is not None and owner_check(request.user)
     return render(request, "core/help.html", {
         "system_guide": integration_catalog is not None and owner,
         "owner": owner,
+        "schema_maps": schema_catalog is not None,
     })
 
 
 @never_cache
 @login_required
 @require_safe
-def schema_dictionary(request, *, owner_check=None, integration_catalog=None):
+def schema_dictionary(request, *, owner_check=None, integration_catalog=None, schema_catalog=None):
     """Render request-time declarations for the current audience."""
     if not request.user.is_active:
         raise Http404
@@ -57,6 +58,28 @@ def schema_dictionary(request, *, owner_check=None, integration_catalog=None):
     })
 
 
+@never_cache
+@login_required
+@require_safe
+def schema_maps(request, *, owner_check, schema_catalog, integration_catalog=None):
+    if not request.user.is_active:
+        raise Http404
+    full = owner_check(request.user)
+    try:
+        integrations = schema_catalog(request.user)
+    except DatabaseError:
+        integrations = ()
+        unavailable = True
+    else:
+        unavailable = False
+    return render(request, "core/schema_maps.html", {
+        "sections": guides.schema_sections(integrations, full=full),
+        "system_guide": full and integration_catalog is not None,
+        "full": full,
+        "unavailable": unavailable,
+    })
+
+
 def old_help(request, **kwargs):
     return HttpResponsePermanentRedirect(reverse("core:app_help_view"))
 
@@ -65,7 +88,7 @@ def legacy_help(request, **kwargs):
     return redirect_to(request, "core:app_help_view")
 
 
-def legacy_dictionary(request, *, owner_check=None, integration_catalog=None):
+def legacy_dictionary(request, *, owner_check=None, integration_catalog=None, schema_catalog=None):
     if integration_catalog is None:
         return redirect_to(request, "core:schema_dictionary")
     return bundle_dictionary_redirect(request)

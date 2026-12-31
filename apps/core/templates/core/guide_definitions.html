@@ -1,0 +1,16 @@
+  <dl>
+    {% for entry in entries %}
+      <dt>{% if full %}<code>{{ entry.label }}</code>{% else %}{% firstof entry.label entry.name %}{% endif %}</dt>
+      <dd>
+        {% if overview %}{{ entry.description }}{% elif entry.description %}<div>{{ entry.description }}</div>{% endif %}
+        {% if entry.gloss %}<div>{{ entry.gloss }}</div>{% endif %}
+        {% if entry.links %}
+          <ul>
+          {% for link in entry.links %}
+            <li>{% if full %}<code>{{ link.source }}</code> → <code>{{ link.target }}</code> ({{ link.kind }}){% endif %}{% if link.description %} {{ link.description }}{% endif %}{% if link.gloss %} {{ link.gloss }}{% endif %}</li>
+          {% endfor %}
+          </ul>
+        {% endif %}
+      </dd>
+    {% endfor %}
+  </dl>

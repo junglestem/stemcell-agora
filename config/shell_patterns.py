@@ -25,6 +25,7 @@ def build_patterns(*, intake: bool, help_bundle: bool = False):
         path("", include("apps.accounts.urls")),
         path("", include("apps.core.urls"), {
             "owner_check": has_tenant_owner_tier,
+            "schema_catalog": deployment_dictionary_catalog,
             "integration_catalog": deployment_dictionary_catalog if help_bundle else None,
         }),
         path("", include("apps.console.urls")),

@@ -103,6 +103,10 @@ def _quickbooks_projections():
         "payment": ("payment", "id:Id date:d:TxnDate customer:CustomerRef.name total:n:TotalAmt currency:CurrencyRef.value"),
         "account": ("account", "id:Id name:Name type:AccountType active:b:Active balance:n:CurrentBalance currency:CurrencyRef.value"),
         "exchangerate": ("exchangerate", "source:SourceCurrencyCode target:TargetCurrencyCode as_of:d:AsOfDate rate:n:Rate updated:MetaData.LastUpdatedTime"),
+        "taxclassification": (
+            "taxclassification",
+            "id:Id name:Name code:Code description:Description level:Level parent_name:ParentRef.name parent_id:ParentRef.value",
+        ),
     }
     for dataset in sorted(collector_datasets()["quickbooks"]):
         book.setdefault(dataset, (dataset, wide))

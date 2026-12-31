@@ -1,5 +1,6 @@
 from dataclasses import replace
-from datetime import datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from django.db import DatabaseError, connection
@@ -12,6 +13,7 @@ from apps.moab import integrations
 from apps.moab.integrations.schema import Origin, OriginKind
 from apps.moab.read_models import staged
 from config.testkit import World, member
+from tools.refresh_wiki_provenance import SECTION_INPUTS, git, source_stamp
 
 
 class WikiTests(TestCase):
@@ -67,13 +69,15 @@ class WikiTests(TestCase):
         index = self.client.get("/help/wiki/")
         self.assertContains(index, "<h1>Wiki Index</h1>")
         page = html.fromstring(index.content)
-        stamp, = page.xpath('//main/p/time[@data-local="iso-seconds"]')
-        updated = datetime.fromisoformat(stamp.get("datetime"))
-        self.assertEqual(stamp.getparent().text_content(), updated.strftime("Updated %Y-%m-%d %H:%M:%S"))
-        self.assertContains(self.client.get("/help/wiki/"), html.tostring(stamp, encoding="unicode"))
+        self.assertEqual(len(page.xpath('//main/h1/following-sibling::p[1]//time')), 1)
+        self.assertEqual(len(page.xpath('//div[@class="list-table"]//tbody/tr')), 7)
         for title, url in self.pages.items():
-            self.assertContains(index, f'<a href="{url}">{title}</a>')
-            self.assertContains(self.client.get(url), f"<h1>{title}</h1>")
+            row, = page.xpath('//tr[th/a[@href=$url]]', url=url)
+            stamp, = row.xpath('td//time')
+            document = html.fromstring(self.client.get(url).content)
+            header, = document.xpath('//main/h1[.=$title]/following-sibling::p[1]//time', title=title)
+            self.assertEqual(header.get("datetime"), stamp.get("datetime"))
+            self.assertEqual(header.getparent().text_content(), stamp.getparent().text_content())
         self.assertRedirects(self.client.get("/help/schema/"), self.pages["Data Dictionary"],
                              status_code=301, fetch_redirect_response=False)
 
@@ -89,16 +93,60 @@ class WikiTests(TestCase):
         self.assertIn(b"window.FLOORPLAN = ", artifact)
 
         index = html.fromstring(self.client.get("/help/wiki/").content)
-        line, = index.xpath(f'//li[a[@href="{self.floorplan_url}"]]')
+        line, = index.xpath('//tr[th/a[@href=$url]]', url=self.floorplan_url)
         stamp, = line.xpath('.//time[@data-local="iso-seconds"]')
         generated_at = stamp.get("datetime")
         self.assertIn(f'"generatedAt":"{generated_at}"'.encode(), artifact)
-        self.assertTrue(line.xpath(".//span")[0].text_content().startswith(
-            datetime.fromisoformat(generated_at).strftime("Updated %Y-%m-%d %H:%M:%S") + " · "
-        ))
+        self.assertEqual(line.xpath(".//strong/text()"), ["Updated"])
         commit, = line.xpath(".//code/text()")
         self.assertRegex(commit, r"^[0-9a-f]{7}$")
         self.assertIn(f'"head":"{commit}'.encode(), artifact)
+
+    def test_source_change_and_missing_stamp_in_both_placements(self):
+        self.client.force_login(self.owner)
+        url = self.pages["Data Dictionary"]
+
+        def rendered_stamps(stamp):
+            sections = {"dictionary": stamp} if stamp else {}
+            with patch("apps.core.wiki_provenance.wiki_provenance", return_value={"sections": sections}):
+                index = html.fromstring(self.client.get("/help/wiki/").content)
+                doc = html.fromstring(self.client.get(url).content)
+            return (
+                index.xpath('//tr[th/a[@href=$url]]/td//time/@datetime', url=url),
+                doc.xpath('//main/h1/following-sibling::p[1]//time/@datetime'),
+            )
+
+        with TemporaryDirectory() as workspace:
+            root = Path(workspace)
+            git(root, "init", "-q")
+            git(root, "config", "user.name", "Wiki test")
+            git(root, "config", "user.email", "wiki@example.test")
+            path = "apps/core/guides.py"
+            (root / path).parent.mkdir(parents=True)
+            paths = SECTION_INPUTS["dictionary"]
+
+            def commit(filename, contents, timestamp):
+                (root / filename).write_text(contents)
+                git(root, "add", filename)
+                git(root, "-c", f"core.hooksPath={root / 'no-hooks'}", "commit",
+                    "-q", "--date", timestamp, "-m", contents)
+
+            with patch.dict("os.environ", {"GIT_COMMITTER_DATE": "2026-12-01T12:00:00+00:00"}):
+                commit(path, "initial", "2026-12-01T12:00:00+00:00")
+            initial = source_stamp(root, paths)
+            self.assertEqual(rendered_stamps(initial), ([initial["generated_at"]],) * 2)
+
+            with patch.dict("os.environ", {"GIT_COMMITTER_DATE": "2026-12-02T12:00:00+00:00"}):
+                commit("unrelated.txt", "unrelated", "2026-12-02T12:00:00+00:00")
+            self.assertEqual(rendered_stamps(source_stamp(root, paths)), ([initial["generated_at"]],) * 2)
+
+            with patch.dict("os.environ", {"GIT_COMMITTER_DATE": "2026-12-03T12:00:00+00:00"}):
+                commit(path, "update source", "2026-12-03T12:00:00+00:00")
+            updated = source_stamp(root, paths)
+            self.assertGreater(updated["generated_at"], initial["generated_at"])
+            self.assertEqual(rendered_stamps(updated), ([updated["generated_at"]],) * 2)
+
+        self.assertEqual(rendered_stamps(None), ([], []))
 
     def test_anonymous_cannot_open_projections(self):
         self.assertEqual(self.client.get(self.pages["Projections"]).status_code, 404)

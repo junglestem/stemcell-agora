@@ -11,6 +11,7 @@ from config.route_compat import redirect_to
 
 from . import guides
 from .floorplan import FLOORPLAN_EXPORT, floorplan_provenance
+from .wiki_provenance import wiki_provenance, wiki_stamp
 
 
 def healthz(request, **kwargs):
@@ -36,7 +37,19 @@ def app_help_view(request, **kwargs):
 def wiki_index(request, *, owner_check, integration_catalog):
     if integration_catalog is None or not owner_check(request.user):
         raise Http404
-    return render(request, "core/wiki.html", {"floorplan": floorplan_provenance()})
+    documents = (
+        ("Data Dictionary", "core:schema_dictionary", wiki_stamp("dictionary")),
+        ("Schema", "core:schema_maps", wiki_stamp("schema")),
+        ("Projections", "core:wiki_projections", wiki_stamp("projections")),
+        ("Floorplan", "core:wiki_floorplan", floorplan_provenance()),
+        ("Component Library", "component_library", wiki_stamp("components")),
+        ("Dashboard Examples", "dashboard_examples", wiki_stamp("dashboards")),
+        ("Style Guide", "style_guide", wiki_stamp("style")),
+    )
+    return render(request, "core/wiki.html", {
+        "documents": documents,
+        "index_stamp": wiki_provenance().get("index"),
+    })
 
 
 @never_cache

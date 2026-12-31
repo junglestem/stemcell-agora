@@ -1,4 +1,5 @@
 {% extends "console/base.html" %}
+{% load core_tags %}
 {% load static %}
 {% block head %}
   <link rel="stylesheet" href="{% static 'console/credential-card.css' %}">
@@ -13,6 +14,8 @@
 {% endblock %}
 {% block content %}
 <h1>Style Guide</h1>
+{% wiki_stamp "style" as stamp %}
+{% if stamp %}<p class="muted">{% include "core/updated_stamp.html" with stamp=stamp only %}</p>{% endif %}
 <p>Measure ABOS components against these live examples in the default theme, in light and dark.</p>
 <p>The Analytics composer row follows this guide. Other Analytics components use a separate library.</p>
 
@@ -62,6 +65,12 @@
       <li>{% include "core/provenance_tag.html" with origin=origin only %}</li>
     {% endfor %}
   </ul>
+</section>
+
+<section id="updated-stamps" aria-labelledby="updated-stamps-heading">
+  <h2 id="updated-stamps-heading">Updated stamps</h2>
+  <p>Use the square red provenance tag for a document’s last source update. Use the same value beside its Wiki Index link. Omit the stamp when provenance is unavailable.</p>
+  {% include "core/updated_stamp.html" with stamp=updated_stamp_example only %}
 </section>
 
 <section id="actions" aria-labelledby="actions-heading">

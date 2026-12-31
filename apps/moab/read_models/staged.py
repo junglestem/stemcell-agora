@@ -148,7 +148,7 @@ PROJECTIONS = {
     "plaid": {
         "item": ("item", "item_id institution_id consent_expiration_time update_type error_code:error.error_code"),
         "account": ("account", "account_id name type subtype current:n:balances.current available:n:balances.available currency:balances.iso_currency_code"),
-        "balance": ("balance", "account_id name type subtype current:n:balances.current available:n:balances.available limit:n:balances.limit currency:balances.iso_currency_code last_updated:balances.last_updated_datetime"),
+        "balance": ("balance", "account_id name type subtype current:n:balances.current available:n:balances.available limit:n:balances.limit currency:balances.iso_currency_code"),
         "transaction": ("transaction", "transaction_id account_id name date:d amount:n pending:b currency:iso_currency_code"),
         "removed_transaction": ("removed_transaction", "transaction_id account_id"),
         "liability": ("liability", "account_id minimum_payment_amount:n next_monthly_payment:n next_payment_amount:n next_payment_due_date:d last_payment_amount:n last_payment_date:d last_statement_balance:n last_statement_issue_date:d interest_rate_percentage:n interest_rate:n:interest_rate.percentage is_overdue:b"),
@@ -409,7 +409,6 @@ PLAIN = {
                 "available": ("Available balance", "How much can be spent or withdrawn after the latest refresh."),
                 "limit": ("Credit or overdraft limit", "The credit limit or overdraft limit when the bank reports one."),
                 "currency": ("Currency", "The currency of the balances."),
-                "last_updated": ("Last updated", "When the bank last refreshed these balances."),
             },
         },
         "transaction": {

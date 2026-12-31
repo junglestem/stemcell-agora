@@ -77,13 +77,8 @@ Preferred label: currency code
 Synonyms: ISO currency, balance currency
 Alignment: https://spec.edmcouncil.org/fibo/ontology/FND/Accounting/CurrencyAmount/CurrencyIdentifier
 
-### last_updated
-
-When the institution last updated this balance, when Plaid returns that timestamp. Bottom-up, it is `balances.last_updated_datetime` in `raw/balance-get.txt`. The pinned text says the field is returned only for Apple Card (`ins_136439`). This field cites no standard term.
-
-Preferred label: balance update time
-Synonyms: balance timestamp, last balance update
-
 ## Notes
+
+Plaid returns `balances.last_updated_datetime` only for Apple Card (`ins_136439`), as documented in `raw/balance-get.txt`. The balance read model does not project that field. Capture time governs the balance snapshot.
 
 The mask, the official name, and the unofficial currency code stay on the payload and are not projected. The cached balance from `/accounts/get` stays on the account row. A refusal from this call, including `ITEM_LOGIN_REQUIRED`, is one failed balance row. The accounts, transactions, and liabilities from the same poll still stage.

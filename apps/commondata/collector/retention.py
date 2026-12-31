@@ -37,6 +37,10 @@ def purge_captures(connection, now):
                 WHERE integration_key = %s FOR UPDATE
             """, (key,))
             removed, tombstones = _purge_integration(cursor, key, threshold, now)
+            if not removed and not tombstones:
+                # Release locks acquired by this check even if housekeeping
+                # runs inside a caller's transaction.
+                transaction.set_rollback(True, using=connection.alias)
             deleted += removed
             retired += tombstones
     if deleted or retired:

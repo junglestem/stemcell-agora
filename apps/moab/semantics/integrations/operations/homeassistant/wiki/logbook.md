@@ -35,23 +35,9 @@ The associated state value, when present.
 Preferred label: state
 Synonyms: reported value
 
-### message
-
-The activity message, when present.
-
-Preferred label: message
-Synonyms: activity description
-
 ### when
 
 When the logged activity took place.
 
 Preferred label: when
 Synonyms: activity time
-
-### domain
-
-The Home Assistant domain associated with the activity.
-
-Preferred label: domain
-Synonyms: integration domain

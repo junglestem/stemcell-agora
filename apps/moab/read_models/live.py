@@ -1,8 +1,4 @@
-"""Read one barrier-crossing query from the source. Nothing here is staged.
-
-The poll's clock is ``SOURCE_READ_TIMEOUT_SECONDS``. That budget is not
-gunicorn's worker timeout, and this path does not raise the worker timeout.
-"""
+"""Read one barrier-crossing query from the source without staging its rows."""
 import logging
 import os
 from datetime import date, datetime, timezone
@@ -28,6 +24,8 @@ from .staged import CATALOG_SURFACES, project_records
 logger = logging.getLogger(__name__)
 
 PAGE_CAP = 50
+# Leave room below the deployed 30-second Gunicorn worker timeout.
+_POLL_BUDGET_SECONDS = 20
 _GA4_EARLIEST = date(2015, 8, 14)
 _TOKEN_FACT = (
     "QuickBooks accepts a date-bounded query on this record. "
@@ -47,10 +45,8 @@ def read(owner, query, entity, scope, *, now):
     start, end, substituted = _prepare(key, window, now.astimezone(timezone.utc).date())
     if start is not None and end is not None and end < start:
         return _answered(owner, dataset, [], True, "", start, end, substituted, _stamp())
-    budget = int(settings.SOURCE_READ_TIMEOUT_SECONDS)
-    # This is the poll's own clock. It does not change the shed read or the worker timeout.
-    http = Http(timeout=budget)
-    deadline = monotonic() + budget
+    http = Http(timeout=_POLL_BUDGET_SECONDS)
+    deadline = monotonic() + _POLL_BUDGET_SECONDS
     try:
         credentials, source_settings, connection = _load(key)
         records, finished, stop = source_reader(key)(

@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from time import monotonic
 from unittest.mock import patch
 
-from django.test import SimpleTestCase, override_settings
+from django.test import SimpleTestCase
 
 from apps.commondata.collector.date_bound import fact, reader, reads_live
 from apps.commondata.collector.errors import PollError
@@ -275,8 +275,7 @@ class SourceReadTests(SimpleTestCase):
         self.assertIn("no live company API", read.source["statement"])
         self.assertFalse(read.source["date_bounded"])
 
-    @override_settings(SOURCE_READ_TIMEOUT_SECONDS=17)
-    def test_the_source_budget_is_its_own_setting(self):
+    def test_live_read_uses_a_short_http_timeout_and_reports_provenance(self):
         seen = {}
 
         def fake_http(*args, **kwargs):
@@ -301,7 +300,7 @@ class SourceReadTests(SimpleTestCase):
                     Condition("date", "lte", "2020-06-01"),
                 )), _entity(), _scope(), now=NOW,
             )
-        self.assertEqual(seen["timeout"], 17)
+        self.assertEqual(seen["timeout"], 20)
         self.assertTrue(seen["read"])
         self.assertTrue(read.source["date_bounded"])
         self.assertIsNone(read.source["staged_at"])

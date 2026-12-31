@@ -73,7 +73,7 @@ class WikiTests(TestCase):
         index = self.client.get("/help/wiki/")
         self.assertContains(index, "<h1>Wiki Index</h1>")
         page = html.fromstring(index.content)
-        self.assertEqual(len(page.xpath('//main/h1/following-sibling::p[1]//time')), 1)
+        self.assertFalse(page.xpath('//main//time[not(ancestor::table)]'))
         self.assertEqual(len(page.xpath('//div[@class="list-table"]//tbody/tr')), 7)
         for title, url in self.pages.items():
             row, = page.xpath('//tr[th/a[@href=$url]]', url=url)

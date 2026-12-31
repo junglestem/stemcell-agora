@@ -12,7 +12,7 @@
           <th scope="col">Actions</th>
         </tr>
       </thead>
-      <tbody id="enabled-integrations" aria-label="Enabled integrations in run order"{% if not guide_example %} x-data="collectorRunOrder"{% endif %}>
+      <tbody id="enabled-integrations" aria-label="Enabled integrations in run order"{% if not guide_example %} x-data="collectorRunOrder" data-section-live-attributes="x-data"{% endif %}>
         {% for row in enabled_rows %}
           {% include "console/_partner_integration_card.html" %}
         {% endfor %}

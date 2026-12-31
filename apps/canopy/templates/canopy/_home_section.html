@@ -1,0 +1,9 @@
+{% load static %}
+{% if section_scope %}
+<div data-shell-section data-section-cache data-section-query data-section-title="Canopy"
+     data-section-scope="{{ section_scope }}" data-section-ttl="{{ section_ttl }}" hx-history="false"
+     data-section-hydrate="{{ request.get_full_path }}" data-section-styles="{% static 'canopy/registry.css' %}">
+{% endif %}
+{% if section_scope and shell_current %}<nav class="shell-crumbs crumbs" aria-label="Breadcrumb">/ {{ shell_current.trail }}</nav>{% endif %}
+{% include "canopy/_home_body.html" %}
+{% if section_scope %}</div>{% endif %}

@@ -131,7 +131,7 @@
       summary.parentElement.open = true;
     });
   });
-  function bindDetail(root) {
+  function bindDetail(root, restoreUrl) {
     const detail = root.querySelector("#shell-detail");
     if (!detail) return;
     const listeners = new AbortController();
@@ -149,6 +149,9 @@
     let editSession = 0;
     detail.addEventListener("close", () => {
       editSession += 1;
+      delete detail.dataset.sectionDetailUrl;
+      detail.removeAttribute("data-section-detail-pending");
+      pending?.abort();
     });
 
     function sameEdit(session) {
@@ -332,33 +335,43 @@
       if (closeAfter && sameOpenEdit(session)) detail.close();
     }
 
-    async function openDetail(url, signal, session) {
+    async function openDetail(url, signal, session, restoring) {
       const response = await fetch(url, { signal, credentials: "same-origin" });
       if (!sameEdit(session)) return;
       if (!response.ok) {
-        location.assign(url);
+        if (!restoring) location.assign(url);
+        return;
+      }
+      if (restoring && response.headers.get("X-ABOS-Section-Scope") !== root.dataset.sectionScope) {
+        location.replace(location.href);
         return;
       }
       const page = new DOMParser().parseFromString(await response.text(), "text/html");
       if (!sameEdit(session)) return;
       const section = page.getElementById(sectionId);
       if (!section) {
-        location.assign(url);
+        if (!restoring) location.assign(url);
         return;
       }
       mount(section);
     }
 
-    async function loadDetail(url, trigger) {
+    async function loadDetail(url, trigger, restoring = false) {
       const session = ++editSession;
       pending?.abort();
       const controller = new AbortController();
       pending = controller;
       returnFocus = trigger;
+      if (root.hasAttribute?.("data-section-hydrate") && (!trigger || !detail.contains(trigger))) {
+        detail.dataset.sectionDetailUrl = new URL(url, location.origin).pathname;
+        detail.setAttribute("data-section-detail-pending", "");
+      }
       try {
-        await openDetail(url, controller.signal, session);
+        await openDetail(url, controller.signal, session, restoring);
       } catch (error) {
-        if (error.name !== "AbortError" && sameEdit(session)) location.assign(url);
+        if (!restoring && error.name !== "AbortError" && sameEdit(session)) location.assign(url);
+      } finally {
+        if (sameEdit(session)) detail.removeAttribute("data-section-detail-pending");
       }
     }
 
@@ -392,10 +405,14 @@
       listeners.abort();
       pending?.abort();
     }, {once: true, signal: listeners.signal});
+    if (restoreUrl) {
+      const link = [...root.querySelectorAll("a[data-shell-detail]")].find(item => item.pathname === restoreUrl);
+      loadDetail(restoreUrl, link, true);
+    }
   }
 
   bindDetail(document);
-  document.addEventListener("abos:section-mount", event => bindDetail(event.target));
+  document.addEventListener("abos:section-mount", event => bindDetail(event.target, event.detail?.restoreDetailUrl));
 
   const appearanceSettings = document.getElementById("appearance-settings");
   if (!appearanceSettings) return;

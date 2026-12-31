@@ -111,7 +111,7 @@ class PartnerIntegrationTests(TestCase):
         self.assertIn('aria-label="API | —"', html)
         self.assertNotIn('aria-label="API | 300s', html)
         self.assertIn(f"every {system_beat_seconds()}s", html)
-        self.assertIn('title="Integrations" aria-current="page"><span>Integrations</span>', html)
+        self.assertIn('title="Integrations" data-section-link aria-current="page"><span>Integrations</span>', html)
         self.assertIn('aria-label="Breadcrumb">/ Configure / Integrations</nav>', html)
         self.assertIn("Integrations <small>Configure / Integrations</small>", html)
         self.assertNotRegex(html, r"(?i)partner integrations")

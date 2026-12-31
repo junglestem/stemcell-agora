@@ -1,30 +1,4 @@
 {% extends "canopy/base.html" %}
 {% block title %}Manage {{ title }} · Canopy{% endblock %}
-{% block content %}
-<div class="list-heading">
-<h1>Manage {{ title }}</h1>
-<details class="list-create"{% if error %} open{% endif %}>
-  <summary class="list-add">Add {{ title|lower|slice:":-1" }}</summary>
-  {% if error %}{% include "core/callout.html" with tone="negative" headline="Error" body=error live="alert" only %}{% endif %}
-  <div id="registry-add-fields">{% include add_template %}</div>
-</details>
-</div>
-{% if section == "devices" or section == "device-types" %}
-{% include "canopy/device_catalog.html" %}
-{% endif %}
-<div class="list-card">
-  {% include "canopy/_registry_toolbar.html" %}
-  <div hidden id="registry-refresh" hx-get="{{ results_url }}"
-       hx-trigger="every 30s [document.activeElement!==document.getElementById('registry-search') &amp;&amp; !document.getElementById('registry-results').contains(document.activeElement)], abos:refocus"
-       hx-target="#registry-results"
-       hx-include="#registry-search, #registry-results [name]:not([name=q])"
-       hx-sync="#registry-results:queue all"></div>
-  <div id="registry-results" aria-live="polite">
-    {% include "canopy/registry_results.html" %}
-  </div>
-</div>
-<dialog class="shell-detail" id="shell-detail" aria-label="{{ title }} details" data-detail-refresh="{{ results_url }}">
-  <header><form method="dialog"><button type="submit" class="shell-dismiss" data-shell-back aria-label="Back to {{ title }}" title="Back to {{ title }}">{% include "core/icon.html" with icon="back" only %}</button></form></header>
-  <div class="shell-detail-content"></div>
-</dialog>
-{% endblock %}
+{% block breadcrumb %}{% if not section_scope %}{{ block.super }}{% endif %}{% endblock %}
+{% block content %}{% include "canopy/_registry_section.html" %}{% endblock %}

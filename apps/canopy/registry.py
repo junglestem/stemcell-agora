@@ -8,10 +8,15 @@ from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
 from django.shortcuts import render
 from django.urls import reverse
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
 from django.views.decorators.vary import vary_on_headers
 
+from apps.console import services as console
+
 from . import services
+
+CACHED_SECTIONS = {"twins", "gateways", "sensors", "devices"}
 
 SECTIONS = {
     "device-types": ("Device types", services.list_device_types, (
@@ -188,7 +193,9 @@ def page(request, section, pk=None, *, error=None, fragment=False):
                 metrics=services.list_metrics(request.user, request),
                 targets=services.list_notification_targets(request.user, request),
             )
-        return render(request, "canopy/registry_detail.html", context, status=400 if error else 200)
+        response = render(request, "canopy/registry_detail.html", context, status=400 if error else 200)
+        response["X-ABOS-Section-Scope"] = console.section_scope(request)
+        return response
 
     query = request.GET.get("q", "").strip()
     sort = request.GET.get("sort", "").strip()
@@ -229,21 +236,32 @@ def page(request, section, pk=None, *, error=None, fragment=False):
         page_sizes=PAGE_SIZES if section == "gateways" else (),
         headers=headers, results=Paginator(rows, page_size).get_page(request.GET.get("page")),
     )
-    if fragment or (request.headers.get("HX-Request") == "true" and error is None):
-        return render(request, "canopy/registry_results.html", context)
+    section_request = request.headers.get("X-ABOS-Section") == "true" and section in CACHED_SECTIONS
+    if not section_request and (fragment or (request.headers.get("HX-Request") == "true" and error is None)):
+        response = render(request, "canopy/registry_results.html", context)
+        response["X-ABOS-Section-Scope"] = console.section_scope(request)
+        return response
     context.update(add_template=f"canopy/add_{section}.html", **_choices(request, section))
+    if section in CACHED_SECTIONS:
+        context["section_title"] = f"Manage {title} · Canopy"
+        response = console.render_section(request, "canopy/registry_list.html", "canopy/_registry_section.html", context)
+        response.status_code = 400 if error else 200
+        return response
     return render(request, "canopy/registry_list.html", context, status=400 if error else 200)
 
 
 @login_required
 @require_safe
-@vary_on_headers("HX-Request")
+@never_cache
+@vary_on_headers("HX-Request", "X-ABOS-Section")
 def browse(request, section, pk=None):
     return page(request, section, pk)
 
 
 @login_required
 @require_safe
+@never_cache
+@vary_on_headers("HX-Request", "X-ABOS-Section")
 def results(request, section):
     """The registry rows. The list polls this; search and sort still address the list URL."""
     return page(request, section, fragment=True)

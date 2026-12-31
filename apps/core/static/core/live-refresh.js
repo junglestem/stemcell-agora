@@ -1,6 +1,6 @@
 (() => {
   const catchUp = "abos:refocus";
-  const sources = '[hx-trigger^="every "]';
+  const sources = '[hx-trigger^="every "], [data-section-hydrator]';
   const focused = () => !document.hidden && document.hasFocus();
   let playing = focused();
   let sessionEnded = false;
@@ -30,6 +30,13 @@
   }
 
   document.addEventListener("abos:section-painted", ({target}) => {
+    const hydrator = target.querySelector("[data-section-hydrator]");
+    // The hydration response replaces the parked pollers along with the live controls.
+    if (hydrator) {
+      hydrator.removeAttribute("data-section-wait");
+      if (playing && focused()) window.htmx.trigger(hydrator, catchUp);
+      return;
+    }
     for (const source of target.querySelectorAll("[data-section-wait]")) {
       source.removeAttribute("data-section-wait");
       if (playing && focused()) window.htmx.trigger(source, catchUp);

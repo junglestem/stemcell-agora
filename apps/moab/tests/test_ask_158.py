@@ -271,6 +271,34 @@ def _stage(key, records, target_scope=None):
         }, records, timezone.now())
 
 
+_QBO_TXN_DATASETS = frozenset({
+    "invoice", "salesreceipt", "creditmemo", "refundreceipt",
+    "bill", "purchase", "vendorcredit", "journalentry",
+    "payment", "billpayment",
+})
+
+
+def _qbo_window_payload(dataset, payload):
+    """Stamp the source clock the rolling window requires before a QuickBooks row can be staged.
+
+    Transaction datasets admit on ``TxnDate``. Accounts and items admit on
+    ``MetaData.LastUpdatedTime``. A missing clock is refused at stage time.
+    """
+    stamped = dict(payload)
+    if dataset in _QBO_TXN_DATASETS:
+        stamped.setdefault("TxnDate", timezone.now().date().isoformat())
+        return stamped
+    meta = stamped.get("MetaData")
+    meta = dict(meta) if isinstance(meta, dict) else {}
+    meta.setdefault("LastUpdatedTime", timezone.now().isoformat())
+    stamped["MetaData"] = meta
+    return stamped
+
+
+def _qbo_record(dataset, identity, payload, scope):
+    return Record(dataset, identity, _qbo_window_payload(dataset, payload), scope=scope)
+
+
 def _qbo_profit_fixture(account="demo", invoice_amount=100):
     """Staged ledger for one QuickBooks twin.
 
@@ -280,7 +308,7 @@ def _qbo_profit_fixture(account="demo", invoice_amount=100):
     scope = {"account": account}
 
     def record(dataset, identity, **payload):
-        return Record(dataset, f"{dataset}:{identity}", {"Id": identity, **payload}, scope=scope)
+        return _qbo_record(dataset, f"{dataset}:{identity}", {"Id": identity, **payload}, scope)
 
     def line(amount, ref, identity, detail, **extra):
         return {
@@ -617,32 +645,32 @@ class AskReadTests(TestCase):
             staged_books[key] = (expected, net, {row.dataset for row in records})
         # A same-ID item on the other twin must not satisfy a reference.
         _stage("quickbooks", [
-            Record("item", "item:foreign", {
+            _qbo_record("item", "item:foreign", {
                 "Id": "foreign", "IncomeAccountRef": {"value": "income"}, "CurrencyRef": {"value": "USD"},
-            }, scope={"account": "live"}),
+            }, {"account": "live"}),
         ])
         _stage("quickbooks_demo", [
-            Record("salesreceipt", "salesreceipt:cross", {
+            _qbo_record("salesreceipt", "salesreceipt:cross", {
                 "CurrencyRef": {"value": "USD"},
                 "Line": [{
                     "Amount": 999, "DetailType": "SalesItemLineDetail",
                     "SalesItemLineDetail": {"ItemRef": {"value": "foreign"}},
                 }],
-            }, scope={"account": "demo"}),
+            }, {"account": "demo"}),
         ])
         _stage("quickbooks_demo", [
-            Record("item", "item:foreign-demo", {
+            _qbo_record("item", "item:foreign-demo", {
                 "Id": "foreign-demo", "IncomeAccountRef": {"value": "income"}, "CurrencyRef": {"value": "USD"},
-            }, scope={"account": "demo"}),
+            }, {"account": "demo"}),
         ])
         _stage("quickbooks", [
-            Record("salesreceipt", "salesreceipt:cross", {
+            _qbo_record("salesreceipt", "salesreceipt:cross", {
                 "CurrencyRef": {"value": "USD"},
                 "Line": [{
                     "Amount": 888, "DetailType": "SalesItemLineDetail",
                     "SalesItemLineDetail": {"ItemRef": {"value": "foreign-demo"}},
                 }],
-            }, scope={"account": "live"}),
+            }, {"account": "live"}),
         ])
 
         results = {}
@@ -668,9 +696,9 @@ class AskReadTests(TestCase):
         )
 
         _stage("quickbooks_demo", [
-            Record("account", "account:income", {
+            _qbo_record("account", "account:income", {
                 "Id": "income", "AccountType": "Bank", "CurrencyRef": {"value": "USD"},
-            }, scope={"account": "demo"}),
+            }, {"account": "demo"}),
         ])
         demo = {row["source_record"]: row for row in self._read("quickbooks_demo", "profit_line").rows}
         production = {row["source_record"]: row for row in self._read("quickbooks", "profit_line").rows}
@@ -680,9 +708,9 @@ class AskReadTests(TestCase):
         self.assertEqual(production["invoice:inv:0"]["account_type"], "Income")
 
         _stage("quickbooks", [
-            Record("account", "account:income", {
+            _qbo_record("account", "account:income", {
                 "Id": "income", "AccountType": "Bank", "CurrencyRef": {"value": "USD"},
-            }, scope={"account": "live"}),
+            }, {"account": "live"}),
         ])
         demo = {row["source_record"]: row for row in self._read("quickbooks_demo", "profit_line").rows}
         production = {row["source_record"]: row for row in self._read("quickbooks", "profit_line").rows}

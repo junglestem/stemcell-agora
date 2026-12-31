@@ -12,6 +12,7 @@ from apps.commondata.collector.http import Http, Response
 from apps.commondata.collector.pollers import REGISTRY, analytics, quickbooks
 from apps.commondata.collector.stage import Record
 from apps.commondata.collector.window import barrier_date, cutoff
+from apps.commondata.services import barrier_date as routed_barrier
 from apps.moab.integrations import DOCUMENT, INTEGRATION, EntityRead, Integration
 from apps.moab.integrations.generation import _execute
 from apps.moab.integrations.query import Condition, Query, RelativeDay
@@ -57,6 +58,7 @@ def _row(day, sessions):
 
 class BarrierTests(SimpleTestCase):
     def test_barrier_is_the_cutoff_day(self):
+        self.assertIs(routed_barrier, barrier_date)
         self.assertEqual(barrier_date(NOW), cutoff(NOW).date())
         self.assertEqual(barrier_date(NOW), BARRIER)
         self.assertEqual(barrier_date(YEAR_AGO), date(2025, 12, 30))

@@ -11,10 +11,15 @@ from time import monotonic
 from django.conf import settings
 from django.db import connections
 
-from apps.commondata.collector import vault
-from apps.commondata.collector.date_bound import fact, reader
-from apps.commondata.collector.errors import NotConfigured, PollError
-from apps.commondata.collector.http import Http
+from apps.commondata.services import (
+    NotConfigured,
+    PollError,
+    quickbooks_credential_names,
+    resolve_collector_credentials,
+    source_fact,
+    source_http,
+    source_reader,
+)
 
 from .. import integrations
 from ..integrations.read_route import asked
@@ -35,8 +40,8 @@ def read(owner, query, entity, scope, *, now):
     del scope
     key = owner.key
     dataset = CATALOG_SURFACES.get(key, {}).get(query.entity, (query.entity,))[0]
-    note = fact(key, dataset)
-    if note is not None or reader(key) is None:
+    note = source_fact(key, dataset)
+    if note is not None or source_reader(key) is None:
         return _stated(owner, dataset, note or "This route does not call a date-bounded form of this source.")
     window = asked(query, entity, now=now)
     start, end, substituted = _prepare(key, window, now.astimezone(timezone.utc).date())
@@ -48,7 +53,7 @@ def read(owner, query, entity, scope, *, now):
     deadline = monotonic() + budget
     try:
         credentials, source_settings, connection = _load(key)
-        records, finished, stop = reader(key)(
+        records, finished, stop = source_reader(key)(
             credentials, source_settings, http=http, now=now, dataset=dataset,
             start=start, end=end, deadline=deadline, connection=connection,
             page_cap=PAGE_CAP,
@@ -151,6 +156,10 @@ def _load(key):
         raw = json.loads(raw)
     source_settings = raw if isinstance(raw, dict) else {}
     if key == "quickbooks":
-        from apps.commondata.collector.pollers.qbo_auth import CLIENT_ENV, KEY_ENV
-        names = list(dict.fromkeys((*names, *CLIENT_ENV, KEY_ENV)))
-    return vault.resolve(connection, key, names, os.environ), source_settings, connection
+        names = quickbooks_credential_names(names)
+    return resolve_collector_credentials(connection, key, names, os.environ), source_settings, connection
+
+
+def Http(timeout):
+    """The name tests patch. The client itself stays in the collector."""
+    return source_http(timeout)

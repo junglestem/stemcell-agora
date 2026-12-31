@@ -7,7 +7,7 @@ Nothing here asks a model, and nothing here repeats the month arithmetic:
 """
 from datetime import date, timedelta, timezone
 
-from apps.commondata.collector.window import barrier_date
+from apps.commondata.services import barrier_date
 
 from .query import RelativeDay
 

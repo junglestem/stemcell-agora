@@ -96,7 +96,7 @@ class LiveRefreshTests(ConsoleBase):
         partner = self.olive_c.get("/configure/partner-integrations/github/status/", **HX)
         live = partner.content.decode()
         self.assertIn('id="partner-live-badges"', live)
-        self.assertIn('id="partner-live-tune"', live)
+        self.assertIn('class="lv-badge-model"', live)
         self.assertIn('hx-swap-oob="innerHTML"', live)
         self.assertNotIn('name="system_beat_seconds"', live)
         self.assertNotIn('name="cadence_seconds"', live)
@@ -166,7 +166,6 @@ class LiveRefreshTests(ConsoleBase):
             "/health/integration-health/refresh/": "/health/integration-health/",
             "/configure/partner-integrations/refresh/": "/configure/partner-integrations/",
             "/configure/partner-integrations/github/status/": "/configure/partner-integrations/github/",
-            "/configure/partner-integrations/github/tune/": "/configure/partner-integrations/github/",
             "/monitor/analytics/scope/": "/monitor/analytics/",
             "/health/business-events/refresh/": "/health/business-events/",
             "/health/business-events/refresh/?range=today": "/health/business-events/?range=today",

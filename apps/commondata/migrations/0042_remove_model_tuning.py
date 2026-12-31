@@ -31,7 +31,8 @@ class Migration(migrations.Migration):
     dependencies = [("commondata", "0041_conformance")]
 
     operations = [
-        migrations.RunPython(freeze_winners),
+        # A schema rollback keeps the frozen manual choices.
+        migrations.RunPython(freeze_winners, migrations.RunPython.noop),
         migrations.RunSQL("""
             ALTER TABLE public.collector_integration
                 DROP COLUMN tuned_model,
@@ -42,5 +43,18 @@ class Migration(migrations.Migration):
                 DROP COLUMN tune_generation,
                 DROP COLUMN override_generation,
                 DROP COLUMN tune_clear_generation;
+        """, """
+            ALTER TABLE public.collector_integration
+                ADD COLUMN tuned_model text
+                    CHECK (tuned_model IS NULL OR char_length(tuned_model) BETWEEN 1 AND 200),
+                ADD COLUMN tune_state text NOT NULL DEFAULT 'never'
+                    CHECK (tune_state IN ('never', 'tuning', 'tuned')),
+                ADD COLUMN tuned_at timestamptz,
+                ADD COLUMN tune_due_at timestamptz,
+                ADD COLUMN bakeoff jsonb
+                    CHECK (bakeoff IS NULL OR jsonb_typeof(bakeoff) = 'object'),
+                ADD COLUMN tune_generation bigint NOT NULL DEFAULT 0,
+                ADD COLUMN override_generation bigint NOT NULL DEFAULT 0,
+                ADD COLUMN tune_clear_generation bigint NOT NULL DEFAULT 0;
         """),
     ]

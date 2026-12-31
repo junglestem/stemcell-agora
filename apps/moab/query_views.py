@@ -51,10 +51,54 @@ def _render(spec, scope, *, params=None, layout=None, board=False):
     return result, payload, accepted
 
 
+def _ask_shape(body):
+    """Question and source checks that ran before the scope read."""
+    question = body.get("question")
+    if not isinstance(question, str) or not question.strip() or len(question) > 500:
+        return JsonResponse({"error": "Enter a question of up to 500 characters."}, status=400), None, None, None
+    keys = body.get("integrations", body.get("integration"))
+    has_source = "integrations" in body or "integration" in body
+    # Help submissions carry the current scope in selection instead.
+    selected = keys if has_source else body.get("selection", [])
+    if isinstance(selected, str):
+        selected = [selected]
+    if not (isinstance(selected, list) and len(selected) <= 40
+            and all(isinstance(key, str) and key for key in selected)):
+        return JsonResponse({"error": "Choose a data source to ask about."}, status=400), None, None, None
+    return None, keys, has_source, selected
+
+
+def _source_unavailable(keys, exc):
+    logger.exception("ask failed")
+    selected = [keys] if isinstance(keys, str) else keys
+    source_keys = [key for key in selected if key in INTEGRATION_NAMES]
+    try:
+        labels = integration_names(source_keys)
+    except DatabaseError:
+        labels = {key: INTEGRATION_NAMES[key] for key in source_keys}
+    names = ", ".join(dict.fromkeys(labels.values()))
+    text = f"{names or 'The selected source'} could not be read ({type(exc).__name__})."
+    return JsonResponse({
+        "outcome": "unavailable", "error": text, "refusal_text": text, "datasets": {}, "title": "",
+        "source": "integration",
+        "lang": 'root = Stack([n])\nn = NoteCard("' + text.replace("\\", " ").replace('"', "'") + '", "refusal")\n',
+    })
+
+
 @require_POST
 def ask(request):
     body = _body(request)
-    scope = scope_for(request.user)
+    # Admission is keyed by the viewer, so the scope read happens before the lock.
+    # A failed scope read stays the named unavailable answer.
+    rejection, keys, _, _ = _ask_shape(body)
+    if rejection is not None:
+        return rejection
+    try:
+        scope = scope_for(request.user)
+    except Http404:
+        raise
+    except Exception as exc:
+        return _source_unavailable(keys, exc)
     if not scope.owner_sub:
         return _ask(request, body, scope)
     # The composer is a context, while a steer targets a specific signed board.
@@ -76,18 +120,10 @@ def ask(request):
 
 def _ask(request, body, scope):
     started = perf_counter()
+    rejection, keys, has_source, selected = _ask_shape(body)
+    if rejection is not None:
+        return rejection
     question = body.get("question")
-    if not isinstance(question, str) or not question.strip() or len(question) > 500:
-        return JsonResponse({"error": "Enter a question of up to 500 characters."}, status=400)
-    keys = body.get("integrations", body.get("integration"))
-    has_source = "integrations" in body or "integration" in body
-    # Help submissions carry the current scope in selection instead.
-    selected = keys if has_source else body.get("selection", [])
-    if isinstance(selected, str):
-        selected = [selected]
-    if not (isinstance(selected, list) and len(selected) <= 40
-            and all(isinstance(key, str) and key for key in selected)):
-        return JsonResponse({"error": "Choose a data source to ask about."}, status=400)
     try:
         pin = templates.current_by_label(question)
         label_frame = templates.frame_for(request.user, pin.template_key) if pin is not None else None
@@ -155,20 +191,7 @@ def _ask(request, body, scope):
     except Http404:
         raise
     except Exception as exc:
-        logger.exception("ask failed")
-        selected = [keys] if isinstance(keys, str) else keys
-        source_keys = [key for key in selected if key in INTEGRATION_NAMES]
-        try:
-            labels = integration_names(source_keys)
-        except DatabaseError:
-            labels = {key: INTEGRATION_NAMES[key] for key in source_keys}
-        names = ", ".join(dict.fromkeys(labels.values()))
-        text = f"{names or 'The selected source'} could not be read ({type(exc).__name__})."
-        return JsonResponse({
-            "outcome": "unavailable", "error": text, "refusal_text": text, "datasets": {}, "title": "",
-            "source": "integration",
-            "lang": 'root = Stack([n])\nn = NoteCard("' + text.replace("\\", " ").replace('"', "'") + '", "refusal")\n',
-        })
+        return _source_unavailable(keys, exc)
     return JsonResponse(payload)
 
 

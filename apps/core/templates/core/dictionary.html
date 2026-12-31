@@ -1,4 +1,5 @@
 {% extends "core/base.html" %}
+{% load core_tags %}
 {% block title %}Data Dictionary · Agora{% endblock %}
 {% block pageclass %}dictionary-index{% endblock %}
 {% block breadcrumb %}
@@ -6,6 +7,8 @@
 {% endblock %}
 {% block content %}
 <h1>Data Dictionary</h1>
+{% wiki_stamp "dictionary" as stamp %}
+{% if stamp %}<p class="muted">{% include "core/updated_stamp.html" with stamp=stamp only %}</p>{% endif %}
 <p class="muted">The kinds of information this deployment uses.</p>
 {% if unavailable %}{% include "core/callout.html" with tone="warning" body="Integration information is temporarily unavailable. Reload the page to try again." only %}{% endif %}
 {% for section in sections %}

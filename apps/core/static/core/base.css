@@ -838,3 +838,23 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+.provenance-tag--updated {
+  display: inline-grid;
+  place-content: center;
+  justify-items: start;
+  gap: .15rem;
+  inline-size: 7.75rem;
+  min-block-size: 7.75rem;
+  box-sizing: border-box;
+  padding: .4rem;
+  border: 2px solid currentColor;
+  color: var(--danger);
+  background: var(--panel);
+  font-variant-numeric: tabular-nums;
+}
+
+.provenance-tag--updated strong {
+  text-transform: uppercase;
+  letter-spacing: .12em;
+}

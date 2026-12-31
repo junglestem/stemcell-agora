@@ -1,0 +1,5 @@
+{% if stamp.generated_at %}<span class="provenance-tag provenance-tag--updated">
+  <strong>Updated</strong>
+  <time datetime="{{ stamp.generated_at }}" data-local="iso-seconds" title="{{ stamp.generated_at }}">{{ stamp.generated_at|slice:":10" }} {{ stamp.generated_at|slice:"11:19" }}</time>
+  {% if stamp.commit %}<span>· <code>{{ stamp.commit|slice:":7" }}</code></span>{% endif %}
+</span>{% endif %}

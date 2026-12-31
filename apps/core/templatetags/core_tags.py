@@ -6,7 +6,10 @@ from django.utils.html import format_html
 
 from apps.core.badges import value_sizers
 
+from apps.core.wiki_provenance import wiki_stamp
+
 register = template.Library()
+register.simple_tag(wiki_stamp)
 
 
 @register.filter

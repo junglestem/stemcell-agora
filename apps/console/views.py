@@ -460,6 +460,7 @@ def style_guide(request):
             collector_api_badge(enabled=True, failures=0, last_success=raised_at),
             collector_api_badge(enabled=True, failures=1, last_success=None),
         ],
+        updated_stamp_example={"generated_at": raised_at.isoformat(), "commit": "abcdef0"},
         provenance_examples=[
             {"kind": "renamed", "detail": "MetaData.LastUpdatedTime"},
             {"kind": "derived", "detail": "Days from DueDate to the current UTC date"},

@@ -112,7 +112,11 @@ class CaptureRetentionTests(TestCase):
                 ("quickbooks", "boundary"), ("quickbooks_demo", "boundary"),
             ])
 
-    def test_record_age_purges_recent_captures_and_their_dittos(self):
+    def test_dual_clock_purge_preserves_exact_survivors_without_temp_tables(self):
+        def reject_temp_table(execute, sql, params, many, context):
+            self.assertNotRegex(sql, r"(?i)\bCREATE\s+(?:GLOBAL\s+|LOCAL\s+)?TEMP(?:ORARY)?\s+TABLE\b")
+            return execute(sql, params, many, context)
+
         yesterday = self.now - timedelta(days=1)
         scope = {"account": "1234"}
 
@@ -149,6 +153,16 @@ class CaptureRetentionTests(TestCase):
                 Record("taxclassification", "dateless", {"Id": "dateless", "TxnDate": "2000-01-01"},
                        scope=scope, observed_at=self.threshold - timedelta(days=1)),
             ], yesterday + timedelta(hours=2)), 2)
+            old = self.threshold - timedelta(microseconds=1)
+            self.assertEqual(stage_records(cursor, self.integration, [
+                Record("taxclassification", "capture_expired", {"Id": "capture_expired"},
+                       scope=scope, snapshot=True),
+            ], old), 1)
+            # The retired anchor now qualifies on both clocks.
+            cursor.execute("""
+                UPDATE public.facts_fact SET captured_at = %s
+                WHERE source_record = 'retired' AND marker = ''
+            """, (old,))
             cursor.execute("""
                 SELECT id, payload, marker FROM public.facts_fact
                 WHERE source_record IN ('boundary', 'dateless') OR payload->>'TxnDate' = '2027-02-28'
@@ -156,8 +170,10 @@ class CaptureRetentionTests(TestCase):
             """)
             survivors = cursor.fetchall()
 
-        with patch("apps.commondata.collector.retention.BATCH_SIZE", 1):
-            self.assertEqual(purge_captures(connection, self.now), (6, 1))
+        with connection.execute_wrapper(reject_temp_table), patch(
+            "apps.commondata.collector.retention.BATCH_SIZE", 1,
+        ):
+            self.assertEqual(purge_captures(connection, self.now), (7, 2))
         self.assertEqual(purge_captures(connection, self.now), (0, 0))
         with connection.cursor() as cursor:
             cursor.execute("SELECT id, payload, marker FROM public.facts_fact WHERE marker <> 'tombstone' ORDER BY id")
@@ -166,7 +182,10 @@ class CaptureRetentionTests(TestCase):
                 SELECT source_record, captured_at, payload FROM public.facts_fact
                 WHERE marker = 'tombstone' ORDER BY source_record
             """)
-            self.assertEqual(cursor.fetchall(), [("aged_current", self.now, None), ("retired", yesterday, None)])
+            self.assertEqual(cursor.fetchall(), [
+                ("aged_current", self.now, None), ("capture_expired", self.now, None),
+                ("retired", yesterday, None),
+            ])
             cursor.execute("""
                 SELECT current.source_record, fact.payload->>'amount'
                 FROM public.facts_record_current current JOIN public.facts_fact fact ON fact.id = current.fact_id

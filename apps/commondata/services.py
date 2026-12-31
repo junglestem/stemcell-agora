@@ -351,7 +351,7 @@ def moab_website_history(*, sites, since, grants, select, keys, payload_needed, 
     return [values for _, _, count, *values in fetched if count is not None], total or 0, (observed, staged)
 
 
-def moab_staged_facts(*, integration, dataset, domain, grants, fields=None, require_any=None):
+def moab_staged_facts(*, integration, dataset, domain, grants, fields=None):
     """Read the latest settled observation of each source record in scope.
 
     Current rows come from ``v_shared_current_facts`` (per-source-record pointers
@@ -360,29 +360,26 @@ def moab_staged_facts(*, integration, dataset, domain, grants, fields=None, requ
     """
     records, _, _ = moab_staged_page(
         integration=integration, dataset=dataset, domain=domain, grants=grants, fields=fields,
-        require_any=require_any,
     )
     return records
 
 
-def moab_staged_page(*, integration, dataset, domain, grants, fields=None, limit=None, require_any=None):
+def moab_staged_page(*, integration, dataset, domain, grants, fields=None, limit=None, exclude_objects_with_only=None):
     if "moab_ro" not in connections or not (nodes := _fact_read_nodes(grants)):
         return [], 0, None
     # Untagged GitHub facts predate wide intake and passed the old intake gate.
     accounts = _github_read_accounts() if integration == "github" else []
-    # A typed-detail read names the scalars a row must have one of. The predicate
-    # sits in ``visible``, so the window count and the LIMIT both ignore a row
-    # that has none of them.
+    # Check the original object before projection, counting, and LIMIT.
     detail = sql.SQL("")
     params = [integration, dataset, sorted(nodes), accounts, accounts]
-    if require_any:
+    if exclude_objects_with_only == ():
+        detail = sql.SQL("AND payload <> '{}'::jsonb")
+    elif exclude_objects_with_only:
         detail = sql.SQL("""
-                  AND EXISTS (
-                    SELECT 1 FROM unnest(%s::text[]) AS required(key)
-                    WHERE jsonb_typeof(payload #> string_to_array(required.key, '.'))
-                          IN ('string', 'number', 'boolean')
-                  )""")
-        params.append(list(require_any))
+                  AND CASE WHEN jsonb_typeof(payload) = 'object'
+                           THEN payload = '{}'::jsonb OR payload - %s::text[] <> '{}'::jsonb
+                           ELSE true END""")
+        params.append(list(exclude_objects_with_only))
     params.extend((domain, limit))
     with transaction.atomic(using="moab_ro"), connections["moab_ro"].cursor() as cursor:
         _bind_department_grants(cursor, grants)

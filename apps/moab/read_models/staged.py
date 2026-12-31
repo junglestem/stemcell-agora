@@ -867,23 +867,19 @@ def _legacy_rule_airports(scope):
     return airports
 
 
-def _typed_detail_keys(key, dataset, spec):
-    """Scalar paths a typed UniFi detail row must include at least one of.
-
-    None means this dataset is not filtered. A row with none of the paths is a
-    bare-GET leftover (``{}`` or rollout identity) and is not a page slot.
-    """
+def _legacy_unifi_filter(key, dataset):
+    """Exclude the bare-GET object shape for the affected UniFi datasets."""
     if key != "unifi_home" or dataset not in _UNIFI_TYPED_DETAIL:
-        return None
-    return tuple(dict.fromkeys(path for _field, path in _fields(spec)))
+        return {}
+    identity_keys = () if dataset in {"stat_dpi", "stat_sitedpi"} else ("o", "oid", "site")
+    return {"exclude_objects_with_only": identity_keys}
 
 
-def _stored(key, dataset, scope, fields=None, *, require_any=None):
+def _stored(key, dataset, scope, fields=None):
     """Latest rows on the integration's domain, then on any other domain this viewer can read."""
     primary = DOMAINS.get(key, "operations")
     return shared.moab_staged_facts(
         integration=key, dataset=dataset, domain=primary, grants=scope.fact_grants, fields=fields,
-        require_any=require_any,
     )
 
 
@@ -923,21 +919,18 @@ def _project(key, entity, scope, name, dataset, query_spec=None):
     # The recurring transaction wrapper key varies with the transaction type.
     unwraps = key in _QUICKBOOKS_KEYS and dataset == "recurringtransaction"
     projected = None if expands or unwraps else sorted(paths)
-    # Full declaration, not the selected subset: one present scalar is detail.
-    require_any = _typed_detail_keys(key, dataset, spec)
-
-    def _page(required):
-        if limit is None:
-            loaded = _stored(key, dataset, scope, projected, require_any=required)
-            observed = max((staged for _, _, staged, _ in loaded), default=None)
-            return loaded, None, observed
-        return shared.moab_staged_page(
+    legacy_filter = _legacy_unifi_filter(key, dataset)
+    if limit is None and not legacy_filter:
+        records = _stored(key, dataset, scope, projected)
+        total = None
+        staged = max((staged for _, _, staged, _ in records), default=None)
+    else:
+        records, total, staged = shared.moab_staged_page(
             integration=key, dataset=dataset, domain=DOMAINS.get(key, "operations"),
-            grants=scope.fact_grants, fields=projected, limit=limit, require_any=required,
+            grants=scope.fact_grants, fields=projected, limit=limit, **legacy_filter,
         )
 
-    records, total, staged = _page(require_any)
-    if not records and require_any:
+    if not records and legacy_filter:
         # Current facts remain, but none of them are typed detail. That is a
         # zero, not a grant miss: empty_read would say the rows cannot be seen.
         _, leftover_total, leftover_staged = shared.moab_staged_page(
@@ -959,7 +952,7 @@ def _project(key, entity, scope, name, dataset, query_spec=None):
     ]
     if limit is not None:
         rows = [{field: row[field] for field in query_spec.select} for row in rows]
-    return _settled_read(key, dataset, rows, staged, now, total)
+    return _settled_read(key, dataset, rows, staged, now, total if limit is not None else None)
 
 
 def _project_qbo_profit(key, scope, name, fields):

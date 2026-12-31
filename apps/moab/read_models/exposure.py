@@ -19,6 +19,13 @@ EXCLUSIONS = {
     ("analytics", "property"): (
         "Failure marker for a property poll that did not report. There is no settled payload to project."
     ),
+    ("unifi_home", "stat_dpi"): (
+        "The bare GET, which is the documented read, stages an empty object. There is no scalar to project."
+    ),
+    ("unifi_home", "stat_sitedpi"): (
+        "Category and application totals need a POST with type by_cat or by_app. "
+        "The bare GET stages an empty object, so there is no scalar to project."
+    ),
 }
 
 

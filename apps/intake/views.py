@@ -399,11 +399,7 @@ def remove(request, token):
     def run(record):
         revision, mutation_id = request.POST.get("revision"), request.POST.get("mutation_id")
         _record, focus = services.remove_item(record.pk, request.POST, revision, mutation_id)
-        kind = request.POST.get("kind", "")
-        notice = {
-            "question": "Removed question.", "department": "Removed department.", "integration": "Removed integration.",
-        }.get(kind, "Saved.")
-        return notice, focus
+        return "", focus
     return _mutation(request, token, run)
 
 

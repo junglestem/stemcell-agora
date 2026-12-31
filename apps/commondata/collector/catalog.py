@@ -24,7 +24,8 @@ def datasets():
     return found
 
 
-# Paths are in order of authority. Undated live snapshots use the capture time.
+# Paths are in order of authority. An explicit empty tuple declares a
+# current-state dataset governed only by capture age.
 # A declared source clock must be available and parseable before staging.
 _QBO_TRANSACTIONS = frozenset("""
     estimate changeorder salesorder salesreceipt purchaseorder purchase billpayment
@@ -38,8 +39,8 @@ _QBO_DATES = {
     else ("MetaData.LastUpdatedTime",)
     for dataset in REGISTRY["quickbooks"].DATASETS
 }
-# Preferences is a live company configuration without a modification clock.
-_QBO_DATES.update(preferences=())
+# These QuickBooks payload shapes carry no record clock.
+_QBO_DATES.update(preferences=(), taxclassification=())
 RECORD_DATES = {
     "quickbooks": _QBO_DATES,
     "quickbooks_demo": _QBO_DATES,
@@ -94,9 +95,10 @@ def record_date_paths(integration, dataset):
     return RECORD_DATES.get(integration, {}).get(dataset, ())
 
 
-
 def admits_record_date(integration, record, threshold):
-    paths = record_date_paths(integration, record.dataset)
+    paths = RECORD_DATES.get(integration, {}).get(record.dataset)
+    if paths == ():
+        return True
     payload = record.payload
     if integration in ("quickbooks", "quickbooks_demo") and paths and isinstance(payload, dict):
         if record.dataset != "exchangerate" and payload.get("Id") in (None, ""):

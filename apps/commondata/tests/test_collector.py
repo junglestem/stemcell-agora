@@ -1508,6 +1508,8 @@ class SchedulerTests(TestCase):
                 entity = query.split(" FROM ", 1)[1].split(" ", 1)[0]
                 if entity == "Invoice":
                     return Response(200, '{"QueryResponse":{"Invoice":[{"Id":"invoice-current","RealmId":"1234","TxnDate":"2026-12-15"}]}}')
+                if entity == "TaxClassification":
+                    return Response(200, '{"QueryResponse":{"TaxClassification":[{"Id":"tax-class","Name":"Fixture"}]}}')
                 return Response(200, '{"QueryResponse":{}}')
             if url.endswith("/preferences"):
                 return Response(200, '{"Preferences":{"Id":"preferences"}}')
@@ -1528,6 +1530,7 @@ class SchedulerTests(TestCase):
             ("companyinfo", "company-info"),
             ("invoice", "invoice-current"),
             ("preferences", "preferences"),
+            ("taxclassification", "tax-class"),
         }
         shape = {
             (f"_empty.{name}", "1234")

@@ -124,7 +124,7 @@ class QuerySnapshotTests(TestCase):
         _stage("github", [Record("repository", "stemcell-agora", {
             "name": name, "full_name": "junglestem/stemcell-agora",
             "description": "Agora", "default_branch": "main", "private": False,
-            "owner": {"login": "junglestem"},
+            "owner": {"login": "junglestem"}, "updated_at": timezone.now().isoformat(),
         }, scope={"account": "junglestem"})])
 
     def _rename_repo(self, name):
@@ -196,7 +196,8 @@ class QuerySnapshotTests(TestCase):
 
     def test_staged_list_limits_current_pointers_and_projects_selected_fields(self):
         _stage("github", [
-            Record("repository", name, {"name": name, "description": "Unselected description"},
+            Record("repository", name, {"name": name, "description": "Unselected description",
+                                        "updated_at": timezone.now().isoformat()},
                    scope={"account": "junglestem"})
             for name in ("charlie", "alpha", "bravo")
         ])

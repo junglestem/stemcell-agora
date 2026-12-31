@@ -38,8 +38,6 @@ class Field:
     description: str
     values: tuple[str, ...] = ()  # an enum's whole vocabulary
     ref: str = ""  # "entity.field" this field points at, when it names a record of another entity
-    plain_label: str = ""
-    plain_description: str = ""
     origin: Origin | None = None
 
     def __post_init__(self):
@@ -57,8 +55,6 @@ class Entity:
     description: str
     fields: tuple[Field, ...]
     currency_field: str = ""  # the field naming the currency of this entity's decimal amounts: amounts are never added across currencies
-    plain_label: str = ""
-    plain_description: str = ""
     dataset: str = ""  # Staged read-model dataset, when declared.
 
     def __post_init__(self):
@@ -79,7 +75,6 @@ class Relationship:
     source: str  # "entity.field"
     target: str  # "entity.field" (or "entity" for a derivation)
     description: str
-    plain_description: str = ""
 
 
 @dataclass(frozen=True)

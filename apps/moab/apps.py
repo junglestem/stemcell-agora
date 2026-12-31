@@ -1,5 +1,4 @@
 from django.apps import AppConfig
-from django.core.checks import Error, register
 
 
 class MoabConfig(AppConfig):
@@ -16,12 +15,3 @@ class MoabConfig(AppConfig):
         register_provider(PROVIDER)
         websites.register()
         staged.register()
-
-
-@register()
-def dictionary_metadata(app_configs=None, **kwargs):
-    if app_configs is not None and not any(config.name == MoabConfig.name for config in app_configs):
-        return []
-    from .integrations import declaration_metadata_errors
-
-    return [Error(message, id="moab.E001") for message in declaration_metadata_errors()]

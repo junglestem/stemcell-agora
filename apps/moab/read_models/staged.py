@@ -400,113 +400,6 @@ SCHEMA_NOTES["quickbooks"] += (
 )
 SCHEMA_NOTES["quickbooks_demo"] = SCHEMA_NOTES["quickbooks"]
 
-# Plain Help glosses for representative user tasks. Entities and fields without an
-# entry stay omitted from the plain dictionary tier. Demo keys reuse the live book.
-PLAIN = {
-    "plaid": {
-        "account": {
-            "plain_label": "Bank accounts",
-            "plain_description": "Linked bank and credit accounts.",
-            "fields": {
-                "name": ("Account name", "The name the bank or you gave this account."),
-                "type": ("Account type", "Whether this is a checking, savings, credit, loan, or other account."),
-                "subtype": ("Account detail", "A finer label for the account type."),
-                "current": ("Current balance", "How much is in the account, or owed on it."),
-                "available": ("Available balance", "How much can be spent or withdrawn."),
-                "currency": ("Currency", "The currency of the balances."),
-            },
-        },
-        "balance": {
-            "plain_label": "Live balances",
-            "plain_description": "The latest refreshed balances for each linked account.",
-            "fields": {
-                "name": ("Account name", "The name the bank or you gave this account."),
-                "type": ("Account type", "Whether this is a checking, savings, credit, loan, or other account."),
-                "subtype": ("Account detail", "A finer label for the account type."),
-                "current": ("Current balance", "How much is in the account, or owed on it, after the latest refresh."),
-                "available": ("Available balance", "How much can be spent or withdrawn after the latest refresh."),
-                "limit": ("Credit or overdraft limit", "The credit limit or overdraft limit when the bank reports one."),
-                "currency": ("Currency", "The currency of the balances."),
-            },
-        },
-        "transaction": {
-            "plain_label": "Transactions",
-            "plain_description": "Money moving in or out of linked accounts.",
-            "fields": {
-                "name": ("Description", "The merchant name or short description of the transaction."),
-                "date": ("Date", "The date of the transaction."),
-                "amount": ("Amount", "How much money moved."),
-                "pending": ("Still pending", "Whether the transaction has not settled yet."),
-                "currency": ("Currency", "The currency of the amount."),
-            },
-        },
-        "liability": {
-            "plain_label": "Loans and credit",
-            "plain_description": "Payment amounts and due dates for linked credit, mortgage, and loan accounts.",
-            "fields": {
-                "minimum_payment_amount": ("Minimum payment", "The minimum payment due."),
-                "next_payment_amount": ("Next payment amount", "The next payment amount the lender reports."),
-                "next_payment_due_date": ("Next payment due", "When the next payment is due."),
-                "next_monthly_payment": ("Monthly payment", "The regular monthly payment amount."),
-                "last_payment_amount": ("Last payment amount", "How much was paid last time."),
-                "last_payment_date": ("Last payment date", "When the last payment was made."),
-                "last_statement_balance": ("Last statement balance", "The balance on the latest statement."),
-                "interest_rate_percentage": ("Interest rate", "The interest rate as a percentage."),
-                "is_overdue": ("Overdue", "Whether a payment is past due."),
-            },
-        },
-    },
-    "quickbooks": {
-        "invoice": {
-            "plain_label": "Invoices",
-            "plain_description": "Sales invoices sent to customers.",
-            "fields": {
-                "number": ("Invoice number", "The invoice number shown to the customer."),
-                "date": ("Invoice date", "The date on the invoice."),
-                "due_date": ("Due date", "When payment is due."),
-                "customer": ("Customer", "Who was billed."),
-                "total": ("Total", "The full invoice amount."),
-                "balance": ("Amount still owed", "How much remains unpaid."),
-                "currency": ("Currency", "The currency of the amounts."),
-                "aging_bucket": ("How overdue", "Whether the unpaid balance is current or how long it is past due."),
-            },
-        },
-        "bill": {
-            "plain_label": "Bills",
-            "plain_description": "Bills received from vendors.",
-            "fields": {
-                "due_date": ("Due date", "When the bill should be paid."),
-                "total": ("Total", "The full bill amount."),
-                "balance": ("Amount still owed", "How much remains unpaid."),
-                "aging_bucket": ("How overdue", "Whether the unpaid balance is current or how long it is past due."),
-            },
-        },
-        "payment": {
-            "plain_label": "Payments",
-            "plain_description": "Payments received from customers.",
-            "fields": {
-                "date": ("Payment date", "When the payment was recorded."),
-                "customer": ("Customer", "Who paid."),
-                "total": ("Amount", "How much was received."),
-                "currency": ("Currency", "The currency of the payment."),
-            },
-        },
-        "account": {
-            "plain_label": "Chart of accounts",
-            "plain_description": "Bookkeeping accounts in the company ledger.",
-            "fields": {
-                "name": ("Account name", "The name in the chart of accounts."),
-                "type": ("Account type", "How the ledger classifies this account."),
-                "active": ("Active", "Whether the account is still in use."),
-                "balance": ("Balance", "The current balance of the account."),
-                "currency": ("Currency", "The currency of the balance."),
-            },
-        },
-    },
-}
-PLAIN["plaid_demo"] = PLAIN["plaid"]
-PLAIN["quickbooks_demo"] = PLAIN["quickbooks"]
-
 TYPES = {"i": "integer", "n": "decimal", "b": "boolean", "s": "string", "d": "date"}
 
 
@@ -637,16 +530,6 @@ def _fields(spec):
         path = parts[-1] if len(parts) == 3 or (len(parts) == 2 and parts[1] not in TYPES) else name
         origin = Origin(OriginKind.RENAMED, path) if path != name else None
         yield integrations.Field(name, TYPES[kind], name.replace("_", " ").capitalize(), origin=origin), path
-
-
-def _plain_fields(projected, field_notes):
-    for field in projected:
-        note = field_notes.get(field.name)
-        if note is None:
-            yield field
-            continue
-        label, gloss = note
-        yield replace(field, plain_label=label, plain_description=gloss)
 
 
 def _path_value(payload, path, *, projected=False):
@@ -1074,18 +957,14 @@ def _read_query(key, query_spec, scope):
 def register():
     for key, surface in CATALOG_SURFACES.items():
         name = INTEGRATION_NAMES[key]
-        plain = PLAIN.get(key, {})
         entities = []
         for entity, (dataset, spec) in surface.items():
-            note = plain.get(entity, {})
             projected = tuple(_projection_fields(key, entity, spec))
             entities.append(integrations.Entity(
                 entity, f"{name} {entity.replace('_', ' ')} records staged by the collector.",
-                tuple(_plain_fields(projected, note.get("fields", {}))),
+                projected,
                 currency_field="currency" if key in {"plaid", "plaid_demo", "quickbooks", "quickbooks_demo"} and
                 any(field.name == "currency" for field in projected) else "",
-                plain_label=note.get("plain_label", ""),
-                plain_description=note.get("plain_description", ""),
                 dataset=dataset,
             ))
         schema = integrations.Schema(entities=tuple(entities), notes=(

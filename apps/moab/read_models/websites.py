@@ -85,10 +85,8 @@ SCHEMA = integrations.Schema(
         integrations.Entity(
             "verdict", "One row per watched website: the overall health of its whole stack (DNS, TLS, HTTP, application) as the adapter judges it from the most recent probe.",
             (
-                integrations.Field("site", "string", "The website's public name (its hostname), for example junglestem.com.", plain_label="Website", origin=_SITE_ORIGIN),
-                integrations.Field("state", "enum", "Overall health: up, responding (degraded), down, or unknown when the probe could not confirm health.", values=LEVEL_STATES,
-                                   plain_label="Overall health",
-                                   plain_description="Whether people can reach the website."),
+                integrations.Field("site", "string", "The website's public name (its hostname), for example junglestem.com.", origin=_SITE_ORIGIN),
+                integrations.Field("state", "enum", "Overall health: up, responding (degraded), down, or unknown when the probe could not confirm health.", values=LEVEL_STATES),
                 *ATTEMPT_FIELDS,
                 integrations.Field("failing_level", "enum", "The lowest level in the stack (dns, tls, http, app) that is down, else the first that is only responding; empty when no level is down or responding.", values=LEVELS),
                 integrations.Field("latency_ms", "integer", "How long the HTTP probe took, in milliseconds: the answer time, or for a site that did not answer the time the probe waited before it failed; empty only when the HTTP probe was not reached (for example DNS is down)."),
@@ -98,8 +96,6 @@ SCHEMA = integrations.Schema(
                 integrations.Field("http_state", "enum", "Health of the HTTP level: does the site answer, with what status and latency.", values=LEVEL_STATES, origin=Origin(OriginKind.RENAMED, "levels.http")),
                 integrations.Field("app_state", "enum", "Health of the application level: does the response body look like a real web page.", values=LEVEL_STATES, origin=Origin(OriginKind.RENAMED, "levels.app")),
             ),
-            plain_label="Website health",
-            plain_description="The latest health assessment for each watched website.",
             dataset=DATASET_OF["verdict"],
         ),
         integrations.Entity(

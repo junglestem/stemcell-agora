@@ -198,8 +198,7 @@ class WikiTests(TestCase):
 
     def test_projection_fixture_and_technical_dictionary_description(self):
         entity = integrations.Entity("fixture_projection", "Fixture projection", (
-            integrations.Field("score", "integer", "Technical score description", plain_label="Score",
-                               plain_description="Plain score gloss",
+            integrations.Field("score", "integer", "Technical score description",
                                origin=Origin(OriginKind.DERIVED, "Double the score.")),
             integrations.Field("team", "string", "Team description",
                                origin=Origin(OriginKind.LOOKUP, "teams.name")),
@@ -216,24 +215,23 @@ class WikiTests(TestCase):
                 self.assertContains(projections, f"<td>{field.origin.kind}</td>")
                 self.assertContains(projections, f"<td>{field.origin.detail}</td>")
             dictionary = self.client.get(self.pages["Data Dictionary"])
+            self.assertContains(dictionary, "<h3><code>tenancy.OrgNode</code></h3>")
             self.assertContains(dictionary, "Technical score description")
-            self.assertNotContains(dictionary, "Plain score gloss")
 
     def test_edges_and_declaration_refresh(self):
         source = integrations.Entity("sample_source", "Technical source", (
-            integrations.Field("pointer", "string", "Technical pointer", ref="sample_target.identity",
-                               plain_label="Pointer", plain_description="The source points to its destination."),
+            integrations.Field("pointer", "string", "Technical pointer", ref="sample_target.identity"),
             integrations.Field("hidden", "string", "Technical hidden field"),
             integrations.Field("identity", "string", "Unrelated identity"),
-        ), plain_label="Source records")
+        ))
         target = integrations.Entity("sample_target", "Technical target", (
-            integrations.Field("identity", "string", "Technical identity", plain_label="Record identity"),
-        ), plain_label="Target records")
+            integrations.Field("identity", "string", "Technical identity"),
+        ))
         relation = integrations.Relationship(
-            "sample_target.identity", "sample_source", "Reverse derivation", "Targets produce source records.",
+            "sample_target.identity", "sample_source", "Reverse derivation",
         )
         hidden = integrations.Relationship(
-            "sample_source.hidden", "sample_target.identity", "Private relationship", "Withheld gloss.",
+            "sample_source.hidden", "sample_target.identity", "Private relationship",
         )
         schema = integrations.Schema((source, target), (relation, relation, hidden))
         with patch.dict(integrations._registered):

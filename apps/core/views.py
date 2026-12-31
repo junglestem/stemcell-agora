@@ -78,8 +78,7 @@ def _wiki_metadata(request, owner_check, integration_catalog, sections, template
     else:
         unavailable = False
     return render(request, template, {
-        "sections": sections(integrations, full=True),
-        "full": True,
+        "sections": sections(integrations),
         "unavailable": unavailable,
     })
 

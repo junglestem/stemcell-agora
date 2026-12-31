@@ -12,8 +12,7 @@
 <section>
   <h2>{{ section.label }}</h2>
   {% if section.description %}<p>{{ section.description }}</p>{% endif %}
-  {% if not full and section.gloss %}<p>{{ section.gloss }}</p>{% endif %}
-  {% include "core/guide_definitions.html" with entries=section.entries full=full only %}
+  {% include "core/guide_definitions.html" with entries=section.entries only %}
 </section>
 {% empty %}
   {% include "core/empty_state.html" with icon="book" heading="No information listed" body="Information appears here when available." only %}

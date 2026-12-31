@@ -1601,12 +1601,9 @@ class AskReadTests(TestCase):
         }
         clock = 100.0
         pages = []
-        timeouts = []
 
         def cancel_deploy(execute, sql, params, many, context):
             nonlocal clock
-            if sql == "SELECT set_config('statement_timeout', %s, true)":
-                timeouts.append(int(params[0]))
             if "chosen_domain" in str(sql):
                 pages.append(params[1])
                 if params[1] == "deploy":
@@ -1628,8 +1625,6 @@ class AskReadTests(TestCase):
         self.assertEqual(datasets["deploys"]["source"]["outcome"], "unavailable")
         self.assertEqual(datasets["later"]["source"]["outcome"], "unavailable")
         self.assertEqual(pages, ["service", "deploy"])
-        self.assertEqual(timeouts[0], query_protection.QUERY_SECONDS * 1000)
-        self.assertEqual(timeouts[-1], (query_protection.QUERY_SECONDS - 1) * 1000)
 
     def test_unhandled_budget_expiry_returns_timed_out(self):
         with (

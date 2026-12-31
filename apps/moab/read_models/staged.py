@@ -12,7 +12,9 @@ from apps.commondata import services as shared
 from apps.core.services import utcnow
 
 from .. import integrations
+from ..integrations.query import MAX_LIMIT
 from ..integrations.schema import Origin, OriginKind
+from ..query_protection import QueryBudgetExceeded
 from ..semantics import wiki_pack
 from ..services import INTEGRATION_NAMES, integration_names
 from .outcomes import empty_read, settled_source, unavailable
@@ -940,9 +942,12 @@ def _read(key, entity, scope, query_spec=None):
         return _project(key, entity, scope, name, dataset, query_spec)
     except Exception as exc:
         logger.exception("staged read failed for %s.%s", key, dataset)
-        return integrations.EntityRead([], unavailable(
+        read = integrations.EntityRead([], unavailable(
             key, dataset, f"{name} could not be read ({type(exc).__name__}).",
         ))
+        if isinstance(exc, QueryBudgetExceeded):
+            exc.degraded = True
+        return read
 
 
 def _project(key, entity, scope, name, dataset, query_spec=None):
@@ -961,8 +966,10 @@ def _project(key, entity, scope, name, dataset, query_spec=None):
         paths.add("_id")
     # Legacy Grafana envelopes expand a fact into multiple logical rows.
     expands = key == "grafana" and dataset in {"grafana_states", "grafana_history", "grafana_rules"}
-    limit = (query_spec.limit if query_spec and not (query_spec.where or query_spec.order_by or expands)
-             else None)
+    local_query = query_spec is not None and bool(query_spec.where or query_spec.order_by or expands)
+    limit = None
+    if query_spec is not None:
+        limit = MAX_LIMIT if local_query else query_spec.limit
     # The recurring transaction wrapper key varies with the transaction type.
     unwraps = key in _QUICKBOOKS_KEYS and dataset == "recurringtransaction"
     projected = None if expands or unwraps else sorted(paths)
@@ -997,6 +1004,9 @@ def _project(key, entity, scope, name, dataset, query_spec=None):
         for record, _, _, payload in records
         for row in _payload_rows(key, dataset, record, payload, now, rule_airports)
     ]
+    if local_query:
+        read = _settled_read(key, dataset, rows, staged, now, None)
+        return replace(read, candidate_total=total) if total > len(records) else read
     if limit is not None:
         rows = [{field: row[field] for field in query_spec.select} for row in rows]
     return _settled_read(key, dataset, rows, staged, now, total if limit is not None else None)

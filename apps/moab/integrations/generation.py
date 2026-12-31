@@ -215,6 +215,8 @@ def _execute(queries: list[query.Query], integration, scope: Scope, reads: dict 
         read = reads[read_key]
         if isinstance(read, Exception):
             datasets[q.id] = _failed_dataset(q, owner, entity, f"{owner.display_name} could not be read ({type(read).__name__}).")
+            if isinstance(read, QueryBudgetExceeded):
+                read.degraded = True
             continue
         bad = contract.bound_problems(entity, read.rows, carried.select)  # the replay on real data: what is staged must be what the visual binds
         if bad:
@@ -228,12 +230,16 @@ def _execute(queries: list[query.Query], integration, scope: Scope, reads: dict 
             logger.exception("integrations: query failed for %s.%s", owner.key, q.entity)
             datasets[q.id] = _failed_dataset(q, owner, entity, f"{owner.display_name} could not be read ({type(exc).__name__}).")
             continue
+        if read.candidate_total is not None:
+            # The unseen facts were never evaluated, so the exact match count is unknown.
+            total = max(read.candidate_total, total)
         datasets[q.id] = {
             **({"integration": _ref(owner)} if q.integration else {}),  # a question over several sources: each part says whose data it is
             "entity": q.entity,
             "fields": _fields_of(entity, q.select),
             "currency_field": currency,
-            "rows": rows, "total": total, "truncated": total > len(rows), "source": read.source,
+            "rows": rows, "total": total,
+            "truncated": read.candidate_total is not None or total > len(rows), "source": read.source,
         }
     return datasets
 

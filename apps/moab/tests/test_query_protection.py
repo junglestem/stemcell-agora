@@ -141,6 +141,7 @@ class QueryProtectionBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             page = browser.new_page()
             page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
             page.goto(self.live_server_url + reverse("shell:index"))
+            page.wait_for_function("Boolean(window.MoabCanvas && window.MoabShell)")
             page.evaluate("() => { window.MoabCanvas.mount = (_, payload, options) => { window.testRerun = options.rerun; }; }")
             box = page.locator("#question")
             box.fill("Example")

@@ -14,7 +14,7 @@ from apps.commondata.collector.stage import Record
 from apps.commondata.collector.window import barrier_date, cutoff
 from apps.commondata.services import barrier_date as routed_barrier
 from apps.moab.integrations import DOCUMENT, INTEGRATION, EntityRead, Integration
-from apps.moab.integrations.generation import _execute
+from apps.moab.integrations.generation import Generation, _execute, payload
 from apps.moab.integrations.query import Condition, Query, RelativeDay
 from apps.moab.integrations.read_route import SHED, SOURCE, choose
 from apps.moab.integrations.schema import Entity, Field, Schema
@@ -54,6 +54,24 @@ def _scope():
 
 def _row(day, sessions):
     return {"date": day, "sessions": sessions, "source_record": day}
+
+
+class AnswerOutcomeTests(SimpleTestCase):
+    def test_empty_source_answer_stays_on_the_canvas_when_it_has_a_statement(self):
+        for source, expected in (
+            ({"outcome": "stated", "statement": "QuickBooks cannot read that date range."}, "matched"),
+            ({"outcome": "zero", "statement": "Read from Analytics as of 2028-02-29T12:00:00+00:00."}, "matched"),
+            ({"outcome": "zero"}, "zero"),
+            ({"outcome": "unavailable"}, "unavailable"),
+        ):
+            with self.subTest(source=source):
+                generated = Generation(
+                    ok=True, integration=_owner(),
+                    datasets={"traffic": {"rows": [], "source": source}},
+                )
+                answer = payload(generated, _scope())
+                self.assertEqual(answer["outcome"], expected)
+                self.assertEqual(answer["datasets"]["traffic"]["source"], source)
 
 
 class BarrierTests(SimpleTestCase):

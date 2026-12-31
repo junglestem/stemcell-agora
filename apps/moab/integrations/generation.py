@@ -642,9 +642,10 @@ def payload(g: Generation, scope: Scope) -> dict:
     options = g.options or _first_options(g)
     state = {"board_state": {"layout": g.layout_words, "note": g.layout_note}} if g.layout or g.layout_note else {}
     any_rows = any(dataset.get("rows") for dataset in g.datasets.values())
+    any_statement = any((dataset.get("source") or {}).get("statement") for dataset in g.datasets.values())
     any_unavailable = any((dataset.get("source") or {}).get("outcome") == "unavailable" for dataset in g.datasets.values())
-    if any_rows:
-        outcome = "matched"  # a partial answer stands: covered rows are not hidden by a sibling that failed
+    if any_rows or any_statement:
+        outcome = "matched"  # Keep the canvas visible for rows and source statements, including partial answers.
     elif any_unavailable:
         outcome = "unavailable"
     elif g.datasets:

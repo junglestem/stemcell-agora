@@ -16,6 +16,7 @@ import inspect
 import json
 import logging
 import math
+import os
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -447,6 +448,15 @@ def housekeep(connection, now, log=None):
             if not log:
                 raise
             LOGGER.exception("collector capture purge failed")
+        if os.environ.get("AGORA_PROCESS_ROLE") == "collector":
+            try:
+                from apps.commondata.collector.conformance import run as measure_conformance
+
+                measure_conformance(connection, now)
+            except Exception:
+                if not log:
+                    raise
+                LOGGER.exception("collector declaration conformance failed")
     finally:
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_advisory_unlock(%s)", (HOUSEKEEP_LOCK,))
@@ -1188,6 +1198,13 @@ def _close_poll(ctx, outcome, exc, finished):
                     """, (finished, run_id))
                     return
                 complete_datasets = getattr(outcome, "complete_datasets", ())
+                capture_complete = not (
+                    failed or budget_limited or getattr(outcome, "partial", False)
+                    or getattr(outcome, "resume_after", None) is not None
+                )
+                gate_counts = {dataset: {} for dataset in complete_datasets}
+                gate_counts.update({record.dataset: {} for record in outcome.records if record.empty})
+                stage_counts = {}
                 prune_before = getattr(outcome, "prune_before", None)
                 prune_datasets = getattr(outcome, "prune_datasets", ())
                 # An empty enumeration still carries a cutoff. Staging has to run
@@ -1196,12 +1213,12 @@ def _close_poll(ctx, outcome, exc, finished):
                 if outcome.records or complete_datasets or (prune_before is not None and prune_datasets):
                     staged = stage_records(
                         cursor, row, outcome.records, now,
-                        complete=(not failed and not budget_limited and not getattr(outcome, "partial", False)
-                                  and getattr(outcome, "resume_after", None) is None),
+                        complete=capture_complete,
                         complete_datasets=complete_datasets,
                         present_sources=getattr(outcome, "present_sources", None),
                         prune_before=prune_before,
                         prune_datasets=prune_datasets,
+                        gate_counts=stage_counts,
                     )
                 else:
                     staged = 0
@@ -1244,6 +1261,23 @@ def _close_poll(ctx, outcome, exc, finished):
                             now, key, dataset, row["org_node_id"], row["rbac_domain"],
                             list(sources), now,
                         ))
+                gate_counts.update(stage_counts)
+                if not failed:
+                    for dataset, sources in getattr(outcome, "refreshed_sources", {}).items():
+                        counts = gate_counts.setdefault(dataset, {})
+                        counts["returned"] = counts.get("returned", 0) + len(sources)
+                        counts["staged"] = counts.get("staged", 0) + len(sources)
+                for measurement in gate_counts.values():
+                    for name in ("returned", "staged", "scope", "policy", "declaration", "invalid-clock"):
+                        measurement.setdefault(name, 0)
+                    measurement["complete"] = capture_complete
+                    measurement["refused"] = sum(
+                        measurement[name] for name in ("scope", "policy", "declaration", "invalid-clock")
+                    )
+                cursor.execute(
+                    "UPDATE public.collector_run SET dataset_gate = %s WHERE id = %s",
+                    (Jsonb(gate_counts) if gate_counts else None, run_id),
+                )
                 _finish_cursor(
                     cursor, row, run_id, now,
                     outcome="failed" if failed else "settled",

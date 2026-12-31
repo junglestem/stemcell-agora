@@ -5,8 +5,12 @@ passes to ``Record`` and fails when that set and this declaration differ. A name
 in either set, and nowhere on the registered schema or the exclusion list, is an
 omission.
 """
+from functools import cache
+import json
+from pathlib import Path
+
 from apps.commondata.collector.pollers import REGISTRY
-from apps.commondata.collector.window import record_in_window
+from apps.commondata.collector.window import record_date_refusal, record_in_window
 
 
 def datasets():
@@ -22,6 +26,12 @@ def datasets():
     if missing:
         raise RuntimeError("collector pollers without DATASETS: " + ", ".join(missing))
     return found
+
+
+@cache
+def payload_shapes():
+    """Raw shapes from the December 31 staged-current inventory for #788."""
+    return json.loads(Path(__file__).with_name("payload_shapes.json").read_text())
 
 
 # Paths are in order of authority. An explicit empty tuple declares a
@@ -96,11 +106,15 @@ def record_date_paths(integration, dataset):
 
 
 def admits_record_date(integration, record, threshold):
+    return admission_refusal(integration, record, threshold) is None
+
+
+def admission_refusal(integration, record, threshold):
     paths = RECORD_DATES.get(integration, {}).get(record.dataset)
     if paths == ():
-        return True
+        return None
     payload = _record_date_payload(integration, record.dataset, record.payload, paths)
-    return record_in_window(payload, paths, threshold, observed=record.observed_at)
+    return record_date_refusal(payload, paths, threshold, observed=record.observed_at)
 
 
 def record_date_expired(integration, dataset, payload, threshold):

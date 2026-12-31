@@ -120,3 +120,67 @@ def deployment_dictionary_catalog():
     from .integrations import INTEGRATION, catalog
 
     return [integration for integration in catalog() if integration.kind == INTEGRATION]
+
+
+def staged_projection_paths(shapes):
+    """Staged inputs of shipped query projections, including read-time alternatives."""
+    from .read_models.staged import SURFACES, _fields
+    from .read_models.websites import DATASET_OF, LEVELS, SCHEMA, STAGED_KEYS
+
+    from apps.commondata.services import wrapped_projection_paths
+
+    result = {}
+    for key, entities in SURFACES.items():
+        for entity, (dataset, spec) in entities.items():
+            fields = shapes.get(key, {}).get(dataset, {}).get("fields", {})
+            paths = {}
+            for field, path in _fields(spec):
+                if field.name == "aging_bucket" and key in {"quickbooks", "quickbooks_demo"}:
+                    # The derived bucket depends on two fields that are already measured.
+                    continue
+                if dataset == "recurringtransaction" and key in {"quickbooks", "quickbooks_demo"}:
+                    alternatives = wrapped_projection_paths(fields, path)
+                    paths[field.name] = (path, *[p for p in alternatives if p != path])
+                elif key == "unifi_home" and dataset in {"site", "device", "device_detail", "client"} and path == "id":
+                    paths[field.name] = ("id", "_id")
+                elif key == "grafana" and dataset in {"grafana_history", "grafana_states", "grafana_rules"}:
+                    # The projection declares logical row fields for these envelope readers.
+                    paths[field.name] = _grafana_staged_paths(dataset, path, fields)
+                else:
+                    paths[field.name] = (path,)
+            result[key, dataset] = {name: options for name, options in paths.items() if options}
+    for entity, dataset in DATASET_OF.items():
+        paths = result.setdefault(("websites", dataset), {})
+        rename = {field: path for path, field in STAGED_KEYS.get(entity, {}).items() if field}
+        for field in SCHEMA.entity(entity).fields:
+            if field.name in {"site", "observed_at"}:
+                continue
+            path = rename.get(field.name, field.name)
+            if entity == "verdict" and field.name in {f"{level}_state" for level in LEVELS}:
+                path = f"levels.{field.name.removesuffix('_state')}"
+            if entity in {"http_latency", "http_latency_history"} and field.name == "latency_ms":
+                path = "number"
+            paths[f"{entity}.{field.name}"] = (path,)
+    return result
+
+
+def _grafana_staged_paths(dataset, path, fields):
+    if dataset == "grafana_rules":
+        if path == "airport":
+            return ()  # The envelope reader can synthesize the airport from the folder name.
+        suffix = f"[].rules[].grafana_alert.{path}"
+        return (path, f"[].{path}", *sorted(p for p in fields if p.endswith(suffix)))
+    if dataset == "grafana_states":
+        prefix = "data.groups[]"
+        if path == "group":
+            return (path, f"{prefix}.name")
+        if path == "folder_uid":
+            return (path, f"{prefix}.folderUid", f"{prefix}.rules[].folderUid")
+        if path == "airport":
+            return ()  # The envelope reader can synthesize the airport from group metadata.
+        return (path, f"{prefix}.rules[].{path}")
+    if path in {"uid", "airport"}:
+        return ()  # These can come from bookkeeping and rule lookups.
+    if path == "timestamp_ms":
+        return (path, "data.values[][]")
+    return (path, f"data.values[][].{path}")

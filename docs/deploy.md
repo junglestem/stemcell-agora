@@ -216,3 +216,11 @@ such as `stemcell-moab-prism`, and drops leftover `INFLUX_*` settings. Folders t
 can list are staged, including GrafanaCloud and PRISM Dashboards. Seed does not rewrite
 an existing row; reconcile does. Influx is not read. Airport identity on a staged Grafana
 fact is the folder title, or an explicit airport label when Grafana sent one.
+
+### Collector declaration conformance
+
+The collector measures staged currents and capture admission counts in housekeeping. It runs when the deployed declaration content changes and every 24 hours. The catalog's raw payload shapes come from the December 31 staged-current inventory for #788. Expected-sparse projection fields state a minimum presence. The initial minima use half the observed non-null sample share for the best evidenced input path. A shape path observed with a non-null value is monitored for complete disappearance. A failed or empty sample cannot prove recovery.
+
+The collector writes flag measurements to `collector_conformance_flag` and reports open and pending issue counts in its housekeeping health log. The detector measures absence and collapse. It cannot determine whether a present field has the intended meaning. A unique, fully observed casing-only substitution is a correction. All other findings require a decision. The marker hands the issue to the factory queue or owner under that rule.
+
+To enable issue filing, provision `COLLECTOR_CONFORMANCE_GITHUB_TOKEN` only on `agora-collector` with Issues write on `junglestem/stemcell-agora`. The worker sends declaration paths, aggregate counts and sampling context. Source payload values and record identifiers stay in the database. Flags and re-measurements persist before filing, and a conforming re-measurement closes a filed issue.

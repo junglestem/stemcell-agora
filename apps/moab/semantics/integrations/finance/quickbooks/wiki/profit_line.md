@@ -59,3 +59,11 @@ Alignment: https://spec.edmcouncil.org/fibo/ontology/FND/Accounting/CurrencyAmou
 Preferred label: bookkeeping currency
 Synonyms: currency code
 Alignment: https://spec.edmcouncil.org/fibo/ontology/FND/Accounting/CurrencyAmount/CurrencyIdentifier
+
+### description
+
+The read model composes this field at query time. The line's `Description` supplies it. When that text is empty, the document's `PrivateNote` supplies it. When both are empty, the field is empty.
+
+Preferred label: profit line description
+Synonyms: line memo, posting note
+Alignment: https://schema.org/description

@@ -1,5 +1,7 @@
+import json
 from datetime import datetime, timedelta, timezone
 from io import StringIO
+from unittest.mock import patch
 
 from django.core.management import call_command
 from django.db import connection
@@ -42,7 +44,7 @@ class CaptureRetentionTests(TestCase):
         old = self.threshold - timedelta(microseconds=1)
         with connection.cursor() as cursor:
             stage_records(cursor, self.integration, [
-                Record("invoice", source, {"TxnDate": "2027-02-27", "amount": 42},
+                Record("invoice", source, {"TxnDate": "2027-02-28", "amount": 42},
                        scope={"account": "1234"})
                 for source in ("dormant", "resighted")
             ], old)
@@ -87,7 +89,7 @@ class CaptureRetentionTests(TestCase):
             ), 0)
             cursor.execute("SELECT source_record FROM public.facts_record_current")
             self.assertEqual(cursor.fetchall(), [])
-        self.assertEqual(purge_captures(connection, self.now), (0, 0))
+        self.assertEqual(purge_captures(connection, self.now), (1, 0))
 
     def test_dateless_snapshot_uses_capture_clock_for_both_quickbooks_keys(self):
         old = self.threshold - timedelta(microseconds=1)
@@ -109,3 +111,73 @@ class CaptureRetentionTests(TestCase):
             self.assertEqual(cursor.fetchall(), [
                 ("quickbooks", "boundary"), ("quickbooks_demo", "boundary"),
             ])
+
+    def test_record_age_purges_recent_captures_and_their_dittos(self):
+        yesterday = self.now - timedelta(days=1)
+        scope = {"account": "1234"}
+
+        def invoice(source, date):
+            return Record("invoice", source, {"TxnDate": date, "amount": 42}, scope=scope)
+
+        with connection.cursor() as cursor:
+            # Model recent captures already on disk from before the date gate.
+            self.assertEqual(stage_records(cursor, self.integration, [
+                invoice("aged_current", "2027-02-28"),
+                invoice("updated", "2027-02-28"),
+                invoice("retired", "2027-02-28"),
+                invoice("boundary", "2027-02-28"),
+            ], yesterday), 4)
+            cursor.execute("""
+                UPDATE public.facts_fact SET payload = jsonb_set(payload, '{TxnDate}', '"2027-02-27"')
+                WHERE source_record <> 'boundary'
+            """)
+            cursor.execute("UPDATE public.facts_record_current SET payload_hash = 'test'")
+            cursor.execute("""
+                INSERT INTO public.facts_fact
+                    (endpoint_id, source_record, observed_at, captured_at, state, marker)
+                SELECT endpoint_id, source_record, %s, %s, 'settled', 'ditto'
+                FROM public.facts_record_current
+            """, (yesterday + timedelta(hours=1), yesterday))
+            cursor.execute("""
+                INSERT INTO public.facts_fact
+                    (endpoint_id, source_record, observed_at, captured_at, state, marker)
+                SELECT endpoint_id, source_record, %s, %s, 'settled', 'tombstone'
+                FROM public.facts_record_current WHERE source_record = 'retired'
+            """, (yesterday + timedelta(hours=2), yesterday))
+            self.assertEqual(stage_records(cursor, self.integration, [
+                invoice("updated", "2027-02-28"),
+                Record("taxclassification", "dateless", {"Id": "dateless", "TxnDate": "2000-01-01"},
+                       scope=scope, observed_at=self.threshold - timedelta(days=1)),
+            ], yesterday + timedelta(hours=2)), 2)
+            cursor.execute("""
+                SELECT id, payload, marker FROM public.facts_fact
+                WHERE source_record IN ('boundary', 'dateless') OR payload->>'TxnDate' = '2027-02-28'
+                ORDER BY id
+            """)
+            survivors = cursor.fetchall()
+
+        with patch("apps.commondata.collector.retention.BATCH_SIZE", 1):
+            self.assertEqual(purge_captures(connection, self.now), (6, 1))
+        self.assertEqual(purge_captures(connection, self.now), (0, 0))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT id, payload, marker FROM public.facts_fact WHERE marker <> 'tombstone' ORDER BY id")
+            self.assertEqual(cursor.fetchall(), survivors)
+            cursor.execute("""
+                SELECT source_record, captured_at, payload FROM public.facts_fact
+                WHERE marker = 'tombstone' ORDER BY source_record
+            """)
+            self.assertEqual(cursor.fetchall(), [("aged_current", self.now, None), ("retired", yesterday, None)])
+            cursor.execute("""
+                SELECT current.source_record, fact.payload->>'amount'
+                FROM public.facts_record_current current JOIN public.facts_fact fact ON fact.id = current.fact_id
+                ORDER BY current.source_record
+            """)
+            self.assertEqual(cursor.fetchall(), [("boundary", "42"), ("dateless", None), ("updated", "42")])
+            cursor.execute("SELECT set_config('app.fact_grants', %s, true)", (
+                json.dumps({"finance": {"read": [str(self.integration["org_node_id"])]}}),
+            ))
+            cursor.execute("""
+                SELECT payload->>'amount' FROM public.v_shared_facts
+                WHERE source_record = 'boundary' ORDER BY observed_at
+            """)
+            self.assertEqual(cursor.fetchall(), [("42",), ("42",)])

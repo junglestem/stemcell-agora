@@ -10,7 +10,7 @@ def cutoff(now):
     return now.replace(year=year, day=min(now.day, monthrange(year, now.month)[1]))
 
 
-def record_in_window(payload, paths, threshold, *, observed=None):
+def record_in_window(payload, paths, threshold, *, observed=None, allow_unknown=False):
     if not paths:
         return observed is None or observed >= threshold
     for path in paths:
@@ -28,5 +28,5 @@ def record_in_window(payload, paths, threshold, *, observed=None):
             stamp = datetime.fromisoformat(value)
             return (stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)) >= threshold
         except (ValueError, TypeError, OverflowError, OSError):
-            return False
-    return False
+            return allow_unknown
+    return allow_unknown

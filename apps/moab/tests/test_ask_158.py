@@ -3,6 +3,7 @@ import base64
 import json
 import socket
 from copy import deepcopy
+from dataclasses import replace
 from datetime import timedelta
 from io import StringIO
 from pathlib import Path
@@ -670,7 +671,7 @@ class AskReadTests(TestCase):
         self.assertFalse(hasattr(staged, "_QBO_PROFIT_DOCUMENTS"))
 
         # The projector walks the catalog entry's document set for each twin.
-        slim = staged.DerivedProjection(fields=demo.fields, documents={
+        slim = replace(demo, documents={
             "invoice": demo.documents["invoice"],
         })
         for key, account in (("quickbooks", "live"), ("quickbooks_demo", "demo")):

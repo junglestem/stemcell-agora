@@ -4,5 +4,5 @@
   <span class="updated-stamp-middle" aria-hidden="true">PDATE</span>
   <span class="updated-stamp-last" aria-hidden="true">D</span>
   <time datetime="{{ stamp.generated_at }}" data-local="iso-seconds" title="{{ stamp.generated_at }}">{{ stamp.generated_at|slice:":10" }} {{ stamp.generated_at|slice:"11:19" }}</time>
-  {% if stamp.commit %}<span class="updated-stamp-commit">· <code>{{ stamp.commit|slice:":7" }}</code></span>{% endif %}
+  {% if stamp.commit %}<span class="updated-stamp-commit">· <code class="updated-stamp-fingerprint">{{ stamp.commit|slice:":7" }}</code></span>{% endif %}
 </span>{% endif %}

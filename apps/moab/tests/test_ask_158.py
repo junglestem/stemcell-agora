@@ -1665,7 +1665,7 @@ class AskReadTests(TestCase):
         self.assertEqual(dataset["source"]["state"], "settled")
         self.assertNotEqual(dataset["source"]["outcome"], "unavailable")
 
-    def test_an_unscoped_settled_collection_with_no_rows_is_a_true_zero_until_it_is_stale(self):
+    def test_an_empty_settled_collection_reports_its_age_when_unavailable(self):
         _finish("proxmox")
         fresh = self._read("proxmox", "cluster_member")
         self.assertEqual(fresh.rows, [])
@@ -1674,11 +1674,14 @@ class AskReadTests(TestCase):
 
         with connection.cursor() as cursor:
             cursor.execute("UPDATE collector_integration SET cadence_seconds = 120 WHERE integration_key = 'godaddy'")
-        _finish("godaddy", age=timedelta(hours=1))
-        stale = self._read("godaddy", "domain")
-        self.assertEqual(stale.rows, [])
-        self.assertEqual(stale.source["outcome"], "unavailable")
-        self.assertIn("stale", stale.source["error"])
+        now = timezone.now()
+        with patch.object(timezone, "now", return_value=now):
+            _finish("godaddy", age=timedelta(hours=1))
+        with patch("apps.moab.read_models.outcomes.utcnow", return_value=now):
+            old = self._read("godaddy", "domain")
+        self.assertEqual(old.rows, [])
+        self.assertEqual(old.source["outcome"], "unavailable")
+        self.assertTrue(old.source["error"].endswith("is unavailable because its last collection was 3600 seconds ago."))
 
     def test_a_partial_answer_stays_matched_when_one_dataset_is_unavailable(self):
         integration = integrations.get("github")

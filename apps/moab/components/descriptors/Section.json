@@ -52,7 +52,7 @@
     }
   ],
   "empty_behavior": "A section with no rows draws its heading alone.",
-  "stale_behavior": "Carries no data of its own: the widgets it holds show their own freshness.",
+  "stale_behavior": "The widgets that render facts show their observation age and mode.",
   "examples": [
     "root = Dashboard([section])\nsection = Section(\"Overdue\", [row], \"Invoices past their due date\")\nrow = Row([card])\ncard = Card(\"Invoices\", [table], \"full\")\ntable = Table(\"overdue\", [number])\nnumber = Column(\"number\")"
   ]

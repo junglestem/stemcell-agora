@@ -17,7 +17,7 @@
   ],
   "fact_rendering": [],
   "empty_behavior": "Always renders its text.",
-  "stale_behavior": "Not fact-bound; never stale.",
+  "stale_behavior": "This component has no facts to report.",
   "examples": [
     "root = Stack([n])\nn = NoteCard(\"That view is not available to your role.\", \"refusal\")"
   ]

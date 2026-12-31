@@ -38,7 +38,7 @@
     }
   ],
   "empty_behavior": "A strip draws each tile's own state; one empty tile does not sink the strip.",
-  "stale_behavior": "Carries no data of its own: the widgets it holds show their own freshness.",
+  "stale_behavior": "The widgets that render facts show their observation age and mode.",
   "examples": [
     "root = Dashboard([section])\nsection = Section(\"Overdue\", [strip, row])\nrow = Row([card])\ncard = Card(\"Invoices\", [table], \"full\")\ntable = Table(\"overdue\", [number])\nnumber = Column(\"number\")\nstrip = Kpis([total, late])\ntotal = Kpi(\"Total outstanding\", \"overdue\", \"sum\", \"balance\")\nlate = Kpi(\"Invoices overdue\", \"overdue\", \"count\")"
   ]

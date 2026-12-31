@@ -71,7 +71,7 @@
     "mode"
   ],
   "empty_behavior": "With no outages in the window, renders 'no outages recorded in this window' with how many aids are watched and, when the record begins later than the window, when it begins. With nothing collected yet, renders 'no outage history collected yet'.",
-  "stale_behavior": "A log whose collector last settled more than twice its cadence ago renders as stale, with that age, and ongoing outages are marked as not recently confirmed. An open episode without a current alert read behind it is never ongoing and never runs a clock to now, and a card left open withdraws its ongoing claims itself once the alert read it was served with has aged past its limit.",
+  "stale_behavior": "The log shows its observation age and mode. An open episode without a current alert read behind it is never ongoing and never runs a clock to now, and a card left open withdraws its ongoing claims itself once the alert read it was served with has aged past its limit.",
   "examples": [
     "root = Stack([c])\nc = OutageHistory(\"Outages this week\", \"prism.estate.outages.history\", \"week\")"
   ]

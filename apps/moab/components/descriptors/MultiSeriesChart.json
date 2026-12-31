@@ -66,7 +66,7 @@
     "mode"
   ],
   "empty_behavior": "A line with no points in the window is listed in the legend as 'no points in this window yet'; with no points in any line, renders 'no points in this window yet'.",
-  "stale_behavior": "A line whose series' newest point is older than twice its cadence is marked stale in the legend, with its newest point's age.",
+  "stale_behavior": "Each rendered fact shows its observation age and mode.",
   "examples": [
     "root = Stack([c])\nc = MultiSeriesChart(\"Site response times\", [\"devops.junglestem-com.http.latency\", \"devops.vault.http.latency\"], \"day\")"
   ]

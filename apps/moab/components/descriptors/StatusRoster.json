@@ -52,7 +52,7 @@
     "mode"
   ],
   "empty_behavior": "With no airports on the roster, renders 'no airports on the roster yet'. With nothing collected yet, renders 'no status collected yet' beside the airports the roster does hold, each undetermined.",
-  "stale_behavior": "When the alert state last settled more than twice its cadence ago the roster renders as stale with that age, and every aid reads undetermined: a state that is not current is not asserted.",
+  "stale_behavior": "The roster shows its observation age and mode. Aid states follow the supplied alert evidence.",
   "examples": [
     "root = Stack([c])\nc = StatusRoster(\"PRISM airport status\", \"prism.estate.status.roster\")"
   ]

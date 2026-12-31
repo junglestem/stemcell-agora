@@ -40,7 +40,7 @@
     }
   ],
   "empty_behavior": "A board whose sections hold nothing draws an empty-board note.",
-  "stale_behavior": "Carries no data of its own: the widgets it holds show their own freshness.",
+  "stale_behavior": "The widgets that render facts show their observation age and mode.",
   "examples": [
     "root = Dashboard([section])\nsection = Section(\"Overdue\", [row])\nrow = Row([card])\ncard = Card(\"Overdue invoices\", [table], \"full\")\ntable = Table(\"overdue\", [number, client])\nnumber = Column(\"number\")\nclient = Column(\"client_name\")"
   ]

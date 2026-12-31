@@ -17,7 +17,7 @@
   ],
   "fact_rendering": [],
   "empty_behavior": "Renders the heading alone when the subtitle is omitted.",
-  "stale_behavior": "Not fact-bound; never stale.",
+  "stale_behavior": "This component has no facts to report.",
   "examples": [
     "root = Stack([title])\ntitle = SectionTitle(\"Is everything up?\", \"Health of the monitored sites\")"
   ]

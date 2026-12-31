@@ -95,7 +95,7 @@
     "mode"
   ],
   "empty_behavior": "A query that matched nothing renders 'no matching rows'; one with nothing staged yet renders 'no data yet'.",
-  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "stale_behavior": "Each rendered fact shows its observation age and mode.",
   "examples": [
     "root = Stack([p])\np = PieChart(\"Outstanding by age\", \"overdue\", \"bucket\", \"sum\", \"balance\", \"donut\")"
   ]

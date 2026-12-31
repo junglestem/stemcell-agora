@@ -46,7 +46,7 @@
     "mode"
   ],
   "empty_behavior": "With fewer than two dates the sparkline is left off and the tile is its figure alone.",
-  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "stale_behavior": "Each rendered fact shows its observation age and mode.",
   "examples": [
     "root = Dashboard([section])\nsection = Section(\"Overdue\", [strip, row])\nrow = Row([card])\ncard = Card(\"Invoices\", [table], \"full\")\ntable = Table(\"overdue\", [number])\nnumber = Column(\"number\")\nstrip = Kpis([late])\nlate = Kpi(\"Invoices overdue\", \"overdue\", \"count\", null, null, null, spark)\nspark = Trend(\"due_date\")"
   ]

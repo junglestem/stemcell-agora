@@ -69,7 +69,7 @@ export function useDataset(alias) {
   const attempt = source.attempt || null;
   const attemptAge = attempt ? displayAge(attempt.age_seconds, dataset._receivedAt, now) : null;
   const fact = { ref: source.ref, mode: source.mode, observed_at: source.observed_at, no_value: Boolean(source.no_value), attempt, statement: source.statement || "" };
-  return { dataset, f: { ref: source.ref, fact, age, attemptAge, stale: Boolean(source.stale), label } };
+  return { dataset, f: { ref: source.ref, fact, age, attemptAge, label } };
 }
 
 export function Coverage({ dataset }) {
@@ -85,8 +85,7 @@ function resolveFact(ctx, ref) {
   // Both are measured from THIS fact's receipt time (fact._receivedAt), never a shared clock.
   const age = displayAge(fact.age_seconds, fact._receivedAt, now);
   const attemptAge = fact.attempt ? displayAge(fact.attempt.age_seconds, fact._receivedAt, now) : null;
-  const stale = fact.cadence_seconds && age != null ? age > fact.cadence_seconds * 2 : false;
-  return { ref, fact, age, attemptAge, stale };
+  return { ref, fact, age, attemptAge };
 }
 
 function useFact(ref) {
@@ -109,9 +108,8 @@ function useSeries(ref, window) {
   const series = (ctx.series || {})[`${ref}@${window}`];
   if (!series) return { ref, series: null, fact: null };
   const age = displayAge(series.age_seconds, series._receivedAt, Date.now());
-  const stale = series.cadence_seconds && age != null ? age > series.cadence_seconds * 2 : false;
   const fact = series.empty ? null : { ref, mode: series.mode, observed_at: series.observed_at, no_value: false, attempt: null };
-  return { ref, series, fact, age, attemptAge: null, stale };
+  return { ref, series, fact, age, attemptAge: null };
 }
 
 // Several series in one window (a MultiSeriesChart): each resolved exactly as useSeries resolves one.
@@ -122,9 +120,8 @@ function useSeriesList(refs, window) {
     const series = (ctx.series || {})[`${ref}@${window}`];
     if (!series) return { ref, series: null, fact: null };
     const age = displayAge(series.age_seconds, series._receivedAt, Date.now());
-    const stale = series.cadence_seconds && age != null ? age > series.cadence_seconds * 2 : false;
     const fact = series.empty ? null : { ref, mode: series.mode, observed_at: series.observed_at, no_value: false, attempt: null };
-    return { ref, series, fact, age, attemptAge: null, stale };
+    return { ref, series, fact, age, attemptAge: null };
   });
 }
 
@@ -139,9 +136,8 @@ function useLog(ref, window, show, focus, rank) {
   if (!log) return { ref, log: null, fact: null };
   const now = Date.now();
   const age = displayAge(log.age_seconds, log._receivedAt, now);
-  const stale = log.cadence_seconds && age != null ? age > log.cadence_seconds * 2 : false;
   const fact = log.collected ? { ref, mode: log.mode, observed_at: log.observed_at, no_value: false, attempt: null } : null;
-  return { ref, log, fact, age, attemptAge: null, stale, now };
+  return { ref, log, fact, age, attemptAge: null, now };
 }
 
 // The alert evidence a log's claims rest on, aged from THIS payload's receipt like every other age here (the tick re-renders every few seconds). A card that stays open outlives its
@@ -160,13 +156,13 @@ function Badge({ tone, children }) {
   return <span className={`moab-badge moab-${tone || "muted"}`}>{children}</span>;
 }
 
-// Value line: "observed 2m ago . polled" or "checked just now . probed", with its OWN observation time and mode; stale
-// is called out. A separate line labels the latest attempt when it did not settle (pending / transient / failed), so a
+// Value line: "observed 2m ago . polled" or "checked just now . probed", with its OWN observation time and mode.
+// A separate line labels the latest attempt when it did not settle (pending / transient / failed), so a
 // failed re-probe never makes old data read as freshly probed.
 export function Provenance({ f }) {
   const from = f.label ? <span className="moab-prov-source">{f.label} · </span> : null;  // the source of this part, only when an answer spans several
   if (!f.fact) return <span className="moab-prov moab-muted">{from}no data yet</span>;
-  const { fact, age, attemptAge, stale } = f;
+  const { fact, age, attemptAge } = f;
   const attempt = fact.attempt;
   const unsettled = attempt && attempt.state !== "settled";
   const attemptLine = unsettled ? (
@@ -181,12 +177,11 @@ export function Provenance({ f }) {
   if (fact.statement) {
     return <span className="moab-prov moab-muted" title={`${fact.ref} · ${fact.statement}`}>{from}{fact.statement}</span>;
   }
-  const upload = fact.mode === "document";  // an uploaded file (#321): it was UPLOADED, once, and does not go stale like a poll
+  const upload = fact.mode === "document";
   const verb = fact.mode === "probed" ? "checked" : upload ? "uploaded" : "observed";
   return (
     <span className="moab-prov" title={`${fact.ref} · ${upload ? "uploaded" : "value observed"} ${displayDate(fact.observed_at)}`}>
       {from}{verb} {formatAge(age)} · {fact.mode}
-      {stale ? <Badge tone="bad">stale</Badge> : null}
       {attemptLine}
     </span>
   );
@@ -489,11 +484,10 @@ function outageEmpty(log, show, focus, since) {
 
 // An open episode is the RECORD of what the collector last folded, not evidence about now: "ongoing" and a running clock are claims only when the server says a current alert-state
 // read still shows the rule in that state (`confirmed`). Otherwise it is shown as open in the record, with the duration the evidence bounds, never as running to now.
-function OutageRow({ e, log, now, stale, expired }) {
+function OutageRow({ e, log, now, expired }) {
   const live = e.open && e.confirmed === true && !expired;
   const recorded = e.open && !live;
   const running = live ? displayAge(e.duration_seconds, log._receivedAt, now) : e.duration_seconds;
-  const unconfirmed = live && stale;
   const alerting = e.alerting_at && e.alerting_at !== e.started_at ? ` · alerting from ${when(e.alerting_at)}` : "";
   return (
     <li className={`moab-outage ${live ? "moab-outage-open" : recorded ? "moab-outage-recorded" : ""}`} title={`${e.id}${alerting}`}>
@@ -505,7 +499,6 @@ function OutageRow({ e, log, now, stale, expired }) {
       </div>
       <div>
         {live ? `since ${when(e.started_at)} · running ${formatDuration(running)}` : recorded ? `since ${when(e.started_at)} · no current alert confirms it is still happening` : `${when(e.started_at)} to ${when(e.ended_at)} · ${formatDuration(running)}`}
-        {unconfirmed ? <span className="moab-muted"> · not confirmed recently</span> : null}
       </div>
       <div className="moab-muted">{e.rule} · {e.device}{e.source === "derived" ? " · start approximate (from current alert state)" : ""}</div>
     </li>
@@ -573,24 +566,28 @@ function rosterCoverage(log) {
 
 
 // --- problems rollup (Composer v2, M3): one row per aid, its state NOW first, then what the window held, then the levels beneath ---
-// The words (online / offline / undetermined, what each means, who acts) are the endpoint's, from the packs. Nothing here writes a state or says a window is quiet that the
-// payload's coverage does not prove: four look-alike cases (observed, partial, stale, uncollected) are each said as what they are.
+// Describe what the collection record supports in the requested window.
 function problemsEmpty(log) {
   const c = (log.context && log.context.coverage) || {};
-  if (c.disposition === "observed") return "no problems recorded in this window";
-  if (c.disposition === "stale") return `nothing is recorded in this window, but the collector last reported ${formatAge(c.age_seconds || 0)}, so a quiet window cannot be confirmed`;
-  if (c.disposition === "partial") {
-    return c.covered_from
-      ? `nothing is recorded in this window, but the record begins ${new Date(c.covered_from).toLocaleString()}, so earlier problems cannot be ruled out`
-      : "nothing is recorded in this window, but the record does not say where it begins, so a quiet window cannot be confirmed";
-  }
-  return "no problem history collected yet";
+  if (!c.collected) return "no problem history collected yet";
+  return coverageNote(c, { empty: true }) || "no problems recorded in this window";
 }
 
-// With rows to show, what the record does not cover is said beside them (an empty window says it in problemsEmpty).
-function coverageNote(c) {
-  if (c.disposition === "stale") return `the collector last reported ${formatAge(c.age_seconds || 0)}`;
-  if (c.disposition === "partial") return c.covered_from ? `the record begins ${new Date(c.covered_from).toLocaleString()}` : "the record does not say where it begins";
+// Coverage limits are stated beside rows, or explained in full when the window is empty.
+function coverageNote(c, { empty = false } = {}) {
+  if (!c.collected) return null;
+  const explain = (note, conclusion) => empty
+    ? `nothing is recorded in this window, but ${note}, so ${conclusion}`
+    : note;
+  if (c.age_seconds > 2 * c.cadence_seconds) {
+    return explain(`the collector last reported ${formatAge(c.age_seconds || 0)}`, "a quiet window cannot be confirmed");
+  }
+  if (c.covered_from == null) {
+    return explain("the record does not say where it begins", "a quiet window cannot be confirmed");
+  }
+  if (Date.parse(c.covered_from) > Date.parse(c.window_from)) {
+    return explain(`the record begins ${new Date(c.covered_from).toLocaleString()}`, "earlier problems cannot be ruled out");
+  }
   return null;
 }
 
@@ -619,8 +616,7 @@ function withdrawn(row) {
   return { ...row, ...row.if_expired, ongoing: false, unconfirmed: !!(row.ongoing || row.unconfirmed), basis_meaning: null };
 }
 
-function ProblemRow({ row, log, now, stale }) {
-  const unconfirmed = row.ongoing && stale;
+function ProblemRow({ row, log, now }) {
   const running = row.ongoing ? displayAge(row.downtime_seconds, log._receivedAt, now) : row.downtime_seconds;
   const count = `${row.episodes} ${row.episodes === 1 ? "episode" : "episodes"} in this window`;
   // An open episode whose aid cannot be told now is a record, not a current fact: no downtime is claimed for it (it would run to now on an alert nobody can confirm).
@@ -635,7 +631,7 @@ function ProblemRow({ row, log, now, stale }) {
         {row.badge ? <Badge tone="muted">{row.badge}</Badge> : null}
       </div>
       {row.meaning ? <div>{row.meaning}</div> : null}
-      {history ? <div>{history}{unconfirmed ? <span className="moab-muted"> · not confirmed recently</span> : null}</div> : null}
+      {history ? <div>{history}</div> : null}
       {row.other_episodes ? <div className="moab-muted">{row.other_episodes} other {row.other_episodes === 1 ? "episode" : "episodes"} (pending or no data) in this window</div> : null}
       {row.basis_meaning ? <div className="moab-muted">{row.basis_meaning}</div> : null}
       {row.responder && row.responder !== "none" ? <div className="moab-muted">{row.responder} acts</div> : null}
@@ -1296,7 +1292,7 @@ export const renderers = {
               {log.truncated ? ` · the newest ${log.entries.length} of ${log.total}` : ""}
             </div>
             <ul className="moab-outage-list">
-              {shown.map((e) => <OutageRow key={e.id} e={e} log={log} now={f.now} stale={f.stale} expired={expired} />)}
+              {shown.map((e) => <OutageRow key={e.id} e={e} log={log} now={f.now} expired={expired} />)}
             </ul>
           </>
         )}
@@ -1374,11 +1370,11 @@ export const renderers = {
               {rank === "frequent" ? " · ranked by how often each went down" : " · newest first"}
               {log.truncated ? ` · the first ${log.entries.length} of ${log.total}` : ""}
             </div>
-            {problems.length ? <ul className="moab-roster-list">{problems.map((r) => <ProblemRow key={r.id} row={r} log={log} now={f.now} stale={f.stale} />)}</ul> : null}
+            {problems.length ? <ul className="moab-roster-list">{problems.map((r) => <ProblemRow key={r.id} row={r} log={log} now={f.now} />)}</ul> : null}
             {unknown.length ? (
               <>
                 <div className="moab-muted moab-problems-undetermined">cannot be determined from current evidence</div>
-                <ul className="moab-roster-list">{unknown.map((r) => <ProblemRow key={r.id} row={r} log={log} now={f.now} stale={f.stale} />)}</ul>
+                <ul className="moab-roster-list">{unknown.map((r) => <ProblemRow key={r.id} row={r} log={log} now={f.now} />)}</ul>
               </>
             ) : null}
             {coverageNote(coverage) ? <div className="moab-muted">{coverageNote(coverage)}</div> : null}

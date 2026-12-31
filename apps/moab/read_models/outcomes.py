@@ -32,7 +32,7 @@ def unavailable(key, dataset, cause):
     """A source that was not read. `cause` is words for the viewer, never a payload or a secret."""
     return {
         **source_base(key, dataset),
-        "state": "unavailable", "outcome": "unavailable", "error": cause, "stale": False,
+        "state": "unavailable", "outcome": "unavailable", "error": cause,
     }
 
 
@@ -45,7 +45,6 @@ def settled_source(key, dataset, *, outcome, observed_at, staged_at, age_seconds
         "state": "settled", "outcome": outcome, "error": "",
         "observed_at": observed_at, "staged_at": staged_at, "age_seconds": age,
         "cadence_seconds": cadence,
-        "stale": bool(cadence) and age > 2 * cadence,
     }
 
 
@@ -53,7 +52,7 @@ def empty_read(key, dataset, name):
     """Classify a read that found no rows the viewer can see.
 
     Order matters. A settled run with nothing stored is not a true zero when the collector
-    dropped the records for want of a target scope, or when the last collection is stale.
+    dropped the records for want of a target scope, or when the last collection exceeds the availability window.
     """
     if shared.moab_has_settled_facts(key, dataset):
         return integrations.EntityRead([], unavailable(
@@ -89,7 +88,7 @@ def empty_read(key, dataset, name):
     cadence = int(publication["cadence_seconds"] or 0)
     if cadence and age > 2 * cadence:
         return integrations.EntityRead([], unavailable(
-            key, dataset, f"{name} is unavailable because its last collection is stale.",
+            key, dataset, f"{name} is unavailable because its last collection was {age} seconds ago.",
         ))
     return integrations.EntityRead([], settled_source(
         key, dataset, outcome="zero", observed_at=finished.isoformat(), staged_at=finished.isoformat(),

@@ -55,12 +55,11 @@ def schema_for(document: Document, tables: list[DocumentTable]) -> integrations.
 
 
 def _source(document: Document, entity: str) -> dict:
-    """Where a part came from, for the canvas's provenance line: an UPLOADED document (mode `document`, which the canvas words as "uploaded ... ago"), settled the moment it was staged, never stale
-    (a file does not go off like a poll does)."""
+    """Report when the document was staged for the canvas's upload provenance."""
     age = max(0, int((utcnow() - document.created_at).total_seconds()))
     return {
         "ref": f"documents.{document.pk}.{entity}", "system": document.name, "mode": "document", "state": "settled", "observed_at": document.created_at.isoformat(), "age_seconds": age,
-        "cadence_seconds": 0, "stale": False, "error": "",
+        "cadence_seconds": 0, "error": "",
     }
 
 

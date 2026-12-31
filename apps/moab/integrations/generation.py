@@ -176,7 +176,7 @@ def _failed_dataset(q: query.Query, owner: services.Integration, entity: Entity,
         "rows": [], "total": 0, "truncated": False,
         "source": {
             "ref": f"{owner.key}.{q.entity}", "system": owner.key, "mode": "polled",
-            "state": "unavailable", "outcome": "unavailable", "error": cause, "stale": False,
+            "state": "unavailable", "outcome": "unavailable", "error": cause,
         },
     }
 

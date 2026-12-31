@@ -53,7 +53,7 @@
     "mode"
   ],
   "empty_behavior": "With no fact yet staged, renders 'no data yet'.",
-  "stale_behavior": "A fact older than twice its cadence renders as stale, with its last value and age.",
+  "stale_behavior": "Each rendered fact shows its observation age and mode.",
   "examples": [
     "root = Stack([h])\nh = HealthItem(\"Main site\", \"devops.junglestem-com.stack.verdict\", [\"devops.junglestem-com.dns.resolve\", \"devops.junglestem-com.tls.handshake\", \"devops.junglestem-com.http.status\", \"devops.junglestem-com.app.body\"])"
   ]

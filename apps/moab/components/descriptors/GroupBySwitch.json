@@ -26,7 +26,7 @@
   ],
   "fact_rendering": ["age", "mode"],
   "empty_behavior": "Draws the buttons whatever the chart holds; a query that matched nothing is the chart's own 'no matching rows'.",
-  "stale_behavior": "Carries no value of its own; staleness is shown by the chart it regroups.",
+  "stale_behavior": "The widgets that render facts show their observation age and mode.",
   "examples": [
     "root = Stack([g, b])\ng = GroupBySwitch(\"Group by\", \"overdue\", [\"bucket\", \"client_name\"])\nb = BarChart(\"Outstanding\", \"overdue\", \"bucket\", \"sum\", \"balance\")"
   ]

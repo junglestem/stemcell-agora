@@ -93,6 +93,7 @@ class QueryPlan(models.Model):
 
     owner_sub = models.CharField(max_length=64)
     key = models.CharField(max_length=64)
+    schema_version = models.CharField(max_length=64, blank=True, default="")
     spec = models.JSONField()
 
     class Meta:

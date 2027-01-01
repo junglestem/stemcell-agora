@@ -1568,7 +1568,7 @@ def partner_integrations_refresh(request):
 
 @login_required
 @never_cache
-@vary_on_headers("HX-Request", "X-Shell-Detail")
+@vary_on_headers("HX-Request", "X-Shell-Detail", "X-Integration-List")
 @sensitive_post_parameters()
 @sensitive_variables()
 @require_http_methods(["GET", "POST"])
@@ -1580,6 +1580,8 @@ def partner_integration_detail(request, key):
     error = ""
     busy = False
     action = request.POST.get("action") if request.method == "POST" else ""
+    from_list = htmx and not sidecar and request.headers.get("X-Integration-List") == "true"
+    list_toggle = from_list and action in {"save", "disable"}
     if request.method == "POST":
         try:
             data = request.POST
@@ -1615,6 +1617,8 @@ def partner_integration_detail(request, key):
             }
             if action in {"remove_site", "restore_site"} and request.POST.get("return_to") == "integration_list":
                 stays_open = False
+            if list_toggle:
+                return render(request, "console/partner_integration_cards.html", _partner_card_context(request))
             if sidecar:
                 cards = _partner_saved_card(request, key)
                 if not stays_open:
@@ -1626,6 +1630,16 @@ def partner_integration_detail(request, key):
                 if stays_open:
                     return redirect("console:partner_integration_detail", key=key)
                 return redirect("console:partner_integrations")
+    if list_toggle or (from_list and request.method == "GET"):
+        context = _partner_card_context(request)
+        context.update(toggle_key=key, toggle_error=error)
+        if not action or (action == "save" and not busy):
+            row, departments = _partner_detail(request, key, selected=key)
+            if not row["enabled"]:
+                context.update(
+                    setup_row=row, setup_departments=departments, setup_department=request.POST.get("department"),
+                )
+        return render(request, "console/partner_integration_cards.html", context)
     if htmx and action == "set_cadence":
         return render(request, "console/_partner_save_result.html", {
             **cards, "save_fragment": "console/_cadence_result.html", "cadence_key": key, "error": error,

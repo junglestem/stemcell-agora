@@ -1495,6 +1495,17 @@ class SlideOverRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase)
         refresh_path = reverse("console:partner_integrations_refresh")
         hx_gets = []
 
+        def github_configuration():
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    SELECT to_jsonb(i) FROM collector_integration i WHERE integration_key = 'github'
+                """)
+                integration, = cursor.fetchone()
+                cursor.execute("""
+                    SELECT name, ciphertext FROM collector_credential WHERE integration_key = 'github' ORDER BY name
+                """)
+                return integration, cursor.fetchall()
+
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
                 executable_path=which("google-chrome"), args=["--no-sandbox", "--disable-gpu"],
@@ -1557,12 +1568,45 @@ class SlideOverRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase)
                 sidecar.locator("#detail-enabled").click()
                 expect(sidecar).to_be_hidden()
                 expect(page.locator('#unused-integrations #github [aria-checked="false"]')).to_have_count(1)
+                disabled_in_sidecar = github_configuration()
                 page.locator("#edit-github").click()
                 sidecar.locator("#detail-enabled").click()
                 expect(sidecar).to_be_hidden()
                 expect(page.locator('#enabled-integrations #github [aria-checked="true"]')).to_have_count(1)
                 self.assertNotIn(refresh_path, hx_gets)
                 self.assertNotIn(page_path, hx_gets)
+                expect(page).to_have_url(self.live_server_url + page_path)
+
+                enabled_in_sidecar = github_configuration()
+                page.evaluate("window.integrationPage = document.querySelector('#partner-integration-cards')")
+                page.locator("#enable-github").click()
+                expect(page.locator('#unused-integrations #github #enable-github')).to_have_attribute(
+                    "aria-checked", "false",
+                )
+                expect(sidecar).to_be_hidden()
+                self.assertEqual(github_configuration(), disabled_in_sidecar)
+
+                page.locator("#enable-github").click()
+                expect(page.locator('#enabled-integrations #github #enable-github')).to_have_attribute(
+                    "aria-checked", "true",
+                )
+                expect(sidecar).to_be_hidden()
+                self.assertEqual(github_configuration(), enabled_in_sidecar)
+                self.assertTrue(page.evaluate(
+                    "window.integrationPage === document.querySelector('#partner-integration-cards')"
+                ))
+
+                page.locator("#enable-websites").click()
+                setup = page.locator("[data-integration-setup]")
+                expect(setup).to_be_visible()
+                expect(sidecar).to_be_hidden()
+                setup.get_by_label("Department").select_option("operations")
+                setup.get_by_role("button", name="Enable", exact=True).click()
+                expect(page.locator("#enabled-integrations #enable-websites")).to_have_attribute(
+                    "aria-checked", "true",
+                )
+                expect(setup).to_have_count(0)
+                expect(sidecar).to_be_hidden()
                 expect(page).to_have_url(self.live_server_url + page_path)
             finally:
                 browser.close()

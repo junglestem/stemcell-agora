@@ -21,8 +21,19 @@
         {% if guide_example %}
           {% include "core/switch.html" with id=switch_id label=switch_label checked=row.enabled only %}
         {% else %}
-          <form method="{% if row.enabled %}post{% else %}get{% endif %}" action="{% url 'console:partner_integration_detail' row.key %}"{% if not row.enabled %} data-shell-detail{% endif %}>
-            {% if row.enabled %}{% csrf_token %}<input type="hidden" name="action" value="disable">{% endif %}
+          {% url 'console:partner_integration_detail' row.key as toggle_url %}
+          {% if row.enabled or row.department %}
+          <form method="post" action="{{ toggle_url }}" hx-post="{{ toggle_url }}"
+                hx-headers='{"X-Integration-List": "true"}' hx-target="#partner-integration-cards"
+                hx-sync="#partner-integration-cards:drop" hx-disabled-elt="find button">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="{{ row.enabled|yesno:'disable,save' }}">
+            {% if not row.enabled %}<input type="hidden" name="department" value="{{ row.department }}">{% endif %}
+          {% else %}
+          <form method="get" action="{{ toggle_url }}" hx-get="{{ toggle_url }}"
+                hx-headers='{"X-Integration-List": "true"}' hx-target="#partner-integration-cards"
+                hx-sync="#partner-integration-cards:drop">
+          {% endif %}
             {% include "core/switch.html" with id=switch_id label=switch_label checked=row.enabled type="submit" only %}
           </form>
         {% endif %}
@@ -31,5 +42,11 @@
         {% if row.enabled %}{% include "console/_collector_run_handle.html" with name=row.name guide_example=guide_example only %}{% endif %}
       </span>
     </div>
+    {% if row.key == toggle_key and toggle_error and not setup_row %}<p class="errorlist" role="alert">{{ toggle_error }}</p>{% endif %}
   </td>
 </tr>
+{% if setup_row and row.key == setup_row.key %}
+  <tr data-integration-setup>
+    <td colspan="6">{% include "console/_partner_list_setup.html" with row=setup_row %}</td>
+  </tr>
+{% endif %}

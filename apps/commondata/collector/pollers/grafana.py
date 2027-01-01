@@ -14,6 +14,7 @@ and keep the rows already staged. List rows are recorded before per-dashboard
 body reads and per-rule history, so a request-budget stop still leaves the lists.
 """
 from datetime import datetime, timedelta, timezone
+from math import ceil
 from urllib.parse import quote
 
 from apps.commondata.collector.errors import NotConfigured, PollError, propagate_throttle
@@ -357,11 +358,14 @@ def _dashboards(http, root, headers, titles):
 def _annotations(http, root, headers, now, titles, folder_by_dashboard):
     records = []
     seen = set()
+    window_from = ceil(cutoff(now).timestamp() * 1000)
     window_to = int(now.timestamp() * 1000)
     page = 0
     error = None
-    while True:
-        body, exc = _read(http, root, headers, ANNOTATIONS_PATH, {"from": 0, "to": window_to, "limit": ANNOTATION_LIMIT})
+    while window_to >= window_from:
+        body, exc = _read(http, root, headers, ANNOTATIONS_PATH, {
+            "from": window_from, "to": window_to, "limit": ANNOTATION_LIMIT,
+        })
         if exc:
             records.append(Record(ANNOTATIONS_DATASET, f"page-{page}", state="failed", error_class=exc.error_class))
             return records, exc.error_class

@@ -12,6 +12,8 @@
 /* the conversation */
 .analytics-page { display:flex; flex-direction:column; height:100dvh; }
 .analytics-page > [data-shell-section] { display:flex; flex-direction:column; flex:1; min-height:0; }
+.analytics-heading { display:grid; grid-template-columns:minmax(0, 1fr) auto; align-items:start; }
+.app-frame .analytics-heading > button { margin-top:.25rem; }
 #analytics-results { display:flex; flex-direction:column; flex:1; min-height:0; overflow:auto; }
 #analytics-results > .thread { flex:none; }
 #analytics-results > #thread { margin-top:auto; }
@@ -324,7 +326,8 @@ body:is(.board-rotation, .board-player) {
   --rotation-chrome: calc(clamp(20px, 4vw, 48px) + var(--composer-margin, 1.25rem) - 10px + 3.5rem + env(safe-area-inset-bottom));
 }
 body:is(.board-rotation, .board-player) .shell-sidebar,
-body:is(.board-rotation, .board-player) .analytics-page > :is(.shell-crumbs, h1) {
+body:is(.board-rotation, .board-player) .analytics-page > :is(.shell-crumbs, h1),
+body:is(.board-rotation, .board-player) .analytics-heading > button {
   visibility:hidden; pointer-events:none;
 }
 body:is(.board-rotation, .board-player) .board-stage.board-stage-present {
@@ -673,3 +676,50 @@ body.help-open { overflow:hidden; }
 #dashboard-component-form > :is(label,fieldset) { width:100%; min-width:0; }
 #dashboard-component-form label { display:grid; gap:.25rem; }
 #dashboard-inspector .src svg { width:24px; height:24px; flex:none; }
+
+.moab-b-print-value { display: none; }
+
+@media print {
+  body:has(#main.analytics-page) > :not(.app-frame),
+  .app-frame:has(> .analytics-page) > :not(.analytics-page),
+  .analytics-page > :not([data-shell-section]),
+  .analytics-page > [data-shell-section] > :not(#analytics-results),
+  #analytics-results :is(.response-actions, .interp-fix, form, input, select, textarea,
+    .board-pager, .moab-b-pager, .moab-b-head-probe,
+    button:not(.moab-b-pick, .moab-b-sort, .moab-b-chip)),
+  #analytics-results .moab-b-picker > :not(.moab-b-picker-label, .moab-b-print-value),
+  #analytics-results .moab-b-chip > span {
+    display: none;
+  }
+  #analytics-results .moab-b-print-value { display: inline; }
+  body:has(#main.analytics-page),
+  .app-frame:has(> .analytics-page),
+  .app-frame > #main.analytics-page,
+  .analytics-page > [data-shell-section],
+  #analytics-results,
+  #analytics-results > .thread:not([hidden]),
+  #analytics-results:has(#pinned-result:not([hidden])) > #thread,
+  #analytics-results :is(.board-stage, .board-stage-frame, .canvas, .board-view,
+    .moab-board, .moab-b-pages, .moab-b-section, .moab-b-row, .moab-b-cell,
+    .moab-b-kpis, .moab-b-card, .moab-b-card-body, .moab-b-widget, .moab-table-wrap) {
+    display: block;
+    position: static;
+    height: auto;
+    min-height: 0;
+    max-width: none;
+    overflow: visible;
+  }
+  .app-frame > #main.analytics-page,
+  #analytics-results > .thread { padding: 0; margin: 0; }
+  #analytics-results { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  #analytics-results :is(.thread > article, .moab-b-cell, .moab-b-kpi, .moab-b-section-head) {
+    margin-block-end: 0.75rem;
+  }
+  /* Block flow lets an oversized card fall back to breaks between its widgets or table rows. */
+  #analytics-results :is(.moab-b-card, .moab-b-kpi, .moab-b-widget, tr, svg) {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+  #analytics-results :is(.moab-b-card-head, .moab-b-section-head) { break-after: avoid; }
+  #analytics-results :is(th, td) { white-space: normal; overflow-wrap: anywhere; }
+}

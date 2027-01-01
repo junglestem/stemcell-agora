@@ -31,6 +31,8 @@ class StyleGuideTests(TestCase):
         for tone in ("info", "positive", "warning", "negative", "neutral", "prominent"):
             self.assertContains(response, f"callout--{tone}")
         self.assertContains(response, "The Analytics composer row follows this guide.")
+        self.assertContains(response, 'id="analytics-print-guide"')
+        self.assertContains(response, "Include every table row, the selected period, date range, and applied filters.")
         self.assertContains(response, "API | Connected")
         self.assertContains(response, "API | Broken")
         self.assertContains(response, "Example API interruption")

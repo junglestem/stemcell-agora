@@ -1183,6 +1183,7 @@
     }
     ask(text);
   });
+  $("analytics-print")?.addEventListener("click", () => window.print(), {signal});
   $("clear-board").addEventListener("click", clear);
   document.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", (e) => { e.preventDefault(); ask(c.dataset.q); }));
 

@@ -1,10 +1,11 @@
 // Canvas island entry. window.MoabCanvas.mount(el, payload, handlers) renders a Lang document with the
 // OpenUI renderer against server-resolved facts. Lang stays the contract: no values live in it.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Renderer } from "@openuidev/react-lang";
 import { ControlsContext, DatasetsContext, FactsContext } from "./components.jsx";
-import { renderers } from "./board.jsx";
+import { PrintingContext, renderers } from "./board.jsx";
 import { EmptyState } from "./empty-state.jsx";
 import { mergeParams } from "./controls.js";
 import { buildLibrary } from "./library.jsx";
@@ -23,7 +24,21 @@ function isEmptyAnswer(payload) {
 // Board state that language drives (#362, WS10): the conversation can change the board's state (a filter, a period, a layout edit) and hands the island the fresh board with `adopt` (the
 // shell's call, `MoabCanvas.adopt`). It is the same swap a control change makes: the payload and the choices it carries replace what is shown, in place, and whatever was in flight (a re-run,
 // a refresh) is superseded, since what the viewer just said is the newest word on the board.
-function Canvas({ payload: first, onCheckNow, onRerun, onAdopt, onAccepted, poll }) {
+function Canvas({ payload: first, onCheckNow, onRerun, onAdopt, onAccepted, poll, mountNode }) {
+  const [printing, setPrinting] = useState(false);
+  useEffect(() => {
+    if (!mountNode.closest("#analytics-results")) return;
+    // Commit every card and table row before the browser captures the document.
+    const beforePrint = () => flushSync(() => setPrinting(true));
+    const afterPrint = () => setPrinting(false);
+    window.addEventListener("beforeprint", beforePrint);
+    window.addEventListener("afterprint", afterPrint);
+    return () => {
+      window.removeEventListener("beforeprint", beforePrint);
+      window.removeEventListener("afterprint", afterPrint);
+    };
+  }, [mountNode]);
+
   const [payload, setPayload] = useState(first);
   const [params, setParams] = useState(first.controls?.params || {});
   const [pending, setPending] = useState(false);
@@ -135,7 +150,9 @@ function Canvas({ payload: first, onCheckNow, onRerun, onAdopt, onAccepted, poll
       <FactsContext.Provider value={ctx}>
         <DatasetsContext.Provider value={datasets}>
           <ControlsContext.Provider value={controls}>
-            <Renderer response={payload.lang} library={library} isStreaming={false} onError={reportErrors} />
+            <PrintingContext.Provider value={printing}>
+              <Renderer response={payload.lang} library={library} isStreaming={false} onError={reportErrors} />
+            </PrintingContext.Provider>
             {payload.board_state && (payload.board_state.layout.length || payload.board_state.note) ? (
               <p className="moab-b-layout" role="status">
                 {payload.board_state.layout.length ? `Layout changed from the original: ${payload.board_state.layout.join("; ")}. Say “reset the layout” to put it back.` : ""}
@@ -160,7 +177,7 @@ window.MoabCanvas = {
     roots.set(el, root);
     const onAdopt = (fn) => (fn ? adopters.set(el, fn) : adopters.delete(el));
     // key forces a fresh island per composition (views are ephemeral).
-    root.render(<Canvas key={Date.now()} payload={payload} onCheckNow={handlers.checkNow} onRerun={handlers.rerun || null} poll={handlers.poll} onAdopt={onAdopt} onAccepted={handlers.accepted || null} />);
+    root.render(<Canvas key={Date.now()} payload={payload} mountNode={el} onCheckNow={handlers.checkNow} onRerun={handlers.rerun || null} poll={handlers.poll} onAdopt={onAdopt} onAccepted={handlers.accepted || null} />);
   },
   // The conversation changed this board's state (#362, WS10): draw the fresh board in the island that is already there. False when the island is gone (the board was erased).
   adopt(el, payload) {

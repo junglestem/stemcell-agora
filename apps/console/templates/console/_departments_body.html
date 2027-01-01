@@ -1,6 +1,8 @@
 {% url "console:departments" as list_url %}
+{% if can_manage %}{% url "console:department_create" as add_url %}{% endif %}
+{% include "console/_entity_heading.html" with heading="Departments" add_url=add_url add_label="New Department" list_url=list_url show_inactive=show_inactive only %}
 <div class="list-card">
-{% include "console/_entity_tabs.html" with list_url=list_url show_inactive=show_inactive count=departments|length only %}
+  <div class="list-toolbar"><span class="muted">{{ departments|length }} record{{ departments|length|pluralize }}</span></div>
 <div class="list-table">
 <table>
   <thead><tr><th scope="col">Name</th></tr></thead>

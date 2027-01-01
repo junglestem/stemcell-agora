@@ -1,8 +1,6 @@
 {% extends "console/base.html" %}
 {% block title %}Companies · {{ tenant.name }}{% endblock %}
 {% block content %}
-{% if can_manage_clients %}{% url "console:company_create" as add_url %}{% endif %}
-{% include "console/_entity_heading.html" with heading="Companies" add_url=add_url add_label="New Company" only %}
 <div id="companies-body">{% include "console/_companies_body.html" %}</div>
 {% url "console:companies" as list_url %}
 {% include "console/_entity_sidecar.html" with heading="Companies" list_id="companies-body" list_url=list_url only %}

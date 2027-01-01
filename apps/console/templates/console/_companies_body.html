@@ -1,6 +1,8 @@
 {% url "console:companies" as list_url %}
+{% if can_manage_clients %}{% url "console:company_create" as add_url %}{% endif %}
+{% include "console/_entity_heading.html" with heading="Companies" add_url=add_url add_label="New Company" list_url=list_url show_inactive=show_inactive only %}
 <div class="list-card">
-{% include "console/_entity_tabs.html" with list_url=list_url show_inactive=show_inactive count=rows|length only %}
+  <div class="list-toolbar"><span class="muted">{{ rows|length }} record{{ rows|length|pluralize }}</span></div>
 <div class="list-table">
 <table>
   <tr><th>Name</th><th>Level</th><th>Active sites</th><th>State</th></tr>

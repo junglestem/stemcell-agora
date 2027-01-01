@@ -2,7 +2,7 @@ from django.db import migrations
 
 
 class Migration(migrations.Migration):
-    dependencies = [("commondata", "0042_freeze_composer_models")]
+    dependencies = [("commondata", "0043_department_active")]
 
     operations = [
         migrations.RunSQL(

@@ -45,9 +45,10 @@
   let historyPosition = null, draft = "";
   let epoch = 0;  // bumped when the board is cleared (erase), so a reply still in flight does not land in the emptied screen
 
-  async function post(url, body) {
+  async function post(url, body, keepalive = false) {
     const response = await fetch(url, {
       method: "POST", headers: { "Content-Type": "application/json", "X-CSRFToken": csrf }, body: JSON.stringify(body),
+      keepalive,
     });
     return { ok: response.ok, status: response.status, data: await response.json().catch(() => ({})) };
   }

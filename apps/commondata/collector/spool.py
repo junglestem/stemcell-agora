@@ -131,7 +131,7 @@ class Spool:
         """, (self.run_id, sequences))
         return [SimpleNamespace(**_unpack(record)) for (record,) in cursor.fetchall()]
 
-    def delete(self, cursor):
+    def clear_rows(self, cursor):
         cursor.execute("DELETE FROM public.collector_settlement_spool WHERE run_id = %s", (self.run_id,))
 
 

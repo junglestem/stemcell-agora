@@ -99,7 +99,7 @@ class BoundedSettlementTests(TestCase):
                 prune_datasets=outcome.prune_datasets, gate_counts=counts, **options,
             )
             if spool is not None:
-                spool.delete(cursor)
+                spool.clear_rows(cursor)
         return result, counts, integration.get("ditto_capture"), outcome.cursor, outcome.refreshed_sources
 
     def run_fixture(self, key, produce, size):

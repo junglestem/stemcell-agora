@@ -1237,7 +1237,7 @@ def _close_poll(ctx, outcome, exc, finished):
                         WHERE id = %s
                     """, (finished, run_id))
                     if spool:
-                        spool.delete(cursor)
+                        spool.clear_rows(cursor)
                     return
                 complete_datasets = getattr(outcome, "complete_datasets", ())
                 capture_complete = not (
@@ -1347,7 +1347,7 @@ def _close_poll(ctx, outcome, exc, finished):
                     log=log,
                 )
                 if spool:
-                    spool.delete(cursor)
+                    spool.clear_rows(cursor)
     except Exception as settle_exc:
         _finish(
             connection, row, run_id, now, completed=completed, finished=finished, wall=wall,

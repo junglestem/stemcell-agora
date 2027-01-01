@@ -1,13 +1,13 @@
 {
   "v": 1,
   "kind": "dashboard-template",
-  "title": "QuickBooks Demo",
+  "title": "QuickBooks",
   "label": "QBO-01",
   "binding": "exact",
   "question": "What is net profit and what receivables and payables are outstanding by age?",
   "spec": {
     "keys": [
-      "quickbooks_demo"
+      "quickbooks"
     ],
     "queries": [
       {

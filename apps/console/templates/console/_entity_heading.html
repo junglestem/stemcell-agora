@@ -3,8 +3,9 @@
   <div class="list-actions">
     {% if add_url %}
     <form method="get" action="{{ add_url }}" data-shell-detail>
-      <button class="list-icon-button" type="submit" aria-haspopup="dialog" aria-label="{{ add_label }}" title="{{ add_label }}" id="entity-add">
+      <button class="entity-add-button" type="submit" aria-haspopup="dialog" id="entity-add">
         {% include "core/icon.html" with icon="plus" only %}
+        {{ add_label }}
       </button>
     </form>
     {% endif %}

@@ -2,7 +2,7 @@
 {% block title %}Sites · {{ tenant.name }}{% endblock %}
 {% block content %}
 {% if can_add_site or can_add_customer_site %}{% url "console:site_create" as add_url %}{% endif %}
-{% include "console/_entity_heading.html" with heading="Sites" add_url=add_url add_label="Add site" only %}
+{% include "console/_entity_heading.html" with heading="Sites" add_url=add_url add_label="New Site" only %}
 <div id="sites-body">{% include "console/_sites_body.html" %}</div>
 {% url "console:sites" as list_url %}
 {% include "console/_entity_sidecar.html" with heading="Sites" list_id="sites-body" list_url=list_url only %}

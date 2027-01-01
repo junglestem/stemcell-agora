@@ -79,7 +79,7 @@ class DepartmentTests(TestCase):
         page = reverse("console:departments")
         add = reverse("console:department_create")
         grants = reverse("console:person", args=[self.reader.pk])
-        self.assertContains(self.client.get(page), 'aria-label="Add department"')
+        self.assertContains(self.client.get(page), "New Department")
         self.assertContains(self.client.get(add), "<h1>Add Department</h1>", html=True)
         response = self.client.post(add, {"name": "Research"})
         code = next(code for code, name in access.departments(w.acme) if name == "Research")
@@ -109,7 +109,7 @@ class DepartmentTests(TestCase):
         w = self.world
         self.client.force_login(self.admin)
         page = reverse("console:departments")
-        self.assertNotContains(self.client.get(page), "Add department")
+        self.assertNotContains(self.client.get(page), "New Department")
         self.assertEqual(self.client.post(reverse("console:department_create"), {"name": "Research"}).status_code, 404)
         with self.assertRaisesMessage(access.PolicyDenied, "Only the tenant owner"):
             access.set_department_tier(self.admin, self.reader, w.north, "finance", "view")

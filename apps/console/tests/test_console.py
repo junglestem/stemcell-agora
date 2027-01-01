@@ -500,7 +500,7 @@ class TenantScopeOnlyTests(ConsoleBase):
             self.assertEqual(">Deactivate<" in person, expect)
             self.assertEqual("Rename" in person, expect)
             sites = self.html(client, "/organizations/sites/")
-            self.assertEqual('aria-label="Add site"' in sites, expect)
+            self.assertEqual("New Site" in sites, expect)
             detail = self.html(client, reverse("console:site_detail", args=[self.w.loc_north.pk]))
             self.assertEqual(">Deactivate<" in detail, expect)
 
@@ -707,7 +707,7 @@ class PeopleAndGrantsTests(ConsoleBase):
         client = self.sid_c
         page = reverse("console:people")
         add = reverse("console:user_create")
-        self.assertContains(client.get(page), 'aria-label="Add user"')
+        self.assertContains(client.get(page), "New User")
         self.assertContains(client.get(add), "<h1>Add User</h1>", html=True)
         email = "new-sidecar@acme.example"
         response = client.post(add, {"name": "Sidecar Person", "email": email})
@@ -732,7 +732,7 @@ class PeopleAndGrantsTests(ConsoleBase):
         body = ula_c.post("/organizations/users/invite/", {"name": "N", "email": "n@x.example"}, **HX).content.decode()
         self.assertIn("may not invite", body)
         self.assertIsNone(accounts.get_by_email("n@x.example"))
-        self.assertIn('aria-label="Add user"', self.html(self.sid_c, "/organizations/users/"))
+        self.assertIn("New User", self.html(self.sid_c, "/organizations/users/"))
         self.sid_c.post("/organizations/users/invite/", {"name": "N", "email": "n@x.example"}, **HX)
         self.assertIsNotNone(accounts.get_by_email("n@x.example"))
 
@@ -801,7 +801,7 @@ class CustomerSiteTests(ConsoleBase):
         w = self.w
         c = self.mgr_c
         page = self.html(c, "/organizations/sites/")
-        self.assertIn('aria-label="Add site"', page)
+        self.assertIn("New Site", page)
         detail = self.html(c, "/organizations/sites/create/")
         self.assertIn("Customer site", detail)
         self.assertIn("North", page)  # operating sites are still listed
@@ -933,7 +933,7 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         companies = self.html(self.olive_c, "/organizations/companies/")
         self.assertIn("Eagle Foods", companies)
         self.assertIn("Acme", companies)  # the tenant company heads the list
-        self.assertIn('aria-label="Add company"', companies)
+        self.assertIn("New Company", companies)
         self.assertNotIn("Eagle Dock", companies)
         sites = self.html(self.olive_c, "/organizations/sites/")
         self.assertIn("Eagle Dock", sites)

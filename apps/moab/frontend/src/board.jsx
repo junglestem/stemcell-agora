@@ -2,8 +2,7 @@
 // twelve-column grid; Kpis/Kpi/Trend, Table/Column, TimeSeries/Series, Bars, Leaderboard and Donut draw one dataset's rows; FilterBar and its PeriodPicker, DateRangeFilter and SelectFilter are the board's controls, and a bar, a slice or a ranking row can be picked to filter the rest (#362, WS9). Hand-drawn SVG and HTML, no
 // library, and every colour a --dt-* token or a series colour, so a board follows the display theme (Standard, Showcase, Editorial, Compact) and light and dark with no code of its own.
 // Every widget reads a dataset of the one answer (a query, read once), so two widgets reading the same query show the same figures; each shows its own empty state and its own freshness.
-import React, { Component, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import React, { Component, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRenderNode } from "@openuidev/react-lang";
 import { Coverage, Provenance, Spark, chartDatum, fmt, niceCeil, pieGeometry, renderers as base, swatch, useControls, useDataset } from "./components.jsx";
 import { aggregate, cellText, choices, displayDate, figure, grouped, ranking, slices, sortRows, TABLE_PAGE, timeSeries, totals, trend } from "./datasets.js";
@@ -78,13 +77,15 @@ function BoardPager({ page, pages, onPage }) {
   );
 }
 
+export const PrintingContext = createContext(false);
+
 function Dashboard({ props }) {
   const renderNode = useRenderNode();
   const boardRef = useRef(null);
   const pagesRef = useRef(1);
   const [rowsPerPage, setRowsPerPage] = useState(CANONICAL_PAGE_ROWS);
   const [page, setPage] = useState(0);
-  const [printing, setPrinting] = useState(false);
+  const printing = useContext(PrintingContext);
   const children = props.children || [];
   const after = children.findIndex((c) => c?.typeName === "FilterBar") + 1; // the active choices sit right under the filter bar, or at the top of a board that has none
   const units = boardUnits(children.slice(Math.max(after, 0)));
@@ -116,19 +117,7 @@ function Dashboard({ props }) {
       });
     };
     node.addEventListener("board-page", onPage);
-    const print = node.closest("#analytics-results");
-    // The browser captures the document immediately after beforeprint.
-    const beforePrint = () => flushSync(() => setPrinting(true));
-    const afterPrint = () => setPrinting(false);
-    if (print) {
-      window.addEventListener("beforeprint", beforePrint);
-      window.addEventListener("afterprint", afterPrint);
-    }
-    return () => {
-      node.removeEventListener("board-page", onPage);
-      window.removeEventListener("beforeprint", beforePrint);
-      window.removeEventListener("afterprint", afterPrint);
-    };
+    return () => node.removeEventListener("board-page", onPage);
   }, []);
 
   useEffect(() => {
@@ -252,11 +241,12 @@ function FilterBar({ props }) {
 export const PERIODS = [["", "All"], ["week", "Week"], ["month", "Month"], ["quarter", "Quarter"], ["year", "Year"]];
 
 // One filter's frame: its label, its inputs, and what a re-run is doing. A filter that cannot re-run (no saved view) shows where it stands and says so, never silently does nothing.
-function PickerFrame({ label, children }) {
+function PickerFrame({ label, printValue, children }) {
   const { change, pending, error } = useControls();
   return (
     <div className="moab-b-picker" role="group" aria-label={label} aria-busy={pending || undefined}>
       <span className="moab-b-picker-label moab-muted">{label}</span>
+      <span className="moab-b-print-value">{printValue}</span>
       {children}
       {pending ? <span className="moab-muted">updating…</span> : null}
       {!change ? <span className="moab-muted">save this view to change it</span> : null}
@@ -271,7 +261,7 @@ function PeriodPicker({ props }) {
   const { params, change, pending } = useControls();
   const current = (params.period || {})[props.dataset] || "";
   return (
-    <PickerFrame label={props.label || "Period"}>
+    <PickerFrame label={props.label || "Period"} printValue={PERIODS.find(([id]) => id === current)?.[1]}>
       <div className="moab-seg">
         {PERIODS.map(([id, text]) => <button key={id || "all"} type="button" className="moab-btn" aria-pressed={current === id} disabled={!change || pending} onClick={() => change({ period: { [props.dataset]: id } })}>{text}</button>)}
       </div>
@@ -287,7 +277,7 @@ function DateRangeFilter({ props }) {
   const set = (end, value) => change({ range: { [props.dataset]: { ...current, [end]: value } } });
   const label = props.label || "Dates";
   return (
-    <PickerFrame label={label}>
+    <PickerFrame label={label} printValue={current.from || current.to ? [current.from && `From ${displayDate(current.from)}`, current.to && `To ${displayDate(current.to)}`].filter(Boolean).join(" ") : "All"}>
       <span className="moab-b-range">
         {[["from", "From"], ["to", "To"]].map(([end, text]) => (
           <label key={end} className="moab-b-range-end"><span className="moab-muted">{text}</span>
@@ -310,7 +300,7 @@ function SelectFilter({ props }) {
   const values = current && !listed.includes(current) ? [current, ...listed] : listed;
   const label = props.label || words(props.field);
   return (
-    <PickerFrame label={label}>
+    <PickerFrame label={label} printValue={current ? displayDate(current) : "All"}>
       <abos-dropdown variant="filter" data-variant="filter">
         <select className="moab-b-select" aria-label={label} value={current} disabled={!change || pending} onChange={(e) => change({ filters: { [props.dataset]: { [props.field]: e.target.value } } })}>
           <option value="">All</option>
@@ -409,7 +399,8 @@ function Table({ props }) {
   const ordered = sortRows(rows, columns.find((c) => c.field === sort.name)?.spec, sort.direction);
   const pages = Math.max(1, Math.ceil(ordered.length / TABLE_PAGE));
   const at = Math.min(page, pages - 1);
-  const shown = ordered.slice(at * TABLE_PAGE, (at + 1) * TABLE_PAGE);
+  const printing = useContext(PrintingContext);
+  const shown = printing ? ordered : ordered.slice(at * TABLE_PAGE, (at + 1) * TABLE_PAGE);
   const sums = dataset ? totals(dataset, columns) : {};
   const maxes = {};
   for (const c of columns) if (c.kind === "bar" && numeric(c.spec)) maxes[c.field] = rows.reduce((m, r) => { const v = Number(r[c.field]); return Number.isFinite(v) && v > m ? v : m; }, 0);

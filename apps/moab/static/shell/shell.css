@@ -677,16 +677,21 @@ body.help-open { overflow:hidden; }
 #dashboard-component-form label { display:grid; gap:.25rem; }
 #dashboard-inspector .src svg { width:24px; height:24px; flex:none; }
 
+.moab-b-print-value { display: none; }
+
 @media print {
   body:has(#main.analytics-page) > :not(.app-frame),
   .app-frame:has(> .analytics-page) > :not(.analytics-page),
   .analytics-page > :not([data-shell-section]),
   .analytics-page > [data-shell-section] > :not(#analytics-results),
   #analytics-results :is(.response-actions, .interp-fix, form, input, select, textarea,
-    .board-pager, .moab-b-pager, .moab-b-head-probe, .moab-b-filterbar,
-    button:not(.moab-b-pick, .moab-b-sort)) {
+    .board-pager, .moab-b-pager, .moab-b-head-probe,
+    button:not(.moab-b-pick, .moab-b-sort, .moab-b-chip)),
+  #analytics-results .moab-b-picker > :not(.moab-b-picker-label, .moab-b-print-value),
+  #analytics-results .moab-b-chip > span {
     display: none;
   }
+  #analytics-results .moab-b-print-value { display: inline; }
   body:has(#main.analytics-page),
   .app-frame:has(> .analytics-page),
   .app-frame > #main.analytics-page,

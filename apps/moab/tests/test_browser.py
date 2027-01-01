@@ -104,6 +104,82 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     question.press("Enter")
                     expect(page.locator("#thread article").last.locator(".interp-head .meta")).to_have_text(expected)
 
+    def test_analytics_print_includes_all_table_rows_and_applied_filters(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from apps.moab.components.validate import manifest_for
+
+        world = World()
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        payload = {
+            "lang": "\n".join([
+                "root = Dashboard([filters, section])",
+                "filters = FilterBar([period, dates, branch])",
+                'period = PeriodPicker("repos", "created")',
+                'dates = DateRangeFilter("repos", "updated", "Updated")',
+                'branch = SelectFilter("repos", "branch", "Branch")',
+                'section = Section("GitHub", [row])',
+                'row = Row([card])',
+                'card = Card("Repositories", [table], "full")',
+                'table = Table("repos", [name])',
+                'name = Column("name", "Repository")',
+            ]),
+            "manifest": manifest_for(None, surface="integration"),
+            "datasets": {"repos": {
+                "fields": [{"name": "name", "type": "text"}, {"name": "branch", "type": "text"}],
+                "rows": [{"name": f"repo-{i:02}", "branch": "main"} for i in range(17)],
+                "total": 17,
+                "source": {"mode": "live", "state": "ok", "outcome": "matched"},
+            }},
+            "controls": {"params": {
+                "period": {"repos": "month"},
+                "range": {"repos": {"from": "2026-12-01", "to": "2026-12-31"}},
+                "filters": {"repos": {"branch": "main"}},
+                "select": {"repos": {"status": "Active"}},
+            }},
+        }
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page(locale="en-US")
+            page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+            page.goto(f"{self.live_server_url}/monitor/analytics/")
+            page.wait_for_function("window.MoabCanvas !== undefined")
+            page.evaluate("""payload => {
+                const mount = document.createElement("div");
+                document.querySelector("#thread").append(mount);
+                window.MoabCanvas.mount(mount, payload, { rerun: async () => payload });
+                window.print = () => window.dispatchEvent(new Event("beforeprint"));
+            }""", payload)
+
+            rows = page.locator("#thread .moab-b-table tbody tr")
+            expect(rows).to_have_count(10)
+            page.get_by_role("navigation", name="Table pages").get_by_role("button", name="Next").click()
+            expect(rows).to_have_count(7)
+            expect(rows.first).to_have_text("repo-10")
+            page.get_by_role("button", name="Print to PDF", exact=True).click()
+            page.emulate_media(media="print")
+
+            expect(rows).to_have_count(17)
+            expect(rows.first).to_have_text("repo-00")
+            expect(rows.last).to_have_text("repo-16")
+            filters = page.get_by_role("toolbar", name="Board filters")
+            for label, value in (
+                ("Period", "Month"), ("Branch", "main"), ("Updated", "From Dec 1, 2026 To Dec 31, 2026"),
+            ):
+                printed = filters.get_by_role("group", name=label).locator(".moab-b-print-value")
+                expect(printed).to_be_visible()
+                expect(printed).to_have_text(value)
+            expect(page.get_by_text("status: Active")).to_be_visible()
+            for selector in (".analytics-heading", ".shell-crumbs", "#dock", ".moab-b-pager"):
+                expect(page.locator(selector)).to_be_hidden()
+
+            page.evaluate('window.dispatchEvent(new Event("afterprint"))')
+            page.emulate_media(media="screen")
+            expect(rows).to_have_count(7)
+            expect(rows.first).to_have_text("repo-10")
+
     def test_owner_saves_the_current_analytics_board_as_a_template(self):
         from playwright.sync_api import expect, sync_playwright
 

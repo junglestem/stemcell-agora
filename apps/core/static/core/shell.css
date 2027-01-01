@@ -1118,7 +1118,7 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   min-height: 40px;
   padding: 0 16px;
   border: 1px solid var(--field-line);
-  border-radius: var(--radius-round);
+  border-radius: var(--radius-chip);
   background: var(--panel);
   color: var(--text);
   white-space: nowrap;

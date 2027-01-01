@@ -22,14 +22,13 @@ from apps.moab.boards.models import Pin, UserPreference
 from apps.moab.components import descriptors
 from apps.moab.composer_client import Completion
 from apps.moab.integrations.query import Query
-from apps.moab.models import QueryHistory, QueryPlan, SelectedContext
+from apps.moab.models import QueryHistory, QueryPlan
 from apps.moab.read_models import staged, websites
 from apps.moab.tests.test_ask_158 import HOST, _qbo_record, _stage
 from apps.tenancy import services as tenancy
 from config.testkit import World, member
 
 ASK = "/monitor/analytics/ask/query"
-CLEAR = "/monitor/analytics/ask/clear"
 CONTEXT = "/monitor/analytics/context"
 POLICY = "/monitor/analytics/smart-board-policy"
 
@@ -197,6 +196,57 @@ class QuerySnapshotTests(TestCase):
         self.assertEqual(Pin.objects.get(pk=pin.pk).spec, pin.spec)
         composer.assert_not_called()
 
+    def test_finance_follow_ups_use_the_requested_window(self):
+        clock = datetime(2027, 1, 1, tzinfo=dt_timezone.utc)
+        with patch.object(timezone, "now", return_value=clock):
+            _stage("quickbooks", [
+                _qbo_record("purchase", f"purchase:{month}", {
+                    "TxnDate": f"2026-{month:02d}-15",
+                    "CurrencyRef": {"value": "USD"},
+                    "Line": [{"Amount": 10, "Description": "Office supplies"}] * count,
+                }, {"account": "live"})
+                for month, count in ((1, 700), (12, 17))
+            ], {"account": ["live"]})
+
+        def finances(question, first, last, *, previous=None, calls=None):
+            body = {"question": question, "integration": "quickbooks"}
+            if previous:
+                body["steer"] = {"answer": previous["feedback_token"]}
+            reply = {
+                "queries": [{
+                    "id": "profit", "entity": "profit_line", "select": ["date", "amount"],
+                    "where": [
+                        {"field": "date", "op": "gte", "value": first},
+                        {"field": "date", "op": "lte", "value": last},
+                    ],
+                }],
+                "lang": (
+                    'root = Dashboard([section])\n'
+                    'section = Section("Finances", [row])\n'
+                    'row = Row([card])\n'
+                    'card = Card("Profit lines", [table], "full")\n'
+                    'table = Table("profit", [date, amount])\n'
+                    'date = Column("date", "Date")\n'
+                    'amount = Column("amount", "Amount")'
+                ),
+            }
+            return self._post(body, reply, clock=clock, calls=calls)
+
+        trailing, calls = finances("Show finances", "2026-11-01", "2026-12-31")
+        year, _ = finances(
+            "Show finances for year of 2026", "2026-01-01", "2026-12-31", previous=trailing, calls=calls,
+        )
+        december, _ = finances(
+            "Show finances for December 2026", "2026-12-01", "2026-12-31", previous=year, calls=calls,
+        )
+        year_again, _ = finances(
+            "Show finances for year of 2026", "2026-01-01", "2026-12-31", previous=december, calls=calls,
+        )
+        self.assertEqual(year["datasets"]["profit"]["total"], 717)
+        self.assertEqual(december["datasets"]["profit"]["total"], 17)
+        self.assertEqual(year_again["datasets"], year["datasets"])
+        self.assertEqual(len(calls), 3)
+
     def test_unversioned_quickbooks_show_expenses_plan_recompiles(self):
         _stage("quickbooks", [
             _qbo_record("purchase", "purchase:expenses", {
@@ -274,14 +324,6 @@ class QuerySnapshotTests(TestCase):
             CONTEXT, {"sources": ["github"]}, content_type="application/json", HTTP_HOST=HOST,
         )
         self.assertEqual(context.status_code, 200, context.content)
-        saved_context = list(SelectedContext.objects.values())
-        cleared = self.client.post(
-            CLEAR, {"answer": first["feedback_token"], "interaction": "board-572"},
-            content_type="application/json", HTTP_HOST=HOST,
-        )
-        self.assertEqual(cleared.status_code, 200, cleared.content)
-        self.assertEqual(cleared.json(), {"cleared": True})
-        self.assertEqual(list(SelectedContext.objects.values()), saved_context)
         third, calls = self._post(body, self._github_board("compile 3"), calls=calls)
         self.assertEqual(len(calls), 1)
         self.assertEqual(third["datasets"]["repos"]["rows"], [{"name": "renamed-agora"}])

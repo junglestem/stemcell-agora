@@ -17,7 +17,7 @@ from ..scope import Scope
 from .contract import ShapeDrift, sample_problems, staged_problems
 from .schema import Entity, Field, Relationship, Schema
 
-__all__ = ["DOCUMENT", "Entity", "EntityRead", "Field", "INTEGRATION", "Integration", "Reader", "Relationship", "Schema", "ShapeDrift", "SourceProvider", "available", "catalog", "check_example", "generate", "get", "keys_of", "max_queries", "payload", "readable", "register", "register_provider", "reopen", "rerun", "sample_problems", "selection_cap", "staged_problems", "steer", "unregister"]  # the schema vocabulary is part of the seam: an adapter declares its schema with these
+__all__ = ["DOCUMENT", "Entity", "EntityRead", "Field", "INTEGRATION", "Integration", "Reader", "Relationship", "Schema", "ShapeDrift", "SourceProvider", "available", "catalog", "check_example", "generate", "get", "keys_of", "max_queries", "payload", "readable", "register", "register_provider", "reopen", "rerun", "sample_problems", "selection_cap", "staged_problems", "unregister"]  # the schema vocabulary is part of the seam: an adapter declares its schema with these
 
 
 @dataclass(frozen=True)
@@ -186,15 +186,6 @@ def rerun(key: str, raw_queries, lang: str, summary: str, params, scope: Scope, 
     from . import generation as generation_module
 
     return generation_module.rerun(key, raw_queries, lang, summary, params, scope, layout=layout, board=board)
-
-
-def steer(utterance: str, key: str, raw_queries, lang: str, summary: str, params: dict, layout: list, scope: Scope):
-    """What a person said in the conversation, read as an edit to the board in front of them (#362, WS10): the board's state (choices, picks, layout) changes and the board is drawn again in place.
-    One model call turns the words into edits the board's own description bounds; everything else is the re-run path (no query, no rebuild). Returns a `Steered`: `not_for_board` when the message
-    is a question (nothing changed), `read` for "what is filtered?", `steered` with the generation to draw and the state to keep, or `refused` with the reason. Nothing is written."""
-    from . import steering as steer_module
-
-    return steer_module.steer(utterance, key, raw_queries, lang, summary, params, layout, scope)
 
 
 def max_queries(sources: int = 1) -> int:

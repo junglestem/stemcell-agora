@@ -856,16 +856,6 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             table_wrap = answer.locator(".moab-table-wrap")
             expect(table_wrap.get_by_role("cell", name="Value 7")).to_be_visible()
 
-            for instruction in ("Remove the table.", "Restore the layout."):
-                page.route("**/ask/query", lambda route: route.fulfill(json={
-                    "steer": {"status": "refused", "reply": "I could not make that change."},
-                }), times=1)
-                with page.expect_request("**/ask/query") as request:
-                    question.fill(instruction)
-                    question.press("Enter")
-                self.assertEqual(request.value.post_data_json["steer"]["answer"], "test-board-token")
-                expect(page.locator("#thread article.steer").last).to_have_text("I could not make that change.")
-                expect(table_wrap.get_by_role("cell", name="Value 7")).to_be_visible()
             scroll_width, client_width = page.evaluate("""() => {
                 const root = document.documentElement;
                 return [root.scrollWidth, root.clientWidth];
@@ -932,12 +922,23 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             chip = page.locator("#context-tiles .ctx-label")
             result = page.locator("#pinned-result")
 
+            page.evaluate("""() => {
+                const mount = window.MoabCanvas.mount;
+                window.MoabCanvas.mount = (canvas, ...args) => {
+                    if (canvas.closest("#pinned-result")) {
+                        canvas.dataset.contextAtMount = document.querySelector("#context-tiles .ctx-label").textContent;
+                    }
+                    return mount.call(window.MoabCanvas, canvas, ...args);
+                };
+            }""")
+
             def open_pin():
                 page.locator("#open-scope").click()
                 section = scope.locator("#scope-pins")
                 if section.get_attribute("open") is None:
                     section.locator("summary").click()
                 section.get_by_role("button", name="Show VLANs", exact=True).click()
+                expect(result.locator(".board-view")).to_have_attribute("data-context-at-mount", "UniFi")
                 for row in ("Guest VLAN", "Office VLAN"):
                     expect(result.get_by_text(row, exact=True)).to_be_visible()
 
@@ -954,20 +955,19 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             with page.expect_request("**/ask/query") as follow_up:
                 question.press("Enter")
             self.assertEqual(follow_up.value.post_data_json["integration"], "unifi_home")
+            self.assertNotIn("steer", follow_up.value.post_data_json)
             expect(page.get_by_role("heading", name="Follow-up")).to_be_visible()
 
             # Reopening in the same context keeps the source and renders the same rows.
             open_pin()
             expect(chip).to_have_text("UniFi")
 
-            with page.expect_response("**/ask/clear") as cleared:
-                page.locator("#clear-board").click()
-            self.assertTrue(cleared.value.ok)
+            page.locator("#clear-board").click()
             expect(result).to_be_hidden()
             expect(page.locator("#thread .msg")).to_have_count(0)
             expect(chip).to_have_text("UniFi")
             browser.close()
-        self.assertEqual(boards.board_state(owner, pin.spec_key), ({}, []))
+        self.assertEqual(boards.board_state(owner, pin.spec_key), ({"site": "office"}, []))
         self.assertEqual(read(owner), ["unifi_home"])
 
     def test_chat_board_is_its_natural_height_and_fullscreen_still_pages(self):

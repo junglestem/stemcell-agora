@@ -479,7 +479,7 @@ def _laid_out(lang: str, layout, raw_queries, target, scope: Scope) -> tuple[str
     return edited.lang, list(layout), ""
 
 
-def rerun(key, raw_queries, lang: str, summary: str, params, scope: Scope, *, layout=None, strict: bool = False, board: bool = False) -> tuple[Generation, dict]:
+def rerun(key, raw_queries, lang: str, summary: str, params, scope: Scope, *, layout=None, board: bool = False) -> tuple[Generation, dict]:
     """A saved view re-run with the viewer's control choices (#238). The binding (`raw_queries`, `lang`) is the saved view's and stays the one copy of the query: the choices are PARAMETERS of it.
     A table filter or a SelectFilter adds one equality condition, a period or a date range adds date conditions, a value picked in a widget (a bar, a slice, a ranking row) adds one equality
     condition on its category (#362, WS9): the condition lands on the query it names AND on every other query of the board over the same entity, so a choice narrows every widget, which is what
@@ -489,8 +489,8 @@ def rerun(key, raw_queries, lang: str, summary: str, params, scope: Scope, *, la
     is not one the view's controls offer).
 
     `layout` (#362, WS10) is the viewer's own edits to the board's layout, ops over the saved Lang (`registry.layout`), applied before the controls: a card they removed is not drawn and a pick in it
-    is dropped with it. A layout that no longer passes the board's gate is, with `strict`, a refusal (a change is being made: say why) and otherwise left off, the board drawn as it was saved
-    with `layout_note` saying so (a saved layout must never keep a board from opening)."""
+    is dropped with it. A layout that no longer passes validation is left off, and the board is drawn as saved
+    with a `layout_note` explaining why."""
     selected = _selected(key, scope)
     if selected is None:
         return refuse(None, "That integration is not available to you.", outcome="unavailable"), {}
@@ -502,8 +502,6 @@ def rerun(key, raw_queries, lang: str, summary: str, params, scope: Scope, *, la
         lang, graduated = _as_board(lang, raw_queries, target, scope)
     saved = lang  # the layout edits are ops over the board as drawn (a graduated pin's board form included)
     lang, ops, why = _laid_out(lang, layout, raw_queries, target, scope)
-    if why and strict:
-        return refuse(selected[0], "That layout change is not one this board takes: " + why, integrations=selected), {}
     if ops:
         params = registry.controls.without_gone_picks(lang, params)
     applied = registry.apply_controls(lang, params)

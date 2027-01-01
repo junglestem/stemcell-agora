@@ -480,10 +480,7 @@ class AnalyticsSectionCacheBrowserTests(StaticLiveServerTestCase, RealCommitTest
             expect(page.locator("#board-view")).to_be_hidden()
             self.assertFalse(page.locator("#dock").evaluate("el => el.hasAttribute('inert')"))
             self.assertIsNone(page.query_selector("#board-view pre.board-held"))
-            with page.expect_response(lambda response: "/monitor/analytics/ask/clear" in response.url and response.request.method == "POST") as cleared:
-                page.locator("#clear-board").click()
-            self.assertEqual(cleared.value.status, 200, cleared.value.text())
-            self.assertEqual(posted(cleared.value.request).get("interaction"), interaction)
+            page.locator("#clear-board").click()
             expect(period).to_have_count(0)
             expect(page.locator("#board-view")).to_be_hidden()
             self.assertIsNone(page.query_selector("#board-view pre.board-held"))

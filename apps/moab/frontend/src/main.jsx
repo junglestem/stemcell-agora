@@ -155,7 +155,7 @@ function Canvas({ payload: first, onCheckNow, onRerun, onAdopt, onAccepted, poll
             </PrintingContext.Provider>
             {payload.board_state && (payload.board_state.layout.length || payload.board_state.note) ? (
               <p className="moab-b-layout" role="status">
-                {payload.board_state.layout.length ? `Layout changed from the original: ${payload.board_state.layout.join("; ")}. Say “reset the layout” to put it back.` : ""}
+                {payload.board_state.layout.length ? `Layout changed from the original: ${payload.board_state.layout.join("; ")}.` : ""}
                 {payload.board_state.note ? ` ${payload.board_state.note}` : ""}
               </p>
             ) : null}
@@ -179,7 +179,7 @@ window.MoabCanvas = {
     // key forces a fresh island per composition (views are ephemeral).
     root.render(<Canvas key={Date.now()} payload={payload} mountNode={el} onCheckNow={handlers.checkNow} onRerun={handlers.rerun || null} poll={handlers.poll} onAdopt={onAdopt} onAccepted={handlers.accepted || null} />);
   },
-  // The conversation changed this board's state (#362, WS10): draw the fresh board in the island that is already there. False when the island is gone (the board was erased).
+  // Shared pins refresh in the mounted island. Return false when the island is gone.
   adopt(el, payload) {
     const adopt = adopters.get(el);
     if (adopt) adopt(payload);

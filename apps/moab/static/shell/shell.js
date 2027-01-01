@@ -45,10 +45,10 @@
   let historyPosition = null, draft = "";
   let epoch = 0;  // bumped when the board is cleared (erase), so a reply still in flight does not land in the emptied screen
 
-  async function post(url, body, keepalive) {
+  async function post(url, body, keepalive = false) {
     const response = await fetch(url, {
       method: "POST", headers: { "Content-Type": "application/json", "X-CSRFToken": csrf }, body: JSON.stringify(body),
-      keepalive: Boolean(keepalive),
+      keepalive,
     });
     return { ok: response.ok, status: response.status, data: await response.json().catch(() => ({})) };
   }
@@ -88,7 +88,6 @@
   }
 
   const boardWrites = new Set();
-  let clearing = null;
 
   async function writeBoard(url, body) {
     const pending = post(url, body);
@@ -175,7 +174,7 @@
       const island = driver.parentElement;
       const editing = Boolean(island && island.contains(document.activeElement));
       const catchUp = event.detail.triggeringEvent?.type === "abos:refocus";
-      const busy = boardWrites.size || clearing || editing;
+      const busy = boardWrites.size || editing;
       const tick = stopped || (busy && !catchUp) ? null : refresh(catchUp);
       accept = tick ? (busy ? () => {} : tick.accept) : null;
       if (tick) {
@@ -189,7 +188,7 @@
       accept = null;
       const { xhr, successful } = event.detail;
       if (xhr.status === 403) stopped = true;
-      if (!apply || !xhr.status || boardWrites.size || clearing) return;
+      if (!apply || !xhr.status || boardWrites.size) return;
       let data;
       try { data = JSON.parse(xhr.responseText); } catch { data = null; }
       if (data?.state === "running") return;
@@ -571,7 +570,6 @@
         activateStage(null);
         draw(canvas, payload);
       });
-      onBoard = null;
       if (payload.provenance) answerActions(payload, a, asked);
       return;
     }
@@ -603,9 +601,6 @@
       else activateStage(null);
       draw(canvas, payload);
     });
-    // The board on screen is the one the viewer's next words may steer (#362, WS10): the newest answer decides, so a question asked after it is about that answer, not about a board further up.
-    const steerable = payload.shape === "board" && !payload.board && window.MoabCanvas.adopt ? bindingFor(payload) : null;
-    onBoard = steerable ? { canvas, binding: steerable } : null;
     answerActions(payload, a, asked);
   }
 
@@ -638,23 +633,7 @@
     (actions || article).appendChild(button);
   }
 
-  // The board whose state the conversation can drive (#362, WS10): the newest answer, when it is a board the viewer can re-run (a signed-in viewer's answer or pin). Words said while it is on screen
-  // travel with its binding (the server's own handle for it, never a query); the server reads them as an instruction to the board, and a message that is not one is answered as any question is.
-  let onBoard = null;
   let contextEpoch = 0;
-
-  // The reply to words that steered the board: its own sentence in the flow (composed by the server from the edits it accepted), and, when the state changed, the fresh board drawn in place.
-  function steered(data, slot) {
-    const { status, reply } = data.steer;
-    const note = el("article", "msg a steer");
-    note.setAttribute("role", "status");
-    note.append(el("p", "", reply || ""));
-    updateThread(() => slot.replaceWith(note));
-    if (status === "steered" && onBoard) {
-      window.MoabCanvas.adopt(onBoard.canvas, data);
-      writeHeld(onBoard.canvas, data, true);
-    }
-  }
 
   // The asking user's zone. Absolute windows ("today", "since this morning") are computed in it and stored in UTC.
   function localZone() {
@@ -676,10 +655,9 @@
 
   // Network and parse failures take the same path as an HTTP error: the pending bubble is replaced, never left spinning.
   async function ask(text, correction = {}) {
+    if (runningSubmissions) return;
     const mine = epoch;
     const askedContext = contextEpoch;
-    if (clearing) await clearing;
-    if (runningSubmissions || mine !== epoch || askedContext !== contextEpoch) return;
     // closePin drops the board on screen. An applied template stays applied until clear, another view, or a source change.
     const appliedId = pinnedResult?.dataset.template || "";
     closePin();
@@ -696,12 +674,10 @@
     question(text, false, sources.map(nameOf).join(" + "));
     const slot = add(el("div", "msg pending", helping ? "Finding help…" : sources.length ? "Generating…" : "Composing…"));
     const help = helping ? { selection: picked(), recent: window.MoabTraining ? window.MoabTraining.recent() : [] } : {};  // what the help answer is drawn from: the sources on, and the board's recent answers (signed handles)
-    const steer = !helping && onBoard && !Object.keys(correction).length ? { steer: onBoard.binding } : {};  // a board is on screen: these words may be an instruction to it
     // A template still applied constrains this generation to its layout. Help is not a data question, so it does not send the template.
     const applied = !helping && appliedId ? { template: appliedId } : {};
     let result = null;
-    const send = steer.steer ? writeBoard : post;
-    try { result = await submitQuery(send, form.dataset.url, { question: text, timezone: localZone(), interaction: interaction(), ...scope, ...help, ...steer, ...applied, ...(helping ? {} : correction) }, () => updateThread(() => slot.remove())); } catch (e) { /* fetch rejected: offline, aborted */ }
+    try { result = await submitQuery(post, form.dataset.url, { question: text, timezone: localZone(), interaction: interaction(), ...scope, ...help, ...applied, ...(helping ? {} : correction) }, () => updateThread(() => slot.remove())); } catch (e) { /* fetch rejected: offline, aborted */ }
     if (mine !== epoch) return;  // the board was erased: its chalk is already silenced
     if (askedContext !== contextEpoch) {
       updateThread(() => slot.remove());
@@ -717,7 +693,6 @@
       updateThread(() => slot.replaceWith(notice));
       return;
     }
-    if (result?.ok && data?.steer) { steered(data, slot); return; }
     if (result?.ok && data && !result.data.error
         && (data.lang || data.board || data.needs_selection?.length || window.MoabCanvas.isEmptyAnswer(data))) {
       answer(data, slot, text);
@@ -827,11 +802,11 @@
         return false;
       }
       if (!open.current()) return null;
+      if (Array.isArray(payload.sources)) window.MoabSelection?.selectSources(payload.sources);
       if (open.held) {
         closePin({ keepEpoch: true });
         show();
       }
-      if (Array.isArray(payload.sources)) window.MoabSelection?.selectSources(payload.sources);
       window.MoabPins.mark(id, "ok");
       canvas.textContent = "";
       if (payload.shape === "board" && !payload.board) mountStage(canvas, { kiosk: true });
@@ -863,7 +838,7 @@
     frame.show(shown, (canvas) => draw(canvas, shown, { board: true }), "Expanded from the conversation · the answer above is unchanged");
   }
 
-  // Erase clears the conversation and its board state while keeping the selected sources.
+  // Erase resets the response view while keeping the selected sources.
   function clear() {
     // Drop every held copy of this route before the next leave snapshots the zero board.
     document.dispatchEvent(new CustomEvent("abos:section-forget", {
@@ -872,29 +847,16 @@
     // A closed expanded board can leave its payload beside the replacement canvas.
     document.querySelectorAll("#board-view pre.board-held").forEach((node) => node.remove());
     window.MoabRotation?.interrupt?.();
-    const pin = pinnedResult.dataset.pin && readHeld(pinnedResult.querySelector(".board-view"))?.pin?.id;
-    const binding = pin ? { pin } : onBoard?.binding;
     closePin();
-    const clearedEpoch = ++epoch;
+    epoch += 1;
     releaseStages(thread);
     for (const canvas of Array.from(thread.querySelectorAll(".canvas"))) window.MoabCanvas.unmount(canvas);
     for (const message of Array.from(thread.querySelectorAll(".msg"))) message.remove();
     if (welcome && !welcome.parentNode) thread.appendChild(welcome);
-    onBoard = null;  // the board the words could steer is gone with the rest
     boardId = null;  // the next board is a new interaction: whatever the server held open for this one is no longer addressed
     form?.removeAttribute("data-board-interaction");
     say("");
     if (window.MoabTraining) window.MoabTraining.cleared();
-    if (binding) {
-      // Finish writes already on the wire before deleting the board state.
-      clearing = Promise.allSettled(boardWrites)
-        .then(() => post(form.dataset.clear, binding, true))
-        .then((result) => result.ok, () => false)
-        .then((ok) => {
-          clearing = null;
-          if (!ok && epoch === clearedEpoch) say("Could not reset the board's saved state.");
-        });
-    }
   }
 
   async function openTemplate(id, title, source) {
@@ -1105,7 +1067,6 @@
     if (context !== boardContext) {
       boardContext = context;
       contextEpoch += 1;
-      onBoard = null;
     }
     const source = activeSource();
     if (source !== historySource) resetRecall();
@@ -1200,7 +1161,6 @@
     if (catchingUp) driver.setAttribute("data-section-wait", "");
     else window.htmx.trigger(driver, "abos:refocus");
   }
-  let latest = null;
   const overlay = $("board-view");
   const overlayCanvas = $("board-view-canvas");
   const heldNodes = [
@@ -1217,9 +1177,6 @@
     const expanded = canvas.id === "board-view-canvas" && !payload.board;
     draw(canvas, payload, { board: expanded, catchUp: true });
     rebindAnswer(canvas, payload);
-    const binding = payload.shape === "board" && !payload.board && thread.contains(canvas) ? bindingFor(payload) : null;
-    if (binding) latest = { canvas, binding };
   }
-  onBoard = latest;
   for (const stage of document.querySelectorAll("#analytics-results .board-stage")) bindStage(stage);
 })();

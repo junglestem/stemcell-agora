@@ -6,7 +6,6 @@ from django.db import IntegrityError, transaction
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 
 from apps.moab.composer_client import Completion
-from apps.moab.integrations import steering
 from apps.moab.integrations.prompt import ASSIST_DIVIDER
 from apps.moab.tests.test_ask_158 import _assert_provider_reading_order
 from apps.moab.models import QueryPlan, SelectedPolicyVersion
@@ -301,15 +300,6 @@ class SmartBoardTests(TestCase):
             self.assertEqual(answer["shape"], "stack")
             self.assertNotIn("controls", answer)
             self.assertEqual(answer["datasets"]["sales"]["rows"], [{"region": "North", "total": 10}])
-
-
-class ShowDataSteeringTests(SimpleTestCase):
-    def test_a_plain_show_data_is_a_new_question(self):
-        self.assertIn(
-            'A plain request for data such as "Show data" is a new question even when a board is visible. '
-            "Only treat it as an edit when it asks to change a control or the layout of this board.",
-            steering.RULES,
-        )
 
 
 class BoardPageContractTests(SimpleTestCase):

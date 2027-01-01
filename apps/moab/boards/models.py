@@ -67,7 +67,7 @@ class SavedBoardState(models.Model):
 
       params  the choices on the board's controls and picks, exactly the parameters `/rerun` takes: {period, range, filters, select} (a window, a hidden series or a grouping belong to
               other controls and ride along if the browser sent them). The browser holds and sends them; the server applies them only where the board offers them
-      layout  the edits the conversation made to the board's layout: ops over the saved Lang (`apps.registry.layout`), replayed in order each render. Only a validated steer writes them
+      layout  legacy layout edits, replayed in order over the saved Lang when rendering the view
 
     It holds no query, no row and no value: the saved view stays the one copy of the query, and the staged rows are read when the board renders. An answer never pinned leaves a row too (the
     state of the conversation's board), so the oldest unpinned ones are pruned (`services.save_board_state`); a pinned board's state is never pruned."""

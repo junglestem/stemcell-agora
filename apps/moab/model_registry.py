@@ -301,7 +301,8 @@ def add_model(*, actor, node, model_id):
     if chosen is None:
         raise ModelRegistryError("Choose a model from the list.")
     alias = settings.AGORA_DB_ALIAS
-    with configure_write(alias) as cursor:
+
+    def write(cursor):
         cursor.execute("LOCK TABLE public.composer_model IN SHARE ROW EXCLUSIVE MODE")
         cursor.execute("SELECT light_fill, light_ink, dark_fill, dark_ink FROM public.composer_model")
         pair = assign_pair(cursor.fetchall())
@@ -319,6 +320,8 @@ def add_model(*, actor, node, model_id):
             "composer_model.add", actor=actor, tenant=node.tenant, node=node,
             after={"model": chosen["id"], "label": chosen["label"]},
         )
+
+    configure_write(alias, write, subject=f"Adding {chosen['label']} to Composer Models")
     return chosen["id"]
 
 
@@ -332,7 +335,8 @@ def remove_model(*, actor, node, model_id):
     _owner(actor, node)
     model_id = model_id.strip() if isinstance(model_id, str) else ""
     alias = settings.AGORA_DB_ALIAS
-    with configure_write(alias) as cursor:
+
+    def write(cursor):
         # EXCLUSIVE blocks SELECT FOR UPDATE. SHARE ROW EXCLUSIVE does not:
         # a manual save takes ROW SHARE, and that lock must wait until this
         # count and delete commit, or it can select a model that just left.
@@ -352,7 +356,9 @@ def remove_model(*, actor, node, model_id):
             "composer_model.remove", actor=actor, tenant=node.tenant, node=node,
             before={"model": model_id, "label": row[0]},
         )
-    return [model_id, *row]
+        return [model_id, *row]
+
+    return configure_write(alias, write, subject=f"Removing {model_id} from Composer Models")
 
 
 def restore_model(*, actor, node, registration):
@@ -364,7 +370,8 @@ def restore_model(*, actor, node, registration):
     _owner(actor, node)
     model_id, label, *pair = registration
     alias = settings.AGORA_DB_ALIAS
-    with configure_write(alias) as cursor:
+
+    def write(cursor):
         cursor.execute("LOCK TABLE public.composer_model IN SHARE ROW EXCLUSIVE MODE")
         cursor.execute("SELECT light_fill, light_ink, dark_fill, dark_ink FROM public.composer_model")
         if tuple(pair) in cursor.fetchall():
@@ -381,3 +388,5 @@ def restore_model(*, actor, node, registration):
             "composer_model.restore", actor=actor, tenant=node.tenant, node=node,
             after={"model": model_id, "label": label},
         )
+
+    configure_write(alias, write, subject=f"Restoring {label} to Composer Models")

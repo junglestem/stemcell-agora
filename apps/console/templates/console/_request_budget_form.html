@@ -5,5 +5,5 @@
   <label>Request budget (per minute)
     <input id="request-budget-{{ row.key }}" type="number" name="request_budget" min="1" max="1000000" step="1" required value="{{ row.request_budget }}">
   </label>
-  <p class="errorlist" id="request-budget-error-{{ row.key }}" role="alert" hidden></p>
+  <div id="request-budget-error-{{ row.key }}" hidden></div>
 </form>

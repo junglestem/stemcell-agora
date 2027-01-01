@@ -1596,7 +1596,7 @@ def partner_integration_detail(request, key):
         except (PartnerError, VaultError, ConfigureWriteBusy) as exc:
             busy = isinstance(exc, ConfigureWriteBusy)
             if action == "reveal":
-                return JsonResponse({"error": str(exc)}, status=400)
+                return JsonResponse({"error": str(exc), **({"busy": True} if busy else {})}, status=400)
             error = str(exc)
         else:
             if action == "reveal":

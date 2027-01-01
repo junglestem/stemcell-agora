@@ -1,1 +1,1 @@
-<p id="cadence-error-{{ cadence_key }}" class="errorlist" role="alert"{% if not error %} hidden{% endif %}>{{ error }}</p>
+<div id="cadence-error-{{ cadence_key }}"{% if not error %} hidden{% endif %}>{% if error %}{% include "core/callout.html" with tone="negative" body=error live="alert" only %}{% endif %}</div>

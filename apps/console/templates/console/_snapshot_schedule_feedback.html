@@ -1,3 +1,7 @@
-<p id="snapshot-schedule-feedback" {% if out_of_band %}hx-swap-oob="outerHTML" {% endif %}{% if snapshot_error %}class="errorlist" role="alert"{% else %}role="status"{% endif %}>
-  {% if snapshot_error %}{{ snapshot_error }}{% elif out_of_band %}Snapshot schedule updated.{% endif %}
-</p>
+<div id="snapshot-schedule-feedback"{% if out_of_band %} hx-swap-oob="outerHTML"{% endif %}>
+  {% if snapshot_error %}
+    {% include "core/callout.html" with tone="negative" body=snapshot_error live="alert" only %}
+  {% else %}
+    <div role="status">{% if out_of_band %}Snapshot schedule updated.{% endif %}</div>
+  {% endif %}
+</div>

@@ -82,7 +82,7 @@
   {% include "core/callout.html" with tone="info" headline="Information" body="Use information to explain what is happening or what to expect." action_url="#actions" action_label="View actions" only %}
   {% include "core/callout.html" with tone="positive" headline="Success" body="Use positive for work that completed successfully." only %}
   {% include "core/callout.html" with tone="warning" headline="Warning" body="Use warning when something needs attention before it becomes a problem." only %}
-  {% include "core/callout.html" with tone="negative" headline="Failure" body="Use negative when an operation failed or a service is broken." only %}
+  {% include "core/callout.html" with tone="negative" headline="Failure" body="Use a negative callout for a failed operation. For a failed save, name the change, say it was not saved, explain why, and give a concrete next step." live="alert" only %}
   {% include "core/callout.html" with tone="neutral" headline="Context" body="Use neutral for background context without a verdict." only %}
   {% include "core/callout.html" with tone="prominent" headline="Important notice" body="Use prominent when a notice needs emphasis without implying success or failure." only %}
 </section>

@@ -6,5 +6,5 @@
   {% with switch_id="failure-backoff-"|add:row.key %}
     {% include "core/switch.html" with id=switch_id label="Failure backoff" checked=row.failure_backoff type="submit" only %}
   {% endwith %}
-  <p class="errorlist" id="failure-backoff-error-{{ row.key }}" role="alert"{% if not error %} hidden{% endif %}>{{ error }}</p>
+  <div id="failure-backoff-error-{{ row.key }}"{% if not error %} hidden{% endif %}>{% if error %}{% include "core/callout.html" with tone="negative" body=error live="alert" only %}{% endif %}</div>
 </form>

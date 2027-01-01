@@ -2,7 +2,7 @@
 from contextlib import contextmanager
 from io import StringIO
 from os import environ
-from time import monotonic
+from time import monotonic, sleep
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
@@ -23,7 +23,7 @@ def locked_row(query):
         with holder.cursor() as cursor:
             cursor.execute(query)
             assert cursor.fetchone() is not None
-        yield
+        yield holder
     finally:
         holder.close()
 
@@ -43,12 +43,16 @@ class ConfigureContentionTests(RealCommitTestCase):
         with connection.cursor() as cursor:
             cursor.execute("RESET statement_timeout")
 
-    def post_while_locked(self, query, url, data, *, status=400, **headers):
-        with locked_row(query):
+    def post_while_locked(self, query, url, data, *, subject, status=400, **headers):
+        with locked_row(query), patch("apps.core.configure_writes.sleep", wraps=sleep) as pause:
             started = monotonic()
             result = self.client.post(url, data, **headers)
             self.assertLess(monotonic() - started, 6)
-            self.assertContains(result, "The settings are busy. Try saving again", status_code=status)
+        pause.assert_called_once()
+        self.assertContains(result, f"{subject} was not saved.", status_code=status)
+        self.assertContains(result, "The collector may still be writing integration state", status_code=status)
+        self.assertContains(result, "Wait 5 seconds, then submit the change again.", status_code=status)
+        self.assertContains(result, 'class="callout callout--negative" role="alert"', status_code=status)
 
     @patch.dict(environ, {KEY_ENV: Fernet.generate_key().decode()})
     def test_enable_retries_after_a_run_order_row_unlocks(self):
@@ -62,7 +66,7 @@ class ConfigureContentionTests(RealCommitTestCase):
         headers = {"HTTP_X_SHELL_DETAIL": "true"}
         self.post_while_locked(
             "SELECT integration_key FROM collector_integration WHERE integration_key = 'github' FOR NO KEY UPDATE",
-            url, data, **headers,
+            url, data, subject="GoDaddy settings change", **headers,
         )
         with connection.cursor() as cursor:
             cursor.execute("SELECT enabled FROM collector_integration WHERE integration_key = 'godaddy'")
@@ -86,7 +90,7 @@ class ConfigureContentionTests(RealCommitTestCase):
         headers = {"HTTP_HX_REQUEST": "true", "HTTP_X_SHELL_DETAIL": "true"}
         self.post_while_locked(
             "SELECT integration_key FROM collector_state WHERE integration_key = 'godaddy' FOR NO KEY UPDATE",
-            url, data, status=200, **headers,
+            url, data, subject="GoDaddy failure backoff change", status=200, **headers,
         )
         with connection.cursor() as cursor:
             cursor.execute("SELECT failure_backoff FROM collector_integration WHERE integration_key = 'godaddy'")
@@ -109,9 +113,35 @@ class ConfigureContentionTests(RealCommitTestCase):
             "SELECT model_id FROM composer_model WHERE model_id = 'vendor/example' FOR NO KEY UPDATE",
         ):
             with self.subTest(query=query):
-                self.post_while_locked(query, url, data)
+                self.post_while_locked(query, url, data, subject="Removing vendor/example from Composer Models")
                 self.assertNotIn("composer_model_undo", self.client.session)
         self.assertRedirects(self.client.post(url, data), url)
         with connection.cursor() as cursor:
             cursor.execute("SELECT 1 FROM composer_model WHERE model_id = 'vendor/example'")
             self.assertIsNone(cursor.fetchone())
+
+    def test_snapshot_schedule_reports_contention_in_htmx_feedback(self):
+        self.post_while_locked(
+            "SELECT revision FROM collector_snapshot_schedule FOR NO KEY UPDATE",
+            reverse("console:partner_integrations"),
+            {"action": "set_snapshot_schedule", "snapshot_daily": "on", "snapshot_time": "13:37"},
+            subject="The snapshot schedule change", status=200, HTTP_HX_REQUEST="true",
+        )
+
+    def test_automatic_retry_saves_after_the_first_attempt_rolls_back(self):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'godaddy'")
+        with locked_row(
+            "SELECT integration_key FROM collector_integration WHERE integration_key = 'godaddy' FOR NO KEY UPDATE"
+        ) as holder, patch("apps.core.configure_writes.sleep", side_effect=lambda _: holder.rollback()) as pause:
+            started = monotonic()
+            result = self.client.post(
+                reverse("console:partner_integration_detail", args=["godaddy"]),
+                {"action": "disable"}, HTTP_HX_REQUEST="true", HTTP_X_INTEGRATION_LIST="true",
+            )
+            self.assertLess(monotonic() - started, 6)
+        pause.assert_called_once()
+        self.assertNotContains(result, 'class="callout callout--negative" role="alert"')
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT enabled FROM collector_integration WHERE integration_key = 'godaddy'")
+            self.assertEqual(cursor.fetchone(), (False,))

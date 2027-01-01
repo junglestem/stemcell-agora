@@ -18,7 +18,7 @@ from django.shortcuts import redirect, render
 from django.templatetags.static import static
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
-from django.views.decorators.cache import never_cache
+from django.views.decorators.cache import cache_control, never_cache
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 from django.views.decorators.vary import vary_on_headers
@@ -659,7 +659,7 @@ def company_logo_save(request, node_id):
 
 @tenant_scope
 @require_safe
-@never_cache
+@cache_control(private=True, max_age=31536000, immutable=True)
 def tenant_logo_file(request):
     """The deployment tenant's saved PNG. Signed-in only; another tenant's file is never this response."""
     mode = request.GET.get("mode")

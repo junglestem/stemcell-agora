@@ -59,7 +59,9 @@ def _alignment_vendor(alignment):
 class OssieEmitterTests(SimpleTestCase):
     def test_prepared_packs_supply_every_registered_field_description(self):
         demos = {"quickbooks": "quickbooks_demo", "plaid": "plaid_demo"}
-        for key in ossie.prepared_packs():
+        prepared = ossie.prepared_packs()
+        self.assertIn("meta", prepared)
+        for key in prepared:
             compiled = {
                 (entity["name"], field["name"]): field["description"]
                 for entity in loads(emit(key))["datasets"]

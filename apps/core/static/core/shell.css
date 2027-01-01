@@ -439,7 +439,14 @@
   min-width: 0;
   padding: clamp(var(--space-20), 4vw, var(--space-48));
 }
+/* Shell surfaces are independent of the palette’s card and page tokens. */
+:root[data-theme="dark"] .shell-sidebar { --shell-nav-bg: oklch(21% .015 258); }
+:root[data-theme="dark"][data-palette="junglestem"] .shell-sidebar { --shell-nav-bg: #181819; }
+:root[data-theme="dark"][data-palette="signal"] .shell-sidebar { --shell-nav-bg: #1c1814; }
+:root[data-theme="dark"][data-palette="elevation"] .shell-sidebar { --shell-nav-bg: #1a1e26; }
+:root[data-theme="dark"][data-palette="kind"] .shell-sidebar { --shell-nav-bg: #1e1e1c; }
 .shell-sidebar {
+  --shell-nav-bg: #ffffff;
   position: sticky;
   top: 0;
   height: 100dvh;
@@ -447,7 +454,7 @@
   flex-direction: column;
   gap: 12px;
   padding: 12px 0;
-  background: var(--panel);
+  background: var(--shell-nav-bg);
   border-inline-end: 1px solid var(--line);
   z-index: 10;
 }

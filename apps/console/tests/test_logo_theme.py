@@ -572,6 +572,12 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             "kind": "#2a2a26",
             themes.LOGO: core.derive_logo(brand)["light"]["accent"],
         }
+        page_backgrounds = {
+            "junglestem": "rgb(250, 249, 245)",
+            "signal": "rgb(246, 241, 234)",
+            "elevation": "rgb(244, 246, 248)",
+            "kind": "rgb(247, 247, 246)",
+        }
         offered = themes.offer_ids(world.acme.slug, logo_available=True)
         self.assertIn(themes.LOGO, offered)
         self.assertEqual(set(offered), set(accents))
@@ -594,6 +600,8 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             else:
                 expect(page.locator("html")).not_to_have_attribute("data-logo-palette", "1")
             self.assertEqual(worn_accent(page), accents[theme_id], labels[theme_id])
+            expect(page.locator(".shell-sidebar")).to_have_css("background-color", "rgb(255, 255, 255)")
+            expect(page.locator(".app-signed-in")).to_have_css("background-color", page_backgrounds[palette])
 
         def expect_selected(page, theme_id):
             expect(page.locator("#tenant-theme")).to_have_value(theme_id)

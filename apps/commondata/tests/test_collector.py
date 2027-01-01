@@ -1249,6 +1249,34 @@ class SchedulerTests(TestCase):
         dispatch_due(connection, now=self.now, environ={"SQUARE_ACCESS_TOKEN": "square-token-value"}, transport=_Transport(_square_handler))
         self._assert_square_rows_stay_on_their_node(domain, node_id)
 
+    def test_dispatch_logs_rss_at_settlement_boundaries_and_cycle_end(self):
+        def poll(credentials, settings, **kwargs):
+            return Outcome([Record("node_status", "pve", {"name": "pve"})])
+
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = false WHERE integration_key <> 'proxmox'")
+        logs = []
+        self.assertTrue(dispatch_due(
+            connection, now=self.now, environ={}, log=logs.append,
+            registry={"proxmox": SimpleNamespace(poll=poll)},
+        ))
+        readings = [
+            dict(field.split("=", 1) for field in line.split()[1:])
+            for line in logs if line.startswith("collector_memory ")
+        ]
+        self.assertEqual([row["event"] for row in readings], [
+            "settlement_start", "settlement_end", "dispatch_cycle",
+        ])
+        self.assertEqual(readings[0]["run"], readings[1]["run"])
+        self.assertEqual(readings[2]["wake"], self.now.isoformat())
+        for row in readings:
+            self.assertEqual(row["integration"], "proxmox")
+            self.assertEqual(row["records"], "1")
+            self.assertGreater(int(row["pid"]), 0)
+            self.assertGreater(int(row["max_rss_kib"]), 0)
+            if sys.platform == "linux":
+                self.assertGreater(int(row["rss_kib"]), 0)
+
     def test_square_stages_every_returned_row_when_the_binding_is_empty(self):
         node_id, domain = self._enable("square", {}, {"SQUARE_ENVIRONMENT": "sandbox"})
         dispatch_due(connection, now=self.now, environ={"SQUARE_ACCESS_TOKEN": "square-token-value"}, transport=_Transport(_square_handler))

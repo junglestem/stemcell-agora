@@ -1,0 +1,39 @@
+{% url 'console:partner_integration_detail' row.key as setup_url %}
+<form method="post" action="{{ setup_url }}" hx-post="{{ setup_url }}" class="stack"
+      hx-headers='{"X-Integration-List": "true"}' hx-target="#partner-integration-cards"
+      hx-sync="#partner-integration-cards:drop" hx-disabled-elt="find button">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="save">
+  <strong>Enable {{ row.name }}</strong>
+  {% if toggle_error %}<p class="errorlist" role="alert">{{ toggle_error }}</p>{% endif %}
+  <label>Department
+    <select name="department" required>
+      <option value="">Select a department</option>
+      {% for code, name in setup_departments %}
+        <option value="{{ code }}"{% if code == setup_department or not setup_department and code == row.department %} selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  {% for field in row.settings %}
+    <label>{{ field.name }} <input class="code-value" name="{{ field.name }}" value="{{ field.value|default_if_none:'' }}"{% if field.required %} required{% endif %}></label>
+  {% endfor %}
+  {% for name, label in row.qbo_expiries %}
+    <label>{{ label }} <input class="code-value" name="{{ name }}" placeholder="YYYY-MM-DDThh:mm:ssZ" required></label>
+  {% endfor %}
+  {% for credential in row.credentials %}
+    {% if not credential.stored %}
+      <label>{{ credential.label }}
+        {% if credential.multiline %}
+          <textarea class="code-value" name="{{ credential.name }}" spellcheck="false"{% if credential.required and not row.department %} required{% endif %}></textarea>
+        {% else %}
+          <input class="code-value" type="password" name="{{ credential.name }}" autocomplete="new-password"{% if credential.required and not row.department %} required{% endif %}>
+        {% endif %}
+      </label>
+    {% endif %}
+  {% endfor %}
+  <div>
+    <button type="submit">Enable</button>
+    <button type="button" hx-get="{% url 'console:partner_integrations_refresh' %}" hx-target="#partner-integration-cards"
+            hx-sync="#partner-integration-cards:drop">Cancel</button>
+  </div>
+</form>

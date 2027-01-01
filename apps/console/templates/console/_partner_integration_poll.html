@@ -1,4 +1,4 @@
 <div id="partner-integration-poll" hidden{% if poll_oob %} hx-swap-oob="outerHTML"{% endif %}
      hx-get="{% url 'console:partner_integrations_refresh' %}"
-     hx-trigger="every {{ beat_seconds }}s [!document.querySelector('#partner-integration-cards :focus, #partner-integration-cards .is-dragging')], abos:refocus [!document.querySelector('#partner-integration-cards .is-dragging')]"
-     hx-target="#partner-integration-cards" hx-sync="#partner-integration-cards:drop"></div>
+     hx-trigger="every {{ beat_seconds }}s [!document.querySelector('#partner-integration-cards :focus, #partner-integration-cards .is-dragging, [data-integration-setup]')], abos:refocus [!document.querySelector('#partner-integration-cards .is-dragging, [data-integration-setup]')]"
+     hx-target="#partner-integration-cards" hx-sync="#partner-integration-cards:abort"></div>

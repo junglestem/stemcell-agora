@@ -1,0 +1,5 @@
+API version: Graph API v25.0 (collector request version)
+Naming reference: https://developers.facebook.com/docs/graph-api/reference/insights/
+Reference entry point: https://developers.facebook.com/docs/insights/
+Dashboard wording: https://github.com/junglestem/stemcell-agora/issues/840
+Payload evidence: December 31, 2026 staged-current inventory for #788.

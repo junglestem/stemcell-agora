@@ -60,6 +60,7 @@ class OssieEmitterTests(SimpleTestCase):
     def test_prepared_packs_supply_every_registered_field_description(self):
         demos = {"quickbooks": "quickbooks_demo", "plaid": "plaid_demo"}
         prepared = ossie.prepared_packs()
+        self.assertIn("meta", prepared)
         self.assertIn("unifi_home", prepared)
         for key in prepared:
             compiled = {

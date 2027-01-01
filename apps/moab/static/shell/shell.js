@@ -478,17 +478,33 @@
 
   // The interpretation of a generated dashboard (#204): which integration it read, which entities and fields it used, and how it narrowed them, in the schema's own names, so the
   // person can see what the dashboard is made of and correct it. The sentence is the model's reading; the list under it is built by the server from the validated queries.
-  function interpretation(info, asked) {
+  function interpretation(info, datasets, asked) {
     const card = el("section", "interp");
     card.setAttribute("aria-label", "How this was interpreted");
     const head = el("div", "interp-head");
     const used = info.integrations || [info.integration];  // a question over several selected integrations (#285) lists them all; one is the single-integration answer
     const names = used.map((i) => nameOf(i.key, i.display_name));  // the viewer's own name for a source, when they gave one (#289)
     const joined = names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names[0];
-    const files = used.filter((i) => i.kind === "document").map((i) => nameOf(i.key, i.display_name)), feeds = used.filter((i) => i.kind !== "document").map((i) => nameOf(i.key, i.display_name));
+    const staged = [], direct = [], statements = [], files = [];
+    used.forEach((integration, index) => {
+      const name = names[index];
+      if (integration.kind === "document") {
+        files.push(name);
+        return;
+      }
+      const sources = info.queries.filter((q) => (q.integration || info.integration.key) === integration.key)
+        .map((q) => datasets?.[q.id]?.source);
+      if (!sources.length || sources.some((source) => source?.mode !== "source")) staged.push(name);
+      if (sources.some((source) => source?.mode === "source" && source.outcome !== "stated")) direct.push(name);
+      if (sources.some((source) => source?.mode === "source" && source.outcome === "stated")) statements.push(name);
+    });
     const phrase = (xs) => (xs.length > 1 ? xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1] : xs[0]);
-    // Where the data is from, said apart (#321): an integration's staged data, an uploaded file as uploaded, or both.
-    const from = [feeds.length ? "the staged " + phrase(feeds) + " data" : "", files.length ? (files.length > 1 ? "the uploaded files " : "the uploaded file ") + phrase(files) : ""].filter(Boolean).join(" and ");
+    const from = [
+      staged.length && "the staged " + phrase(staged) + " data",
+      direct.length && phrase(direct) + " directly",
+      statements.length && (statements.length === 1 ? "a source statement by " : "source statements by ") + phrase(statements),
+      files.length && (files.length > 1 ? "the uploaded files " : "the uploaded file ") + phrase(files),
+    ].filter(Boolean).join(" and ");
     head.append(el("strong", "", "Using " + joined), el("span", "meta", "read-only, from " + from));
     card.append(head);
     if (info.summary) card.append(el("p", "interp-summary", info.summary));
@@ -559,7 +575,7 @@
       if (payload.provenance) answerActions(payload, a, asked);
       return;
     }
-    if (payload.interpretation) a.append(interpretation(payload.interpretation, asked));
+    if (payload.interpretation) a.append(interpretation(payload.interpretation, payload.datasets, asked));
     a.append(canvas);
     const note = describe(payload);
     if (note) a.append(el("p", "meta", note));

@@ -62,6 +62,48 @@ class AppsOrderPreferenceTests(TestCase):
 @skipUnless(find_spec("playwright"), "Playwright is required for the browser regression")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    def test_answer_header_names_the_served_read_route(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from apps.moab.components.validate import manifest_for
+
+        world = World()
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        payload = {
+            "shape": "stack",
+            "outcome": "matched",
+            "lang": 'root = Stack([table])\ntable = Table("sales", [name])\nname = Column("name", "Name")\n',
+            "manifest": manifest_for(None, surface="integration"),
+            "interpretation": {
+                "integration": {"key": "quickbooks", "display_name": "QuickBooks"},
+                "queries": [{"id": "sales", "entity": "sale", "select": ["name"], "where": [], "order_by": []}],
+            },
+        }
+        cases = [
+            ("In-window sales", "polled", "matched", "", "read-only, from the staged QuickBooks data"),
+            ("Older sales", "source", "matched", "Read from QuickBooks.", "read-only, from QuickBooks directly"),
+            ("Out-of-range sales", "source", "stated", "QuickBooks cannot read that date range.",
+             "read-only, from a source statement by QuickBooks"),
+        ]
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+            page.route("**/ask/query", lambda route: route.fulfill(json=payload))
+            page.goto(f"{self.live_server_url}/monitor/analytics/")
+            question = page.locator("#question")
+            for asked, mode, outcome, statement, expected in cases:
+                with self.subTest(asked=asked):
+                    rows = [] if outcome == "stated" else [{"name": "Sale"}]
+                    payload["datasets"] = {"sales": {
+                        "fields": [{"name": "name", "type": "text"}], "rows": rows, "total": len(rows),
+                        "source": {"mode": mode, "state": "settled", "outcome": outcome, "statement": statement},
+                    }}
+                    question.fill(asked)
+                    question.press("Enter")
+                    expect(page.locator("#thread article").last.locator(".interp-head .meta")).to_have_text(expected)
+
     def test_owner_saves_the_current_analytics_board_as_a_template(self):
         from playwright.sync_api import expect, sync_playwright
 

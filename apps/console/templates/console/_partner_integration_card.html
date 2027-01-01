@@ -19,34 +19,32 @@
     <div class="partner-integration-actions">
       {% with switch_id="enable-"|add:row.key switch_label="Enabled: "|add:row.name %}
         {% if guide_example %}
-          {% include "core/switch.html" with id=switch_id label=switch_label checked=row.enabled only %}
-        {% else %}
-          {% url 'console:partner_integration_detail' row.key as toggle_url %}
-          {% if row.enabled or row.department %}
-          <form method="post" action="{{ toggle_url }}" hx-post="{{ toggle_url }}"
-                hx-headers='{"X-Integration-List": "true"}' hx-target="#partner-integration-cards"
-                hx-sync="#partner-integration-cards:drop" hx-disabled-elt="find button">
-            {% csrf_token %}
-            <input type="hidden" name="action" value="{{ row.enabled|yesno:'disable,save' }}">
-            {% if not row.enabled %}<input type="hidden" name="department" value="{{ row.department }}">{% endif %}
+          {% if row.configured %}
+            {% include "core/switch.html" with id=switch_id label=switch_label checked=row.enabled only %}
           {% else %}
-          <form method="get" action="{{ toggle_url }}" hx-get="{{ toggle_url }}"
-                hx-headers='{"X-Integration-List": "true"}' hx-target="#partner-integration-cards"
-                hx-sync="#partner-integration-cards:drop">
+            <button type="button">Configure</button>
           {% endif %}
-            {% include "core/switch.html" with id=switch_id label=switch_label checked=row.enabled type="submit" only %}
-          </form>
+        {% else %}
+          {% url 'console:partner_integration_detail' row.key as detail_url %}
+          {% if row.enabled or row.configured %}
+            <form method="post" action="{{ detail_url }}" hx-post="{{ detail_url }}"
+                  hx-headers='{"X-Integration-List": "true"}' hx-target="#partner-integration-cards"
+                  hx-sync="#partner-integration-cards:drop" hx-disabled-elt="find button">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="{{ row.enabled|yesno:'disable,enable' }}">
+              {% include "core/switch.html" with id=switch_id label=switch_label checked=row.enabled type="submit" only %}
+            </form>
+          {% else %}
+            <form method="get" action="{{ detail_url }}" data-shell-detail>
+              <button type="submit" aria-label="Configure {{ row.name }}">Configure</button>
+            </form>
+          {% endif %}
         {% endif %}
       {% endwith %}
       <span class="partner-integration-grip" data-section-private>
         {% if row.enabled %}{% include "console/_collector_run_handle.html" with name=row.name guide_example=guide_example only %}{% endif %}
       </span>
     </div>
-    {% if row.key == toggle_key and toggle_error and not setup_row %}<p class="errorlist" role="alert">{{ toggle_error }}</p>{% endif %}
+    {% if row.key == toggle_key and toggle_error %}<p class="errorlist" role="alert">{{ toggle_error }}</p>{% endif %}
   </td>
 </tr>
-{% if setup_row and row.key == setup_row.key %}
-  <tr data-integration-setup>
-    <td colspan="6">{% include "console/_partner_list_setup.html" with row=setup_row %}</td>
-  </tr>
-{% endif %}

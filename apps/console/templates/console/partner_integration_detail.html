@@ -16,23 +16,21 @@
   <div hidden hx-get="{% url 'console:partner_integration_status' row.key %}" hx-trigger="every {{ refresh_beat }}s, abos:refocus" hx-swap="none"></div>
   {% include "console/_partner_badges_region.html" %}
   {% if error %}<p class="errorlist" role="alert">{{ error }}</p>{% endif %}
-  {% if row.enabled %}
+  {% if row.enabled or row.configured %}
   <form method="post" action="{% url 'console:partner_integration_detail' row.key %}">
     {% csrf_token %}
-    <input type="hidden" name="action" value="disable">
+    <input type="hidden" name="action" value="{{ row.enabled|yesno:'disable,enable' }}">
     {% include "core/switch.html" with id="detail-enabled" label="Enabled" checked=row.enabled type="submit" only %}
   </form>
   {% endif %}
+  {% if row.enabled or not row.configured %}
   <form method="post" action="{% url 'console:partner_integration_detail' row.key %}" id="configure-{{ row.key }}" class="stack"
         {% if row.enabled %}hx-post="{% url 'console:partner_integration_detail' row.key %}"
         hx-trigger="change target:select, submit" hx-validate="true" hx-sync="this:queue last"
         hx-target="#department-result-{{ row.key }}" hx-swap="outerHTML"{% endif %}>
     {% csrf_token %}
-    <input type="hidden" name="action" value="{% if row.enabled %}set_department{% else %}save{% endif %}">
-    {% if not row.enabled %}
-      {% include "core/switch.html" with id="detail-enabled" label="Enabled" checked=row.enabled type="submit" only %}
-    {% endif %}
-    <label>Department
+    <input type="hidden" name="action" value="{% if row.enabled %}set_department{% else %}configure{% endif %}">
+    <label>Department{% if row.missing_department %} (required){% endif %}
       <select required name="department">
         <option value="">Select a department</option>
         {% for code, name in departments %}
@@ -41,18 +39,19 @@
       </select>
     </label>
     {% include "console/_partner_department_result.html" %}
-    <label>Cadence (seconds)
-      <input id="cadence-{{ row.key }}" form="set-cadence-{{ row.key }}" type="number" name="cadence_seconds" min="1" max="86400" step="1" placeholder="Auto"{% if row.cadence_mode == "manual" %} value="{{ row.cadence_seconds }}"{% endif %}>
-    </label>
-    {% include "core/callout.html" with headline="Cadence" body=row.cadence_note note_heartbeat=row.refresh_beat only %}
-    {% include "console/_cadence_result.html" with cadence_key=row.key only %}
     {% for field in row.settings %}
-      <label>{{ field.name }} <input class="code-value" name="{{ field.name }}" value="{{ field.value|default_if_none:'' }}"{% if field.required %} required{% endif %}></label>
+      <label>{{ field.name }}{% if field.missing %} (required){% endif %} <input class="code-value" name="{{ field.name }}" value="{{ field.value|default_if_none:'' }}"{% if field.required %} required{% endif %}></label>
     {% endfor %}
     {% for name, label in row.qbo_expiries %}
       <label>{{ label }} <input class="code-value" name="{{ name }}" placeholder="YYYY-MM-DDThh:mm:ssZ" required></label>
     {% endfor %}
   </form>
+  {% endif %}
+    <label>Cadence (seconds)
+      <input id="cadence-{{ row.key }}" form="set-cadence-{{ row.key }}" type="number" name="cadence_seconds" min="1" max="86400" step="1" placeholder="Auto"{% if row.cadence_mode == "manual" %} value="{{ row.cadence_seconds }}"{% endif %}>
+    </label>
+    {% include "core/callout.html" with headline="Cadence" body=row.cadence_note note_heartbeat=row.refresh_beat only %}
+    {% include "console/_cadence_result.html" with cadence_key=row.key only %}
   <form hidden id="set-cadence-{{ row.key }}" method="post" action="{% url 'console:partner_integration_detail' row.key %}"
         hx-post="{% url 'console:partner_integration_detail' row.key %}"
         hx-trigger="change from:#cadence-{{ row.key }}, submit" hx-sync="this:queue last"
@@ -62,9 +61,13 @@
   </form>
   {% include "console/_request_budget_form.html" %}
   {% include "console/_failure_backoff_form.html" with error="" %}
+  {% if row.missing_credentials %}<p>{{ row.missing_credentials }}</p>{% endif %}
   {% for credential in row.credentials %}
     {% include "console/_partner_credential.html" %}
   {% endfor %}
+  {% if not row.enabled and not row.configured %}
+    <button type="submit" form="configure-{{ row.key }}">Enable</button>
+  {% endif %}
   {% if row.credentials %}
     {% include "core/callout.html" with headline="Secure your keys" body="Keep credentials private." only %}
   {% endif %}

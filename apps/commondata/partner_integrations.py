@@ -16,7 +16,7 @@ from apps.commondata.collector.heartbeat import (
     MAX_AUTO_SECONDS, MAX_SECONDS, beat_badge, effective_cadence, read_beat, read_max_threads,
     require_seconds,
 )
-from apps.commondata.collector.pollers import DEFAULT_RUN_ORDER
+from apps.commondata.collector.pollers import DEFAULT_RUN_ORDER, plaid
 from apps.commondata.collector.pollers.analytics import parse_service_account
 from apps.commondata.collector.pollers.qbo_auth import INTEGRATION_KEYS, expires_at, validate
 from apps.commondata.collector.pollers.quickbooks import HOSTS, REALM
@@ -40,7 +40,7 @@ ONBOARDING_SCOPE_SETTINGS = {
     **SCOPE_SETTINGS, "unifi_home": ("site", "UNIFI_HOME_SITE_IDS"),
     "analytics": ("account", "GA_PROPERTY_IDS"),
 }
-OPTIONAL_SETTINGS = {"QBO_TIME_ZONE", "META_ENVIRONMENT"}
+OPTIONAL_SETTINGS = {"META_ENVIRONMENT"}
 NAMES = {"unifi_home": "UniFi", "quickbooks": "QuickBooks", "quickbooks_demo": "QuickBooks",
          "github": "GitHub", "godaddy": "GoDaddy", "grafana": "Grafana",
          "analytics": "Google Analytics", "plaid_demo": "Plaid", "homeassistant": "Home Assistant"}
@@ -70,7 +70,9 @@ def _rows(cursor, tenant):
                i.model_override, stat.measured_at, stat.full_writes,
                stat.stored_dittos, stat.skipped_full_writes, i.run_order,
                s.consecutive_failures, s.last_success_at, s.last_error_class,
-               i.request_budget, i.failure_backoff, s.backoff_until
+               i.request_budget, i.failure_backoff, s.backoff_until,
+               ARRAY(SELECT c.name FROM public.collector_credential c WHERE c.integration_key = i.integration_key),
+               EXISTS(SELECT 1 FROM collector_secret.oauth_token q WHERE q.integration_key = i.integration_key)
         FROM public.collector_integration i
         JOIN public.tenancy_orgnode n ON n.id = i.org_node_id
         LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
@@ -89,6 +91,8 @@ def _credential_label(key, name):
         return "Service-account JSON"
     if name == "RENDER_API_KEY":
         return "Read-only Render API key"
+    if name.startswith(f"{plaid.LEGACY_TOKEN}:"):
+        return f"Access token ({name.partition(':')[2]})"
 
     prefix = {"quickbooks": "QBO", "quickbooks_demo": "QBO", "plaid_demo": "PLAID"}.get(key, key.upper())
     words = name.removeprefix(f"{prefix}_").split("_")
@@ -119,10 +123,11 @@ def partner_catalog(*, actor, node, selected=None):
                 override,
                 measured_at, full_writes, stored_dittos, skipped_full_writes, run_order,
                 failures, last_success, error_class, request_budget, failure_backoff, backoff_until,
+                stored, seeded,
             ) = current.get(key, (
                 False, None, credentials, settings_document(fields, {}), {}, beat, "auto", beat,
                 None, None, None, None, None, None,
-                None, None, None, 60, True, None,
+                None, None, None, 60, True, None, [], False,
             ))
             seconds = effective_cadence(cadence_mode, cadence_seconds, aligned_beat, beat)
             waiting = key in current and backing_off(backoff_until)
@@ -148,31 +153,39 @@ def partner_catalog(*, actor, node, selected=None):
                 "model_id": resolved if resolved in known_models else "",
                 "model_choices": model_choices,
             }
-            if key == selected:
-                names = vault.credential_names(declared)
-                if key in INTEGRATION_KEYS:
-                    names = tuple(name for name in names if name not in QBO_LEGACY_ENV)
-                stored = vault.stored_credentials(cursor, key, names)
-                row["credentials"] = [
-                    {"name": name, "stored": name in stored, "required": _credential_required(key, name),
-                     "multiline": name == vault.ANALYTICS_KEY, "vault_actions": True,
-                     "label": _credential_label(key, name)}
-                    for name in names
-                ]
-                field_values = _settings_for_form(key, _document(document), _document(scope))
-                row["settings"] = [] if enabled or department else [
-                    {"name": name, "value": field_values.get(name), "required": name not in OPTIONAL_SETTINGS}
-                    for name in fields
-                ]
-                if key in INTEGRATION_KEYS:
-                    seeded = _qbo_seeded(cursor, key)
-                    if seeded or (not enabled and not department):
+            if not enabled or key == selected:
+                document = _document(document)
+                names = _credential_names(key, declared, document)
+                field_values = _settings_for_form(key, document, _document(scope))
+                form_fields = _configuration_fields(key, fields, document)
+                missing_settings = _missing_settings(form_fields, field_values)
+                missing_credentials = _missing_credentials(key, names, stored)
+                row["configured"] = bool(
+                    department and not missing_settings and not missing_credentials
+                    and (key not in INTEGRATION_KEYS or seeded)
+                )
+                if key == selected:
+                    setup = not enabled and not row["configured"]
+                    row["missing_department"] = setup and not department
+                    row["missing_credentials"] = missing_credentials if setup else ""
+                    row["credentials"] = [
+                        {"name": name, "stored": name in stored, "required": _credential_required(key, name),
+                         "multiline": name == vault.ANALYTICS_KEY, "vault_actions": True,
+                         "label": _credential_label(key, name)}
+                        for name in names
+                    ]
+                    row["settings"] = [
+                        {"name": name, "value": field_values.get(name), "required": name not in OPTIONAL_SETTINGS,
+                         "missing": name in missing_settings}
+                        for name in form_fields
+                    ] if setup else []
+                    if key in INTEGRATION_KEYS and (seeded or setup):
                         row["credentials"].extend(
                             {"name": name, "label": label, "stored": seeded, "required": True}
                             for name, label in QBO_TOKENS
                         )
-                    if not seeded and not enabled and not department:
-                        row["qbo_expiries"] = QBO_EXPIRIES
+                        if not seeded:
+                            row["qbo_expiries"] = QBO_EXPIRIES
             if key == "websites":
                 row["sites"] = rows_from_document(_document(document) if key in current else {})
             rows.append(row)
@@ -189,7 +202,7 @@ def change_partner(*, actor, node, key, action, data):
     credentials, fields, domain = CATALOG[key]
     alias = settings.AGORA_DB_ALIAS
     with configure_write(alias) as cursor:
-        if action in {"save", "set_department"}:
+        if action in {"save", "configure", "set_department"}:
             department = data.get("department")
             try:
                 access.lock_department(node.tenant, department)
@@ -197,10 +210,10 @@ def change_partner(*, actor, node, key, action, data):
                 if exc.code != "unknown_department":
                     raise
                 raise PartnerError("Select a department.") from exc
-        if action in {"save", "disable"}:
+        if action in {"save", "configure", "enable", "disable"}:
             # Enablement changes the set accepted by the run-order editor.
             tenancy.lock_tenant(node.tenant_id)
-        if action in {"save", "set_model", "add_site", "remove_site",
+        if action in {"save", "configure", "set_model", "add_site", "remove_site",
                       "set_cadence", "set_request_budget", "set_failure_backoff"}:
             cursor.execute("""
                 INSERT INTO public.collector_integration
@@ -217,7 +230,7 @@ def change_partner(*, actor, node, key, action, data):
         if row is None:
             raise PartnerError("Integration is unavailable.")
         enabled, declared, current, scope, assigned, cadence_mode = row
-        if action in {"save", "set_department"} and department != assigned:
+        if action in {"save", "configure", "set_department"} and department != assigned:
             if department not in dict(access.departments(node.tenant, active_only=True)):
                 raise PartnerError("Select a department.")
         current, scope = _document(current), _document(scope)
@@ -259,8 +272,20 @@ def change_partner(*, actor, node, key, action, data):
             clear_active_backoff(cursor, key)
             return
         name = data.get("credential_name")
-        names = vault.credential_names(declared)
+        names = _credential_names(key, declared, current)
         stored = vault.stored_credentials(cursor, key, names)
+        if action == "enable":
+            if enabled:
+                return
+            form_fields = _configuration_fields(key, fields, current)
+            if (not assigned or _missing_settings(form_fields, _settings_for_form(key, current, scope))
+                    or _missing_credentials(key, names, stored)
+                    or (key in INTEGRATION_KEYS and not _qbo_seeded(cursor, key))):
+                raise PartnerError("Complete the integration configuration before enabling.")
+            _store_run_order(cursor, [*_run_order(cursor, node.tenant), key])
+            cursor.execute("UPDATE public.collector_integration SET enabled = true WHERE integration_key = %s", (key,))
+            _clear_enablement_backoff(cursor, key)
+            return
         if action == "reveal" and name in stored:
             return vault.decrypt(os.environ, stored[name])
         if action == "rotate" and (name in stored or (enabled and name in names)):
@@ -269,21 +294,22 @@ def change_partner(*, actor, node, key, action, data):
                 raise PartnerError("Enter the replacement credential.")
             _write_credentials(cursor, key, {name: value})
             return
-        if action != "save":
+        if action not in {"save", "configure"}:
             raise PartnerError("Credential is unavailable.")
         cadence_plan = _cadence_plan(data, read_beat(cursor), cadence_mode)
         values = {name: vault.environment_value(name, data) for name in names}
         document = current
-        if not enabled and not assigned:
+        if not enabled and (action == "configure" or not assigned):
             available = set(stored) | {name for name, value in values.items() if value}
-            if any(_credential_required(key, name) and name not in available for name in names):
-                raise PartnerError("Enter the required credentials.")
-            if key == "unifi_home" and "UNIFI_HOME_API_KEY" not in available and not {
-                "UNIFI_HOME_USERNAME", "UNIFI_HOME_PASSWORD",
-            } <= available:
-                raise PartnerError("Enter the UniFi API key or both the username and password.")
-            document = {**current, **{name: data.get(name, "").strip() for name in fields}}
-            if any(not document[name] for name in fields if name not in OPTIONAL_SETTINGS):
+            missing_credentials = _missing_credentials(key, names, available)
+            if missing_credentials:
+                raise PartnerError(missing_credentials)
+            field_values = _settings_for_form(key, current, scope)
+            form_fields = _configuration_fields(key, fields, current)
+            document = {**current, **{
+                name: data[name].strip() if name in data else field_values.get(name) or "" for name in form_fields
+            }}
+            if _missing_settings(form_fields, document):
                 raise PartnerError("Enter the required settings.")
             scope = _onboarding_scope(key, document, current, scope)
             if key in INTEGRATION_KEYS:
@@ -304,9 +330,13 @@ def change_partner(*, actor, node, key, action, data):
             if cadence_plan[0] == "manual":
                 clear_active_backoff(cursor, key)
         if not enabled:
-            from apps.commondata.collector.schedule import clear_active_backoff
+            _clear_enablement_backoff(cursor, key)
 
-            clear_active_backoff(cursor, key)
+
+def _clear_enablement_backoff(cursor, key):
+    from apps.commondata.collector.schedule import clear_active_backoff
+
+    clear_active_backoff(cursor, key)
 
 
 def _store_sites(cursor, key, action, data, current):
@@ -504,6 +534,35 @@ def _store_cadence(cursor, key, plan):
     """, (seconds, key))
 
 
+def _credential_names(key, declared, document):
+    names = vault.credential_names(declared)
+    if key in INTEGRATION_KEYS:
+        return tuple(name for name in names if name not in QBO_LEGACY_ENV)
+    if key in {"plaid", "plaid_demo"} and plaid.explicit_items(document) and plaid.item_ids(document):
+        return plaid.credential_names(tuple(name for name in names if name != plaid.LEGACY_TOKEN), document)
+    return names
+
+
+def _configuration_fields(key, fields, document):
+    if key in {"plaid", "plaid_demo"} and plaid.explicit_items(document) and plaid.item_ids(document):
+        return tuple(name for name in fields if name != "PLAID_ITEM_ID")
+    return fields
+
+
+def _missing_settings(fields, document):
+    return {name for name in fields if name not in OPTIONAL_SETTINGS and not str(document.get(name) or "").strip()}
+
+
+def _missing_credentials(key, names, available):
+    if any(_credential_required(key, name) and name not in available for name in names):
+        return "Enter the required credentials."
+    if key == "unifi_home" and "UNIFI_HOME_API_KEY" not in available and not (
+        "UNIFI_HOME_USERNAME" in available and "UNIFI_HOME_PASSWORD" in available
+    ):
+        return "Enter the UniFi API key or both the username and password."
+    return ""
+
+
 def _credential_required(key, name):
     return key != "unifi_home"
 
@@ -511,10 +570,17 @@ def _credential_required(key, name):
 def _settings_for_form(key, document, scope):
     if key == "unifi_home":
         return {**document, "UNIFI_HOME_SITE_IDS": ", ".join(scope_values(scope, "site"))}
+    if key in {"plaid", "plaid_demo"} and plaid.explicit_items(document) and not plaid.item_ids(document):
+        return {**document, "PLAID_ITEM_ID": ""}
     return document
 
 
 def _onboarding_scope(key, document, current, scope):
+    if key in {"plaid", "plaid_demo"} and plaid.explicit_items(document):
+        if plaid.item_ids(document):
+            return bind_scope(key, document, scope)
+        # Setup provided the legacy Item fields for an empty item set.
+        document.pop(plaid.ITEMS_SETTING)
     if key in ONBOARDING_SCOPE_SETTINGS:
         dimension, setting = ONBOARDING_SCOPE_SETTINGS[key]
         if document[setting] != current.get(setting) or not scope_values(scope, dimension):

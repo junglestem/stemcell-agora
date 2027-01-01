@@ -226,3 +226,70 @@ class MetaCollectorTests(TestCase):
         self.assertEqual(metrics, ["reach,follower_count", "reach", "follower_count"])
         self.assertEqual([(r.dataset, r.error_class, r.scope) for r in outcome.records],
                          [("insight_failure", "meta_invalid_metric", {"account": "333"})])
+
+    def test_bare_batch_500_settles_successful_metrics_and_isolates_failures(self):
+        now = datetime(2027, 1, 1, tzinfo=UTC)
+        account = "107235338738231"
+        batch = ",".join(meta.PAGE_METRICS)
+        task = {
+            "edge": "page_insight", "path": f"{account}/insights",
+            "asset": account, "account": account, "params": {
+                "metric": batch, "period": "day", "since": 1735689600, "until": 1736899200,
+            },
+        }
+
+        for failed_metric in (None, "page_total_actions"):
+            with self.subTest(failed_metric=failed_metric):
+                requests = []
+
+                def transport(method, url, *, params, **kwargs):
+                    self.assertEqual(url, f"{meta.GRAPH}/{task['path']}")
+                    metric = params["metric"]
+                    self.assertEqual(params, {**task["params"], "metric": metric})
+                    requests.append(metric)
+                    if metric in (batch, failed_metric):
+                        return Response(500)
+                    return Response(200, json.dumps({"data": [{
+                        "name": metric, "period": "day",
+                        "values": [{"value": 42, "end_time": "2025-01-02T08:00:00+0000"}],
+                    }]}))
+
+                outcome = meta.poll(
+                    {meta.TOKEN: "sample-system-credential"}, {}, now=now, timeout=30,
+                    state_cursor={"pending": [task]}, http=Http(transport=transport),
+                )
+                self.assertEqual(requests, [batch, *meta.PAGE_METRICS])
+                self.assertFalse(outcome.failed)
+                self.assertIsNone(outcome.error_class)
+                self.assertEqual(
+                    [r.payload["metric"] for r in outcome.records
+                     if r.dataset == "page_insight" and r.state == "settled"],
+                    [metric for metric in meta.PAGE_METRICS if metric != failed_metric],
+                )
+                failures = [r for r in outcome.records if r.state == "failed"]
+                self.assertEqual(
+                    [(r.dataset, r.source_record, r.error_class, r.scope) for r in failures],
+                    [("insight_failure", f"{task['path']}::{failed_metric}:1735689600",
+                      "HTTP_500", {"account": account})] if failed_metric else [],
+                )
+
+    def test_graph_metric_refusal_keeps_the_existing_failure_marker(self):
+        now = datetime(2027, 1, 1, tzinfo=UTC)
+        task = {
+            "edge": "page_insight", "path": "111/insights", "asset": "111", "account": "111",
+            "params": {"metric": "page_media_view,page_follows", "period": "day"},
+        }
+        requests = []
+
+        def transport(method, url, *, params, **kwargs):
+            requests.append(params["metric"])
+            return Response(403, json.dumps({"error": {"code": 200}}))
+
+        outcome = meta.poll({meta.TOKEN: "sample-system-credential"}, {}, now=now, timeout=30,
+                            state_cursor={"pending": [task]}, http=Http(transport=transport))
+        self.assertFalse(outcome.failed)
+        self.assertEqual(requests, ["page_media_view,page_follows"])
+        self.assertEqual(
+            [(r.dataset, r.state, r.error_class, r.scope) for r in outcome.records],
+            [("insight_failure", "failed", "meta_metric_refused", {"account": "111"})],
+        )

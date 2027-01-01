@@ -791,6 +791,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             title="Show VLANs", owner_sub=owner, kind=Pin.INTEGRATION, spec_key="show-vlans",
             spec={"keys": ["unifi_home"], "lang": lang}, sources=["unifi_home"], lang=lang, question="Show VLANs",
         )
+        boards.save_board_state(owner, pin.spec_key, {"site": "office"}, [])
         payload = {
             "shape": "board", "source": "pin", "sources": pin.spec["keys"],
             "pin": {"pinnable": True, "id": pin.pk}, "lang": lang,
@@ -840,18 +841,16 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             # Reopening in the same context keeps the source and renders the same rows.
             open_pin()
             expect(chip).to_have_text("UniFi")
-            self.assertEqual(read(owner), ["unifi_home"])
 
-            boards.save_board_state(owner, pin.spec_key, {"site": "office"}, [])
             with page.expect_response("**/ask/clear") as cleared:
                 page.locator("#clear-board").click()
             self.assertTrue(cleared.value.ok)
             expect(result).to_be_hidden()
             expect(page.locator("#thread .msg")).to_have_count(0)
             expect(chip).to_have_text("UniFi")
-            self.assertEqual(boards.board_state(owner, pin.spec_key), ({}, []))
-            self.assertEqual(read(owner), ["unifi_home"])
             browser.close()
+        self.assertEqual(boards.board_state(owner, pin.spec_key), ({}, []))
+        self.assertEqual(read(owner), ["unifi_home"])
 
     def test_chat_board_is_its_natural_height_and_fullscreen_still_pages(self):
         from playwright.sync_api import expect, sync_playwright

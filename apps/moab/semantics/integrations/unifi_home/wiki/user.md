@@ -1,9 +1,9 @@
 # user
 
-A record from the controller's classic user list.
+A saved client device from the controller's `list_user` endpoint. This list can include offline devices, like the Known Client Devices list (`stat_alluser`). The `client` inventory shows live client devices. The `signed_in_account` row identifies the account used for the collector's controller session.
 
-Preferred label: Controller User Record
-Synonyms: Controller User Record read
+Preferred label: Saved Client Devices
+Synonyms: Saved Client Devices read
 
 ## Fields
 
@@ -23,14 +23,14 @@ Synonyms: controller identifier
 
 ### name
 
-Saved name on the classic controller user record.
+Saved name of the client device when supplied.
 
 Preferred label: Name
 Synonyms: display name
 
 ### hostname
 
-Host name stored on the classic user record when supplied.
+Host name stored for the client device when supplied.
 
 Preferred label: Hostname
 Synonyms: host name

@@ -9,6 +9,12 @@ app_name = "console"
 urlpatterns = [
     path("", views.home, name="home"),
     path("organizations/sites/", views.sites, name="sites"),
+    path("organizations/sites/<uuid:location_id>/edit/", views.site_detail, name="site_detail"),
+    path("organizations/companies/<uuid:node_id>/edit/", views.company_detail, name="company_detail"),
+    path("organizations/users/create/", views.user_create, name="user_create"),
+    path("organizations/users/<uuid:user_id>/invite/", views.user_invite, name="user_invite"),
+    path("organizations/departments/create/", views.department_detail, name="department_create"),
+    path("organizations/departments/<slug:code>/edit/", views.department_detail, name="department_detail"),
     legacy_path("sites-and-companies/sites/", "console:sites"),
     legacy_path("observe/registry/sites/", "console:sites", name="observe_sites"),
     path("organizations/sites/create/", views.site_create, name="site_create"),

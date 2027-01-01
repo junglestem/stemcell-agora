@@ -296,7 +296,7 @@ def grant_role(actor, target, node: OrgNode, role_key: str, *, _restore_inactive
         raise PolicyDenied("not_member", "That person is not a member of this tenant.")
     if role.module == "department":
         code = role_key.split(".")[1]
-        lock_department(node.tenant, code)
+        lock_department(node.tenant, code, active_only=not _restore_inactive)
         for old_key in _department_grants(target, node, code).exclude(role=role_key).values_list("role", flat=True):
             revoke_role(actor, target, node, old_key)
     existing = Grant.objects.filter(user=target, node=node, role=role_key).first()
@@ -370,12 +370,44 @@ class InviteResult:
 @transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def invite_member(actor, tenant: Tenant, email: str, name: str) -> InviteResult:
     """Add a person to the tenant (creating their account if needed) and email them. No grants: access is a separate, audited step."""
+    user, added, created = _add_member(actor, tenant, email, name)
+    if added and user.is_active:
+        if created or not user.has_usable_password():
+            accounts.send_invite_email(user, tenant.name, getattr(actor, "name", ""))
+        else:
+            accounts.send_added_notice(user, tenant.name)
+    return InviteResult(email=user.email)
+
+
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
+def add_member(actor, tenant, email, name):
+    user, _, _ = _add_member(actor, tenant, email, name)
+    return user
+
+
+def invite_existing_member(actor, tenant, user):
+    _require_inviter(actor, tenant)
+    if not user.is_active or not accounts.has_active_membership(user, tenant):
+        raise PolicyDenied("inactive", "Invite an active member.")
+    if user.has_usable_password():
+        accounts.send_reset_email(user)
+    else:
+        accounts.send_invite_email(user, tenant.name, actor.name)
+
+
+def _require_inviter(actor, tenant):
     _need_active_actor(actor)
     tenant = tenancy.get_tenant(id=tenant.pk)
     if tenant is None or not tenant.is_active:
         raise PolicyDenied("retired", "That tenant is retired.")
     if "identity.invite" not in permissions_anywhere(actor, tenant):  # a site manager invites for their own site
         raise PolicyDenied("no_permission", "You may not invite people to this tenant.")
+    return tenant
+
+
+def _add_member(actor, tenant, email, name):
+    tenant = _require_inviter(actor, tenant)
+    tenancy.lock_tenant(tenant.pk)
     try:
         email = accounts.normalize_email(email)
     except accounts.AccountsError as exc:
@@ -388,18 +420,12 @@ def invite_member(actor, tenant: Tenant, email: str, name: str) -> InviteResult:
         except accounts.AccountsError as exc:
             raise PolicyDenied("invalid", str(exc)) from exc
         record_audit("user.create", actor=actor, target=user, tenant=tenant, after={"user": str(user.pk)})
-    tenancy.lock_tenant(tenant.pk)
     prior = accounts.get_membership(user, tenant)
     newly_member = prior is None or not prior.is_active
     if newly_member:
         accounts.add_membership(user, tenant)
         record_audit("membership.add", actor=actor, target=user, tenant=tenant, before={"active": False} if prior else None, after={"active": True})
-        if user.is_active:
-            if created or not user.has_usable_password():
-                accounts.send_invite_email(user, tenant.name, getattr(actor, "name", ""))
-            else:
-                accounts.send_added_notice(user, tenant.name)
-    return InviteResult(email=email)
+    return user, newly_member, created
 
 
 @transaction.atomic(using=settings.AGORA_DB_ALIAS)
@@ -849,23 +875,20 @@ def canonical_departments():
     return BUILTIN_DEPARTMENTS
 
 
-def departments(tenant):
+def departments(tenant, *, with_state=False, active_only=False):
     with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
-        cursor.execute("SELECT code, name FROM public.tenant_department WHERE tenant_id = %s ORDER BY name, code",
-                       (tenant.pk,))
-        return cursor.fetchall()
+        cursor.execute("SELECT code, name, is_active FROM public.tenant_department WHERE tenant_id = %s AND (NOT %s OR is_active) ORDER BY name, code",
+                       (tenant.pk, active_only))
+        rows = cursor.fetchall()
+    return rows if with_state else [(code, name) for code, name, _ in rows]
 
 
-def lock_department(tenant, code):
+def lock_department(tenant, code, *, active_only=False):
     with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
-        cursor.execute("SELECT 1 FROM public.tenant_department WHERE tenant_id = %s AND code = %s FOR UPDATE",
-                       (tenant.pk, code))
+        cursor.execute("SELECT 1 FROM public.tenant_department WHERE tenant_id = %s AND code = %s AND (NOT %s OR is_active) FOR UPDATE",
+                       (tenant.pk, code, active_only))
         if cursor.fetchone() is None:
             raise PolicyDenied("unknown_department", "Choose an existing department.")
-
-
-def department_has_grants(tenant, code):
-    return Grant.objects.filter(node__tenant=tenant, role__startswith=f"department.{code}.").exists()
 
 
 def require_department_owner(actor, tenant):

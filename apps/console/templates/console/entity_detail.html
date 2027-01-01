@@ -1,0 +1,9 @@
+{% extends "console/base.html" %}
+{% block title %}Organization details · {{ tenant.name }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="{% url 'console:'|add:entity_section %}">Back to list</a></p>
+<section id="entity-detail">
+  {% if error %}{% include "core/callout.html" with tone="negative" headline="Error" body=error live="alert" only %}{% endif %}
+  {% include body_template %}
+</section>
+{% endblock %}

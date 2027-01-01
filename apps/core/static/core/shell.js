@@ -196,6 +196,8 @@
     // fragment; those controls are appended so a save does not reload the page.
     // With no controls, the fragment stays bare.
     function listAddress() {
+      const filter = document.getElementById(resultsId)?.querySelector("[data-detail-list-tabs] [aria-current=page]");
+      if (filter) return filter.href;
       const params = new URLSearchParams();
       const search = document.getElementById("registry-search");
       const state = document.getElementById("registry-table-state");

@@ -12,6 +12,7 @@ from django.urls import reverse
 from apps.access import services as access
 from apps.accounts import services as accounts
 from apps.locations import services as locations
+from apps.outbox.models import OutboxMessage
 from apps.tenancy import services as tenancy
 from config import testkit
 from config.testkit import member
@@ -496,19 +497,20 @@ class TenantScopeOnlyTests(ConsoleBase):
     def test_owner_only_controls_are_absent_for_everyone_else(self):
         for client, expect in ((self.olive_c, True), (self.sid_c, False)):
             person = self.html(client, f"/organizations/users/{self.wes.pk}/")
-            self.assertEqual("Deactivate account" in person, expect)
+            self.assertEqual(">Deactivate<" in person, expect)
             self.assertEqual("Rename" in person, expect)
             sites = self.html(client, "/organizations/sites/")
-            self.assertEqual("Add a site" in sites, expect)
-            self.assertEqual(">Retire<" in sites, expect)
+            self.assertEqual('aria-label="Add site"' in sites, expect)
+            detail = self.html(client, reverse("console:site_detail", args=[self.w.loc_north.pk]))
+            self.assertEqual(">Deactivate<" in detail, expect)
 
     def test_the_account_controls_are_absent_on_your_own_page_and_for_accounts_that_reach_beyond_the_tenant(self):
         w = self.w
-        self.assertNotIn("Deactivate account", self.html(self.olive_c, f"/organizations/users/{w.olive.pk}/"))
+        self.assertNotIn(">Deactivate<", self.html(self.olive_c, f"/organizations/users/{w.olive.pk}/"))
         globex, gina, _ = w.second_tenant()
         access.invite_member(gina, globex, self.wes.email, "Wes")  # wes now reaches beyond Acme
         person = self.html(self.olive_c, f"/organizations/users/{self.wes.pk}/")
-        self.assertNotIn("Deactivate account", person)
+        self.assertNotIn(">Deactivate<", person)
         self.assertNotIn("Rename", person)
         posted = self.olive_c.post(f"/organizations/users/{self.wes.pk}/account/", {"action": "deactivate"})
         self.assertEqual(posted.status_code, 400)
@@ -701,6 +703,27 @@ class PeopleAndGrantsTests(ConsoleBase):
         self.assertNotIn("<html", fresh)
         self.assertIn("newp@acme.example", fresh)
 
+    def test_add_user_sends_no_email_and_invite_queues_the_password_link(self):
+        client = self.sid_c
+        page = reverse("console:people")
+        add = reverse("console:user_create")
+        self.assertContains(client.get(page), 'aria-label="Add user"')
+        self.assertContains(client.get(add), "<h1>Add User</h1>", html=True)
+        email = "new-sidecar@acme.example"
+        response = client.post(add, {"name": "Sidecar Person", "email": email})
+        user = accounts.get_by_email(email)
+        detail = reverse("console:person", args=[user.pk])
+        self.assertRedirects(response, detail)
+        self.assertTrue(accounts.has_active_membership(user, self.w.acme))
+        self.assertFalse(OutboxMessage.objects.filter(to_email=email).exists())
+        self.assertContains(client.get(page), f'href="{detail}" data-shell-detail')
+        invite = reverse("console:user_invite", args=[user.pk])
+        self.assertContains(client.get(detail), ">Invite<")
+        self.assertContains(client.post(invite), "Invitation queued")
+        message = OutboxMessage.objects.get(to_email=email)
+        self.assertEqual(message.kind, "invite")
+        self.assertIn(accounts.set_password_url(user).rsplit("/", 2)[0] + "/", message.body)
+
     def test_a_site_user_has_no_invite_form_and_posting_one_is_refused_but_a_site_manager_may_invite(self):
         w = self.w
         ula = member(w.olive, w.acme, "ula@acme.example", (w.north, "agora.site_user"))
@@ -709,7 +732,7 @@ class PeopleAndGrantsTests(ConsoleBase):
         body = ula_c.post("/organizations/users/invite/", {"name": "N", "email": "n@x.example"}, **HX).content.decode()
         self.assertIn("may not invite", body)
         self.assertIsNone(accounts.get_by_email("n@x.example"))
-        self.assertIn("Invite someone", self.html(self.sid_c, "/organizations/users/"))
+        self.assertIn('aria-label="Add user"', self.html(self.sid_c, "/organizations/users/"))
         self.sid_c.post("/organizations/users/invite/", {"name": "N", "email": "n@x.example"}, **HX)
         self.assertIsNotNone(accounts.get_by_email("n@x.example"))
 
@@ -718,6 +741,8 @@ class PeopleAndGrantsTests(ConsoleBase):
         access.grant_role(w.olive, self.wes, w.north, "agora.right_view")
         self.assertEqual(self.olive_c.post(f"/organizations/users/{self.wes.pk}/remove/").status_code, 302)
         self.assertFalse(accounts.has_active_membership(self.wes, w.acme))
+        self.assertNotContains(self.olive_c.get(reverse("console:people")), self.wes.email)
+        self.assertContains(self.olive_c.get(reverse("console:people"), {"state": "inactive"}, **HX), self.wes.email)
         undo = self.olive_c.session["removal_undo"]["fields"]["undo"]
         response = self.olive_c.post(f"/organizations/users/{self.wes.pk}/remove/", {"undo": undo})
         self.assertEqual(response.status_code, 302)
@@ -735,7 +760,7 @@ class PeopleAndGrantsTests(ConsoleBase):
         self.wes.refresh_from_db()
         self.assertFalse(self.wes.is_active)
         self.assertIn("account deactivated", self.html(self.olive_c, f"/organizations/users/{self.wes.pk}/"))
-        self.assertIn("Reactivate account", self.html(self.olive_c, f"/organizations/users/{self.wes.pk}/"))
+        self.assertIn(">Reactivate<", self.html(self.olive_c, f"/organizations/users/{self.wes.pk}/"))
         self.olive_c.post(url, {"action": "reactivate"})
         self.wes.refresh_from_db()
         self.assertTrue(self.wes.is_active)
@@ -776,10 +801,12 @@ class CustomerSiteTests(ConsoleBase):
         w = self.w
         c = self.mgr_c
         page = self.html(c, "/organizations/sites/")
-        self.assertIn("Add a customer site", page)
+        self.assertIn('aria-label="Add site"', page)
+        detail = self.html(c, "/organizations/sites/create/")
+        self.assertIn("Customer site", detail)
         self.assertIn("North", page)  # operating sites are still listed
         self.assertNotRegex(page, r'<select name="customer_company"')
-        form = re.search(r'<form[^>]*action="/organizations/sites/customer/create/".*?</form>', page, re.S).group(0)
+        form = re.search(r'<form[^>]*action="/organizations/sites/customer/create/".*?</form>', detail, re.S).group(0)
         self.assertNotIn('name="company"', form)  # no company dropdown, and no time zone, contacts or references: name and address only
         for absent in ("timezone", "contacts", "external_refs", "kind"):
             self.assertNotIn(f'name="{absent}"', form)
@@ -827,10 +854,16 @@ class CustomerSiteTests(ConsoleBase):
         c = self.mgr_c
         c.post("/organizations/sites/customer/create/", self.ADDR)
         loc = next(l for l in locations.list_locations(self.mgr, w.acme) if l.name == "Ship-to 9")
-        self.assertIn(f'action="/organizations/sites/{loc.pk}/retire/"', self.html(c, "/organizations/sites/"))
-        self.assertEqual(c.post(f"/organizations/sites/{loc.pk}/retire/").status_code, 302)
+        detail_url = reverse("console:site_detail", args=[loc.pk])
+        self.assertIn(f'href="{detail_url}" data-shell-detail', self.html(c, "/organizations/sites/"))
+        self.assertContains(c.get(detail_url), ">Deactivate<")
+        self.assertEqual(c.post(detail_url, {"action": "deactivate"}).status_code, 302)
         self.assertEqual([l for l in locations.list_locations(self.mgr, w.acme) if l.name == "Ship-to 9"], [])
-        self.assertIn("retired", self.html(c, "/organizations/sites/"))
+        self.assertNotIn("Ship-to 9", self.html(c, "/organizations/sites/"))
+        self.assertIn("Ship-to 9", self.html(c, "/organizations/sites/?state=inactive"))
+        self.assertContains(c.get(detail_url), ">Reactivate<")
+        self.assertEqual(c.post(detail_url, {"action": "reactivate"}).status_code, 302)
+        self.assertIn("Ship-to 9", self.html(c, "/organizations/sites/"))
 
     def test_the_removed_locations_page_is_gone(self):
         w = self.w
@@ -849,7 +882,7 @@ class CustomerSiteTests(ConsoleBase):
         self.assertIn("East", self.html(self.olive_c, "/organizations/sites/"))
         mgr = member(w.olive, w.acme, "m@acme.example", *testkit.crud(w.acme_root))
         mgr_c = signed_in(mgr.email)
-        page = self.html(mgr_c, "/organizations/sites/")
+        page = self.html(mgr_c, "/organizations/sites/create/")
         self.assertNotIn("(tenant company)", page)  # the tenant company is not in this person's Company list: shaping the org tree is the owner's
         self.assertEqual(mgr_c.post("/organizations/sites/create/", {**data, "name": "Rogue"}).status_code, 400)
         self.assertNotIn("Rogue", self.html(self.olive_c, "/organizations/sites/"))
@@ -865,7 +898,7 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         w = self.w
         self.assertEqual(self.olive_c.post("/organizations/companies/create/", {"name": "Eagle Foods"}).status_code, 302)
         company = next(n for n in tenancy.nodes_of(w.acme) if n.name == "Eagle Foods")
-        page = self.html(self.olive_c, "/organizations/sites/")
+        page = self.html(self.olive_c, "/organizations/sites/create/")
         select = re.search(r'<select name="company".*?</select>', page, re.S).group(0)
         self.assertIn("Acme (tenant company)", select)
         self.assertIn("Eagle Foods", select)
@@ -885,7 +918,7 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         self.assertEqual([n.name for n in tenancy.nodes_of(w.acme) if n.name == "Plant"], [])
 
     def test_the_timezone_is_a_dropdown_of_zone_names_not_free_text(self):
-        page = self.html(self.olive_c, "/organizations/sites/")
+        page = self.html(self.olive_c, "/organizations/sites/create/")
         select = re.search(r'<select name="timezone".*?</select>', page, re.S).group(0)
         for zone in ("America/Boise", "Europe/London", "UTC"):
             self.assertIn(f'value="{zone}"', select)
@@ -900,7 +933,7 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         companies = self.html(self.olive_c, "/organizations/companies/")
         self.assertIn("Eagle Foods", companies)
         self.assertIn("Acme", companies)  # the tenant company heads the list
-        self.assertIn("Add a client company", companies)
+        self.assertIn('aria-label="Add company"', companies)
         self.assertNotIn("Eagle Dock", companies)
         sites = self.html(self.olive_c, "/organizations/sites/")
         self.assertIn("Eagle Dock", sites)
@@ -908,7 +941,31 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         self.assertNotRegex(sites, r"<td>Eagle Foods</td><td><span[^>]*>client</span></td><td></td>")  # a company is not a row of the sites table
         self.assertEqual(self.olive_c.post("/organizations/companies/create/", {"name": "Eagle Foods"}).status_code, 400)  # names are unique
         self.assertEqual(self.olive_c.post(f"/organizations/companies/{co.pk}/retire/").status_code, 302)
-        self.assertIn("retired", self.html(self.olive_c, "/organizations/companies/"))
+        self.assertIn("retired", self.html(self.olive_c, "/organizations/companies/?state=inactive"))
+
+    def test_company_reactivation_leaves_sites_archived_until_reactivated_individually(self):
+        world = self.w
+        company = locations.create_company(world.olive, world.acme, "Eagle Foods")
+        site = locations.create_client_site(world.olive, company, **self.SITE)
+        company_url = reverse("console:company_detail", args=[company.pk])
+        site_url = reverse("console:site_detail", args=[site.pk])
+        client = self.olive_c
+        self.assertRedirects(client.post(company_url, {"action": "save", "name": "Renamed Foods"}), company_url)
+        self.assertRedirects(client.post(site_url, {**self.SITE, "action": "save", "name": "Renamed Dock"}), site_url)
+        self.assertEqual(tenancy.get_node(site.node_id).name, "Renamed Dock")
+
+        self.assertRedirects(client.post(company_url, {"action": "deactivate"}), company_url)
+        self.assertEqual(client.post(site_url, {"action": "reactivate"}).status_code, 400)
+        self.assertRedirects(client.post(company_url, {"action": "reactivate"}), company_url)
+        self.assertTrue(tenancy.get_node(company.pk).is_active)
+        site.refresh_from_db()
+        self.assertIsNotNone(site.archived_at)
+        self.assertFalse(tenancy.get_node(site.node_id).is_active)
+
+        self.assertRedirects(client.post(site_url, {"action": "reactivate"}), site_url)
+        site.refresh_from_db()
+        self.assertIsNone(site.archived_at)
+        self.assertTrue(tenancy.get_node(site.node_id).is_active)
 
     def test_the_company_section_offers_create_and_retire_only_to_whoever_may_act(self):
         w = self.w

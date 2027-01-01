@@ -519,32 +519,34 @@ def add_department(*, actor, tenant, name):
 
 
 @transaction.atomic(using=settings.AGORA_DB_ALIAS)
-def remove_department(*, actor, tenant, code):
+def update_department(*, actor, tenant, code, name=None, active=None):
     access.require_department_owner(actor, tenant)
     access.lock_department(tenant, code)
-    users = access.department_has_grants(tenant, code)
+    if name is not None:
+        name = name.strip()
+        if not name:
+            raise access.PolicyDenied("invalid", "Enter a department name.")
     with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
-        cursor.execute("""
-            SELECT EXISTS (SELECT FROM public.collector_integration
-                           WHERE department_tenant_id = %s AND department_code = %s)
-        """, (tenant.pk, code))
-        integrations, = cursor.fetchone()
-        if users or integrations:
-            assignments = "user grants and integrations" if users and integrations else (
-                "user grants" if users else "integrations"
-            )
-            raise access.PolicyDenied("department_in_use", f"This department still has assigned {assignments}.")
-        cursor.execute("DELETE FROM public.tenant_department WHERE tenant_id = %s AND code = %s RETURNING name",
+        cursor.execute("SELECT name, is_active FROM public.tenant_department WHERE tenant_id = %s AND code = %s",
                        (tenant.pk, code))
-        name, = cursor.fetchone()
-    access.record_audit("department.remove", actor=actor, tenant=tenant, before={"code": code, "name": name})
+        old_name, old_active = cursor.fetchone()
+        name = old_name if name is None else name
+        active = old_active if active is None else active
+        if (name, active) == (old_name, old_active):
+            return
+        cursor.execute("""
+            UPDATE public.tenant_department SET name = %s, is_active = %s WHERE tenant_id = %s AND code = %s
+        """, (name, active, tenant.pk, code))
+    access.record_audit("department.update", actor=actor, tenant=tenant,
+                        before={"code": code, "name": old_name, "active": old_active},
+                        after={"code": code, "name": name, "active": active})
 
 
 @transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def assign_integration_department(*, actor, tenant, integration_key, code):
     """Assign the home department of an existing integration within its tenant."""
     access.require_department_owner(actor, tenant)
-    access.lock_department(tenant, code)
+    access.lock_department(tenant, code, active_only=True)
     with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
         cursor.execute("""
             UPDATE public.collector_integration i

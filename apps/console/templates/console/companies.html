@@ -1,32 +1,9 @@
 {% extends "console/base.html" %}
 {% block title %}Companies · {{ tenant.name }}{% endblock %}
 {% block content %}
-<div class="list-heading">
-<h1>Companies</h1>
-<div class="list-actions">{% if can_manage_clients %}<a class="list-add" href="#add-company">Add client company</a>{% endif %}</div>
-</div>
-{% url 'console:sites' as sites_url %}
-{% include "core/callout.html" with headline="The Company list" body="A site is linked to one of these companies when it is created, and a person is linked to a site." action_url=sites_url action_label="Sites" only %}
-{% if error %}{% include "core/callout.html" with tone="negative" headline="Error" body=error live="alert" only %}{% endif %}
-<div class="list-card"><div class="list-table">
-<table>
-  <tr><th>Name</th><th>Level</th><th>Active sites</th><th>State</th><th></th></tr>
-  {% for r in rows %}<tr>
-    <td>{% if r.record_url %}<a href="{{ r.record_url }}">{{ r.node.name }}</a>{% else %}{{ r.node.name }}{% endif %}</td><td>{{ r.node.get_kind_display }} <span class="muted">{{ r.side }}</span></td><td>{{ r.sites }}</td>
-    <td>{% if r.node.is_active %}<span class="badge ok">active</span>{% else %}<span class="badge off">retired</span>{% endif %}</td>
-    <td>{% if r.can_retire %}<form method="post" class="inline" action="{% url 'console:company_retire' r.node.pk %}">{% csrf_token %}<button type="submit">Retire</button></form>{% endif %}</td>
-  </tr>{% empty %}
-  <tr><td class="empty-state-cell" colspan="5">
-    {% if can_manage_clients %}{% firstof "#add-company" as empty_action %}{% firstof "Add client company" as empty_label %}{% endif %}
-    {% include "core/empty_state.html" with icon="company" heading="No companies" body="Companies registered for this tenant appear here." action_url=empty_action action_label=empty_label only %}
-  </td></tr>{% endfor %}
-</table>
-</div></div>
-{% if can_manage_clients %}
-<h2 id="add-company">Add a client company</h2>
-<form method="post" action="{% url 'console:company_create' %}" class="row">{% csrf_token %}
-  <label>Name {{ company_form.name }}</label>
-  <button class="primary" type="submit">Create company</button>
-</form>
-{% endif %}
+{% if can_manage_clients %}{% url "console:company_create" as add_url %}{% endif %}
+{% include "console/_entity_heading.html" with heading="Companies" add_url=add_url add_label="Add company" only %}
+<div id="companies-body">{% include "console/_companies_body.html" %}</div>
+{% url "console:companies" as list_url %}
+{% include "console/_entity_sidecar.html" with heading="Companies" list_id="companies-body" list_url=list_url only %}
 {% endblock %}

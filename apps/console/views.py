@@ -37,7 +37,6 @@ from apps.commondata.services import (
     capture_totals,
     collector_api_badge,
     list_capture_health,
-    remove_department,
     scheduler_settings,
     set_max_threads,
     set_run_order,
@@ -45,6 +44,7 @@ from apps.commondata.services import (
     set_system_beat,
     snapshot_schedule_settings,
     system_beat_seconds,
+    update_department,
 )
 from apps.locations import services as locations
 from apps.logs import services as logs
@@ -63,7 +63,7 @@ from apps.units import services as units
 
 from . import logo_theme
 from .services import render_section, section_scope
-from .forms import ContainerEditForm, ContainerForm, CustomerSiteForm, InviteForm, PatternForm, RenameForm, SiteForm, UnitEditForm, UnitForm
+from .forms import AddressForm, ContainerEditForm, ContainerForm, CustomerSiteForm, InviteForm, PatternForm, RenameForm, SiteFactsForm, SiteForm, UnitEditForm, UnitForm
 from .logo_theme import MAX_BYTES, LogoImageError, NoUsableColor
 
 
@@ -101,14 +101,16 @@ def tenant_scope(view):
 _NAV_SECTION = {
     "home": "home",
     "people": "people", "invite": "people", "person": "people", "roles_for": "people",
+    "user_create": "people", "user_invite": "people",
     "grant_add": "people", "grant_revoke": "people", "member_remove": "people", "account_state": "people",
-    "sites": "sites", "observe_sites": "sites", "site_create": "sites", "customer_site_create": "sites", "site_retire": "sites",
-    "companies": "companies", "company": "companies", "company_create": "companies", "company_retire": "companies",
+    "sites": "sites", "site_detail": "sites", "observe_sites": "sites", "site_create": "sites", "customer_site_create": "sites", "site_retire": "sites",
+    "companies": "companies", "company_detail": "companies", "company": "companies", "company_create": "companies", "company_retire": "companies",
     "company_logo_upload": "companies", "company_logo_save": "companies",
     "company_logo_remove": "companies", "company_logo_slot": "companies", "company_logo_slot_remove": "companies",
     "units": "units", "unit_create": "units", "unit_edit": "units", "unit_active": "units", "units_seed": "units",
     "container_create": "units", "container_edit": "units", "container_active": "units", "pattern_edit": "units", "pattern_delete": "units",
     "tenant_audit": "audit", "logs": "logs", "departments": "departments",
+    "department_create": "departments", "department_detail": "departments",
 }
 
 
@@ -200,9 +202,8 @@ def _site_rows(request):
             continue
         loc = by_node.get(n.pk) or (locations.location_of_node(n.pk) if shapes_tree else None)
         rows.append({"name": n.name, "company": n.parent.name, "loc": loc, "customer": False, "active": n.is_active, "side": _SIDE[tenancy.node_class(n)],
-                     "can_retire": bool(loc and n.is_active and locations.get_site(request.user, loc.pk))})
-    can_delete = "data.delete" in request.root_perms
-    rows += [{"name": l.name, "company": "", "loc": l, "customer": True, "active": l.archived_at is None, "side": "ship-to", "can_retire": can_delete and l.archived_at is None}
+                     "detail_url": reverse("console:site_detail", args=[loc.pk]) if loc else ""})
+    rows += [{"name": l.name, "company": "", "loc": l, "customer": True, "active": l.archived_at is None, "side": "ship-to", "detail_url": reverse("console:site_detail", args=[l.pk])}
              for l in visible if not l.node_id]
     return rows
 
@@ -221,7 +222,7 @@ def _company_rows(request):
             continue
         record_url = reverse("console:company", args=[n.pk]) if owner and n.kind == tenancy.OrgNode.CORPORATE else ""
         rows.append({"node": n, "side": _SIDE[tenancy.node_class(n)], "sites": counts.get(n.pk, 0), "record_url": record_url,
-                     "can_retire": n.kind == tenancy.OrgNode.COMPANY and n.is_active and request.auth.has_permission(n, "data.delete")})
+                     "detail_url": reverse("console:company_detail", args=[n.pk]) if n.kind == tenancy.OrgNode.COMPANY else ""})
     return rows
 
 
@@ -243,45 +244,65 @@ def _can_add_customer_site(request) -> bool:
     return "data.create" in request.root_perms and request.tenant.is_active
 
 
-def _sites_ctx(request, **extra):
-    choices = _company_choices(request)
-    ctx = dict(rows=_site_rows(request), form=SiteForm(companies=choices), can_add_site=bool(choices), error="",
-               customer_form=CustomerSiteForm(auto_id="customer_%s"), can_add_customer_site=_can_add_customer_site(request), customer_error="")
-    ctx.update(extra)
-    return base_context(request, **ctx)
+def _show_inactive(request):
+    return request.GET.get("state") == "inactive"
 
 
-def _companies_ctx(request, **extra):
-    ctx = dict(rows=_company_rows(request), company_form=RenameForm(), error="")
+def _entity_list(request, section, ctx):
+    ctx["show_inactive"] = _show_inactive(request)
+    fragment = is_htmx(request) and request.headers.get("HX-History-Restore-Request") != "true"
+    return render(request, f"console/_{section}_body.html" if fragment else f"console/{section}.html", ctx)
+
+
+def _entity_detail(request, section, ctx, *, status=200):
+    return render(request, "console/entity_detail.html", {
+        **ctx, "entity_section": section, "body_template": f"console/_{section}_detail.html",
+    }, status=status)
+
+
+def _site_create_context(request, choices, **extra):
+    ctx = dict(form=SiteForm(companies=choices), can_add_site=bool(choices),
+               customer_form=CustomerSiteForm(auto_id="customer_%s"),
+               can_add_customer_site=_can_add_customer_site(request))
     ctx.update(extra)
     return base_context(request, **ctx)
 
 
 @tenant_scope
+@vary_on_headers("HX-Request", "HX-History-Restore-Request")
 def sites(request):
     if not request.perms_anywhere & {"identity.view", "data.view"}:
         raise Http404("Not found.")
-    return render(request, "console/sites.html", _sites_ctx(request))
+    rows = [row for row in _site_rows(request) if row["active"] != _show_inactive(request)]
+    return _entity_list(request, "sites", base_context(
+        request, rows=rows, can_add_site=bool(_company_choices(request)),
+        can_add_customer_site=_can_add_customer_site(request),
+    ))
 
 
 @tenant_scope
-@require_POST
+@require_http_methods(["GET", "POST"])
 def site_create(request):
     """A new site, linked to the company chosen from the Company dropdown: the tenant company makes a tenant site, a client company a client site."""
-    form, error = SiteForm(request.POST, companies=_company_choices(request)), ""
+    choices = _company_choices(request)
+    if request.method == "GET":
+        if not (choices or _can_add_customer_site(request)):
+            raise Http404("Not found.")
+        return _entity_detail(request, "sites", _site_create_context(request, choices))
+    form, error = SiteForm(request.POST, companies=choices), ""
     if form.is_valid():
         facts = form.facts()
         company = tenancy.get_node(facts.pop("company"))
         kind = facts.pop("kind")
         try:
-            locations.add_site(request.user, company, kind, **facts)
-            return redirect("console:sites")
+            loc = locations.add_site(request.user, company, kind, **facts)
+            return redirect("console:site_detail", location_id=loc.pk)
         except access.PolicyDenied as exc:
             error = policy_message(exc)
         except locations.LocationError as exc:
             for field, message in exc.errors.items():
                 form.add_error(field if field in form.fields else None, message)
-    return render(request, "console/sites.html", _sites_ctx(request, form=form, error=error), status=400)
+    return _entity_detail(request, "sites", _site_create_context(request, choices, form=form, error=error), status=400)
 
 
 @tenant_scope
@@ -291,14 +312,14 @@ def customer_site_create(request):
     form, error = CustomerSiteForm(request.POST, auto_id="customer_%s"), ""
     if form.is_valid():
         try:
-            locations.create_customer_location(request.user, request.tenant, **form.facts())
-            return redirect("console:sites")
+            loc = locations.create_customer_location(request.user, request.tenant, **form.facts())
+            return redirect("console:site_detail", location_id=loc.pk)
         except access.PolicyDenied as exc:
             error = policy_message(exc)
         except locations.LocationError as exc:
             for field, message in exc.errors.items():
                 form.add_error(field if field in form.fields else None, message)
-    return render(request, "console/sites.html", _sites_ctx(request, customer_form=form, customer_error=error), status=400)
+    return _entity_detail(request, "sites", _site_create_context(request, _company_choices(request), customer_form=form, customer_error=error), status=400)
 
 
 def _retirable_site(request, location_id):
@@ -325,29 +346,111 @@ def site_retire(request, location_id):
     return redirect("console:sites")
 
 
+@tenant_scope
+@require_http_methods(["GET", "POST"])
+def site_detail(request, location_id):
+    managed = _retirable_site(request, location_id)
+    loc = managed or locations.get_location(request.user, location_id)
+    if not loc or loc.tenant_id != request.tenant.pk:
+        raise Http404("Not found.")
+    can_update = loc.archived_at is None and locations.can_manage(request.user, loc)
+    can_state = bool(managed and (loc.node_id or "data.delete" in request.root_perms))
+    form_type = SiteFactsForm if loc.node_id else AddressForm
+    initial = {field: getattr(loc, field) for field in form_type.base_fields}
+    if loc.node_id:
+        initial["contacts"] = "\n".join(" | ".join(contact.get(key, "") for key in ("name", "email", "phone", "role"))
+                                        for contact in loc.contacts)
+        initial["external_refs"] = "\n".join(f"{key} = {value}" for key, value in loc.external_refs.items())
+    action = request.POST.get("action")
+    form = form_type(request.POST if action == "save" else None, initial=initial)
+    ctx = base_context(request, location=loc, form=form, can_update=can_update, can_state=can_state,
+                       site_active=loc.node.is_active if loc.node_id else loc.archived_at is None)
+    if request.method == "GET":
+        return _entity_detail(request, "sites", ctx)
+    try:
+        if action == "save" and can_update:
+            if not form.is_valid():
+                return _entity_detail(request, "sites", ctx, status=400)
+            locations.update_location(request.user, loc, **{field: value for field, value in form.facts().items()
+                                                            if field in form.changed_data})
+        elif action == "deactivate" and can_state:
+            locations.archive_location(request.user, loc)
+        elif action == "reactivate" and can_state:
+            locations.reactivate_location(request.user, loc)
+        else:
+            raise Http404("Not found.")
+    except access.PolicyDenied:
+        raise Http404("Not found.")
+    except locations.LocationError as exc:
+        ctx["error"] = "; ".join(exc.errors.values())
+        return _entity_detail(request, "sites", ctx, status=400)
+    return redirect("console:site_detail", location_id=loc.pk)
+
+
 # --- companies ------------------------------------------------------------------------------------------------------------------
 @tenant_scope
+@vary_on_headers("HX-Request", "HX-History-Restore-Request")
 def companies(request):
     """The Company section: the tenant company and the client companies. A client's sites are added under a company on the Sites page,
     where the company is chosen from this list."""
     if not request.perms_anywhere & {"identity.view", "data.view"}:
         raise Http404("Not found.")
-    return render(request, "console/companies.html", _companies_ctx(request))
+    rows = [row for row in _company_rows(request) if row["node"].is_active != _show_inactive(request)]
+    return _entity_list(request, "companies", base_context(request, rows=rows))
 
 
 @tenant_scope
-@require_POST
+@require_http_methods(["GET", "POST"])
 def company_create(request):
+    ctx = base_context(request, company_form=RenameForm())
+    if request.method == "GET":
+        if not ctx["can_manage_clients"]:
+            raise Http404("Not found.")
+        return _entity_detail(request, "companies", ctx)
     form, error = RenameForm(request.POST), ""
     if form.is_valid():
         try:
-            locations.create_company(request.user, request.tenant, form.cleaned_data["name"])
-            return redirect("console:companies")
+            company = locations.create_company(request.user, request.tenant, form.cleaned_data["name"])
+            return redirect("console:company_detail", node_id=company.pk)
         except access.PolicyDenied as exc:
             error = policy_message(exc)
         except locations.LocationError as exc:
             error = "; ".join(exc.errors.values())
-    return render(request, "console/companies.html", _companies_ctx(request, company_form=form, error=error), status=400)
+    ctx.update(company_form=form, error=error)
+    return _entity_detail(request, "companies", ctx, status=400)
+
+
+@tenant_scope
+@require_http_methods(["GET", "POST"])
+def company_detail(request, node_id):
+    company = tenancy.get_node(node_id)
+    if (company is None or company.tenant_id != request.tenant.pk or company.kind != tenancy.OrgNode.COMPANY
+            or not request.perms_anywhere & {"identity.view", "data.view"}):
+        raise Http404("Not found.")
+    action = request.POST.get("action")
+    form = RenameForm(request.POST if action == "save" else None, initial={"name": company.name})
+    ctx = base_context(request, client_company=company, company_form=form,
+                       can_update=request.auth.has_permission(company, "data.update"),
+                       can_state=request.auth.has_permission(company, "data.delete"))
+    if request.method == "GET":
+        return _entity_detail(request, "companies", ctx)
+    try:
+        if action == "save":
+            if not form.is_valid():
+                return _entity_detail(request, "companies", ctx, status=400)
+            locations.update_company(request.user, company, name=form.cleaned_data["name"])
+        elif action == "deactivate":
+            locations.archive_company(request.user, company)
+        elif action == "reactivate":
+            locations.update_company(request.user, company, reactivate=True)
+        else:
+            raise Http404("Not found.")
+    except access.PolicyDenied:
+        raise Http404("Not found.")
+    except locations.LocationError as exc:
+        ctx["error"] = "; ".join(exc.errors.values())
+        return _entity_detail(request, "companies", ctx, status=400)
+    return redirect("console:company_detail", node_id=company.pk)
 
 
 @tenant_scope
@@ -707,14 +810,15 @@ def company_logo_slot_remove(request, node_id, mode):
 
 # --- people ---------------------------------------------------------------------------------------------------------------------
 def _people_rows(request):
-    return accounts.members_of(request.tenant)
+    return [m for m in accounts.members_of(request.tenant) if (m.is_active and m.user.is_active) != _show_inactive(request)]
 
 
 @tenant_scope
+@vary_on_headers("HX-Request", "HX-History-Restore-Request")
 def people(request):
     if "identity.view" not in request.perms_anywhere:
         raise Http404("Not found.")
-    return render(request, "console/people.html", base_context(request, members=_people_rows(request), form=InviteForm(), result=None, error=""))
+    return _entity_list(request, "people", base_context(request, members=_people_rows(request)))
 
 
 @tenant_scope
@@ -728,7 +832,7 @@ def invite(request):
         except access.PolicyDenied as exc:
             error = policy_message(exc)
     ctx = base_context(request, members=_people_rows(request), form=form, result=result, error=error)
-    return render(request, "console/_people_body.html" if is_htmx(request) else "console/people.html", ctx)
+    return _entity_list(request, "people", ctx)
 
 
 def _person(request, user_id):
@@ -745,7 +849,8 @@ def _grants_ctx(request, user, membership, *, error="", note=""):
     immutable = access.is_owner(user, request.tenant)  # the tenant owner's access is read-only from everyone's perspective
     grants = access.grants_of_user(request.user, user, request.tenant)
     # Unknown role keys fail closed. Department roles take their labels from this tenant.
-    departments = dict(access.departments(request.tenant))
+    department_rows = access.departments(request.tenant, with_state=True)
+    departments = {code: name for code, name, _ in department_rows}
     catalog = access.cat.load()
     rows = []
     department_tiers = {}
@@ -769,37 +874,52 @@ def _grants_ctx(request, user, membership, *, error="", note=""):
             if node.is_active and access.grantable_to(request.user, user, node):
                 options.append(node)
     roles = access.grantable_to(request.user, user, options[0]) if options else []
-    department_groups = _department_tier_groups(request, user, options, departments, department_tiers)
+    active_departments = {code: name for code, name, active in department_rows if active}
+    department_groups = _department_tier_groups(request, user, options, active_departments, department_tiers)
     return base_context(request, department_groups=department_groups, department_tiers=access.DEPARTMENT_TIERS,
                         person=user, membership=membership, rows=rows, is_self=is_self, node_options=options, role_groups=role_groups(roles),
                         side=access.account_side(user, request.tenant), is_owner=immutable, error=error, note=note)
 
 
 @tenant_scope
-@require_http_methods(["GET", "POST"])
+@require_safe
+@vary_on_headers("HX-Request", "HX-History-Restore-Request")
 def departments(request):
     if "identity.view" not in request.perms_anywhere:
         raise Http404("Not found.")
-    can_manage = _is_tenant_owner(request)
-    error = ""
-    if request.method == "POST":
-        if not can_manage:
-            raise Http404("Not found.")
-        try:
-            action = request.POST.get("action")
-            if action == "add":
-                add_department(actor=request.user, tenant=request.tenant, name=request.POST.get("name", ""))
-            elif action == "remove":
-                remove_department(actor=request.user, tenant=request.tenant, code=request.POST.get("code", ""))
-            else:
-                raise Http404("Not found.")
-        except access.PolicyDenied as exc:
-            error = policy_message(exc)
-        else:
-            return redirect("console:departments")
-    return render(request, "console/departments.html", base_context(
-        request, departments=access.departments(request.tenant), can_manage=can_manage, error=error,
+    rows = [(code, name) for code, name, active in access.departments(request.tenant, with_state=True)
+            if active != _show_inactive(request)]
+    return _entity_list(request, "departments", base_context(
+        request, departments=rows, can_manage=_is_tenant_owner(request),
     ))
+
+
+@tenant_scope
+@require_http_methods(["GET", "POST"])
+def department_detail(request, code=None):
+    if "identity.view" not in request.perms_anywhere or not _is_tenant_owner(request):
+        raise Http404("Not found.")
+    record = next((row for row in access.departments(request.tenant, with_state=True) if row[0] == code), None)
+    if code and record is None:
+        raise Http404("Not found.")
+    ctx = base_context(request, record=record, form=RenameForm(initial={"name": record[1]} if record else {}))
+    if request.method == "GET":
+        return _entity_detail(request, "departments", ctx)
+    action = request.POST.get("action")
+    kwargs = {"actor": request.user, "tenant": request.tenant}
+    try:
+        if code is None:
+            code = add_department(**kwargs, name=request.POST.get("name", ""))
+        elif action == "rename":
+            update_department(**kwargs, code=code, name=request.POST.get("name", ""))
+        elif action in {"deactivate", "reactivate"}:
+            update_department(**kwargs, code=code, active=action == "reactivate")
+        else:
+            raise Http404("Not found.")
+    except access.PolicyDenied as exc:
+        ctx.update(error=policy_message(exc), form=RenameForm(request.POST))
+        return _entity_detail(request, "departments", ctx, status=400)
+    return redirect("console:department_detail", code=code)
 
 
 def _department_tier_groups(request, user, nodes, departments, tiers):
@@ -845,8 +965,43 @@ def role_groups(roles) -> list[tuple[str, list]]:
 @tenant_scope
 def person(request, user_id):
     user, membership = _person(request, user_id)
+    return render(request, "console/person.html", _person_context(request, user, membership))
+
+
+def _person_context(request, user, membership):
     ctx = _grants_ctx(request, user, membership)
     ctx.update(can_remove=ctx["can_end_members"] and membership.is_active and request.user.pk != user.pk and not ctx["is_owner"], can_deactivate=request.user.pk != user.pk and access.can_manage_account(request.user, user), rename_form=RenameForm(initial={"name": user.name}))
+    return ctx
+
+
+@tenant_scope
+@require_http_methods(["GET", "POST"])
+def user_create(request):
+    ctx = base_context(request, form=InviteForm(request.POST if request.method == "POST" else None))
+    if not ctx["can_invite"]:
+        raise Http404("Not found.")
+    if request.method == "GET":
+        return _entity_detail(request, "people", ctx)
+    form = ctx["form"]
+    if form.is_valid():
+        try:
+            user = access.add_member(request.user, request.tenant, **form.cleaned_data)
+            return redirect("console:person", user_id=user.pk)
+        except access.PolicyDenied as exc:
+            ctx["error"] = policy_message(exc)
+    return _entity_detail(request, "people", ctx, status=400)
+
+
+@tenant_scope
+@require_POST
+def user_invite(request, user_id):
+    user, membership = _person(request, user_id)
+    try:
+        access.invite_existing_member(request.user, request.tenant, user)
+    except access.PolicyDenied:
+        raise Http404("Not found.")
+    ctx = _person_context(request, user, membership)
+    ctx["invite_sent"] = True
     return render(request, "console/person.html", ctx)
 
 
@@ -962,9 +1117,7 @@ def account_state(request, user_id):
     except access.PolicyDenied as exc:
         error = policy_message(exc)
     if error:
-        ctx = _grants_ctx(request, user, membership, error=error)
-        ctx.update(can_remove=False, can_deactivate=True, rename_form=RenameForm(initial={"name": user.name}))
-        return render(request, "console/person.html", ctx, status=400)
+        return render(request, "console/person.html", {**_person_context(request, user, membership), "error": error}, status=400)
     return redirect("console:person", user_id=user.pk)
 
 
@@ -1518,7 +1671,7 @@ def _partner_detail(request, key, *, selected):
     if row is None:
         raise Http404("Not found.")
     row["mark"] = integration_mark(key)
-    return row, departments
+    return row, [(code, name) for code, name, active in departments if active or code == row["department"]]
 
 
 @login_required

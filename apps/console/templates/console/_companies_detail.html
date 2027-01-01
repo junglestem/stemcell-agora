@@ -1,0 +1,23 @@
+{% if client_company %}
+<h1>Edit Company</h1>
+<p>{{ client_company.name }}</p>
+{% url 'console:company_detail' client_company.pk as save_url %}
+{% if can_update %}
+<form method="post" action="{{ save_url }}" class="stack">
+  {% csrf_token %}
+  {% with form=company_form %}{% include "console/_location_fields.html" %}{% endwith %}
+  <button class="primary" type="submit" name="action" value="save">Save</button>
+</form>
+{% endif %}
+{% if can_state %}
+{% include "console/_entity_state.html" with csrf_token=csrf_token state_url=save_url active=client_company.is_active object_name=client_company.name consequence="This company and its sites will be deactivated. Its site locations will be archived." only %}
+{% endif %}
+{% else %}
+{% if can_manage_clients %}
+<h1>Add Company</h1>
+<form method="post" action="{% url 'console:company_create' %}" class="row">{% csrf_token %}
+  {% with form=company_form %}{% include "console/_location_fields.html" %}{% endwith %}
+  <button class="primary" type="submit">Create company</button>
+</form>
+{% endif %}
+{% endif %}

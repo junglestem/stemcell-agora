@@ -266,6 +266,7 @@ def create_company(actor, tenant: Tenant, name: str) -> OrgNode:
 @transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def create_client_site(actor, company: OrgNode, **fields) -> Location:
     """A client site: its org node under the client company and its location, in one transaction. Authority: data.create at the company."""
+    tenancy.lock_tenant(company.tenant_id)
     company = tenancy.get_node(company.pk)
     if company is None or company.kind != OrgNode.COMPANY:
         raise LocationError({"company": "A client site goes under a client company."})
@@ -283,6 +284,7 @@ def create_client_site(actor, company: OrgNode, **fields) -> Location:
 @transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def archive_company(actor, company: OrgNode) -> OrgNode:
     """Retire a client company and every client site under it (grants stay stored but no longer reach them). Authority: data.delete at the company."""
+    tenancy.lock_tenant(company.tenant_id)
     company = tenancy.get_node(company.pk)
     if company is None or company.kind != OrgNode.COMPANY:
         raise LocationError({"company": "That is not a client company."})
@@ -307,3 +309,46 @@ def add_site(actor, company: OrgNode, kind: str = "", **fields) -> Location:
     if company.kind == OrgNode.CORPORATE:
         return create_site(actor, company.tenant, kind, **fields)
     return create_client_site(actor, company, **fields)
+
+
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
+def reactivate_location(actor, location):
+    tenancy.lock_tenant(location.tenant_id)
+    loc = Location.objects.select_related("tenant", "node__parent").select_for_update(of=("self",)).get(pk=location.pk)
+    access.require_permission(actor, _retire_permission(loc), _node_for(loc) if loc.is_client_site else tenancy.root_of(loc.tenant))
+    if loc.node_id and not loc.node.parent.is_active:
+        raise LocationError({"name": "Reactivate the company before reactivating this site."})
+    if loc.archived_at is None and (not loc.node_id or loc.node.is_active):
+        return loc
+    loc.archived_at = None
+    loc.save(update_fields=["archived_at", "updated_at"])
+    if loc.node_id:
+        tenancy.set_node_active(loc.node, True)
+    access.record_audit("site.reactivate" if loc.node_id else "location.reactivate", actor=actor, tenant=loc.tenant,
+                        node=_node_for(loc), before={"archived": True}, after={"archived": False, "location": str(loc.pk)})
+    return loc
+
+
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
+def update_company(actor, company, *, name=None, reactivate=False):
+    tenancy.lock_tenant(company.tenant_id)
+    company = tenancy.get_node(company.pk)
+    if company is None or company.kind != OrgNode.COMPANY:
+        raise LocationError({"name": "Choose a client company."})
+    if reactivate:
+        access.require_permission(actor, "data.delete", company)
+        if not company.is_active:
+            tenancy.set_node_active(company, True)
+            access.record_audit("company.reactivate", actor=actor, tenant=company.tenant, node=company,
+                                before={"is_active": False}, after={"is_active": True})
+    else:
+        access.require_permission(actor, "data.update", company)
+        before = company.name
+        try:
+            tenancy.rename_node(company, name)
+        except tenancy.TenancyError as exc:
+            raise LocationError({"name": str(exc)}) from exc
+        if before != company.name:
+            access.record_audit("company.rename", actor=actor, tenant=company.tenant, node=company,
+                                before={"name": before}, after={"name": company.name})
+    return company

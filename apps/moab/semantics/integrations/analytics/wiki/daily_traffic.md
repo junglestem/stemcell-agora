@@ -10,35 +10,35 @@ Alignment: https://www.dublincore.org/specifications/dublin-core/dcmi-type-vocab
 
 ### source_record
 
-The collector key described above.
+The staged row identifier assembled as described above. This collector key has no column in the supplied GA4 reports.
 
 Preferred label: daily traffic record key
 Synonyms: staged record key, row identifier
 
 ### property_id
 
-The numeric property identifier is staged as text from the request path.
+The numeric GA4 property ID from the report request, staged as text. This is collector context with no column in the supplied reports.
 
 Preferred label: Analytics property identifier
 Synonyms: GA4 property ID, reporting property
 
 ### date
 
-The `dimensions.date` value in YYYYMMDD form.
+The report date staged as `dimensions.date` in YYYYMMDD form. Reporting for the jungleSTEM property began on December 28, 2026. Earlier dates have no collected activity.
 
 Preferred label: traffic date
 Synonyms: report day, activity date
 
 ### sessions
 
-The integer value of `metrics.sessions` for the dimensions on this row.
+Sessions recorded by GA4 for this row, staged as the integer `metrics.sessions`.
 
-Preferred label: session count
-Synonyms: visits, traffic sessions
+Preferred label: Sessions
+Synonyms: session count
 
 ### users
 
-The integer `metrics.totalUsers` for this day.
+Total users counts distinct users for this day, staged as the integer `metrics.totalUsers`. The supplied reports display the separate Active users metric.
 
-Preferred label: total users
+Preferred label: Total users
 Synonyms: user count, distinct visitors

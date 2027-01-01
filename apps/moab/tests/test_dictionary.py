@@ -355,6 +355,26 @@ class WikiTests(TestCase):
         # The deployment Dictionary lists both QuickBooks keys under the same display name.
         self.assertEqual(descriptions, [expected, expected])
 
+    def test_dictionary_renders_analytics_report_vocabulary(self):
+        self.client.force_login(self.owner)
+        response = self.client.get(self.pages["Data Dictionary"])
+        self.assertEqual(response.status_code, 200)
+        page = html.fromstring(response.content)
+        for entity, field, term in (
+            ("top_page", "views", "Views counts page and screen views"),
+            ("event", "count", "Event count is the number of times"),
+            ("traffic_source", "sessions", "Sessions recorded by GA4"),
+            ("traffic_source", "source", "Direct and Organic Social"),
+            ("daily_traffic", "users", "Total users counts distinct users"),
+        ):
+            with self.subTest(entity=entity, field=field):
+                descriptions = page.xpath(
+                    '//table[@aria-label=$table]//tr[th/code=$field]/td[last()]/text()',
+                    table=f"{entity} fields", field=field,
+                )
+                self.assertEqual(len(descriptions), 1)
+                self.assertIn(term, descriptions[0])
+
     def test_projection_fixture_and_technical_dictionary_description(self):
         entity = integrations.Entity("fixture_projection", "Fixture projection", (
             integrations.Field("score", "integer", "Technical score description",

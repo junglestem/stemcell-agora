@@ -9,6 +9,6 @@ Synonyms: GA4, website traffic analytics
 
 A failed report or metadata read produces a `property` failure marker. The `report_page` dataset retains the full response pages, including rows, headers, row count, response metadata, and quota information. The `report_metadata` dataset retains definitions for the dimensions and metrics advertised by the property. See the exposure guard for the reasons these operational datasets are excluded.
 
-## Draft provenance
+## Provenance
 
-The row shapes come from the collector and read catalog and the method definition comes from the pinned Google reference. Dublin Core terms describe report rows where applicable. These are draft descriptions.
+Field shapes come from the staged-payload inventory and read catalog. Labels for matching report fields follow the GA4 reports shared on issue #841. The jungleSTEM property began collecting data on December 28, 2026. Earlier dates are empty by design. Dublin Core terms describe report rows where applicable.

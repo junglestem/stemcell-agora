@@ -1,5 +1,6 @@
 """Bound database waits for interactive Configure mutations."""
 from contextlib import contextmanager
+from functools import wraps
 from time import sleep
 
 from django.db import OperationalError, connections, transaction
@@ -14,6 +15,25 @@ class ConfigureWriteBusy(Exception):
             f"{subject} {outcome}. The collector may still be writing integration state, "
             f"or another Configure save may be in progress. Wait 5 seconds, then {next_step}."
         )
+
+
+def configure_action(view):
+    """Signal successful POSTs even when the response only swaps a fragment."""
+    @wraps(view)
+    def wrapped(request, *args, **kwargs):
+        response = view(request, *args, **kwargs)
+        if request.method == "POST" and 200 <= response.status_code < 300 and not getattr(
+            request, "configure_failed", False
+        ):
+            response["X-Configure-Succeeded"] = "true"
+        return response
+
+    return wrapped
+
+
+def configure_error(request, error):
+    request.configure_failed = True
+    return str(error)
 
 
 def configure_write(alias, operation, *, subject, read=False):

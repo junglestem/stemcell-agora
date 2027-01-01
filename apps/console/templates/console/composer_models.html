@@ -3,7 +3,7 @@
 {% block content %}
 <div class="list-heading"><h1>Models</h1></div>
 {% if catalog_error %}{% include "core/callout.html" with tone="warning" headline="Model catalog unavailable" body=catalog_error live="status" only %}{% endif %}
-{% if error and error != catalog_error %}{% include "core/callout.html" with tone="negative" headline="Model couldn’t be changed" body=error live="alert" only %}{% endif %}
+{% if error and error != catalog_error %}{% include "core/callout.html" with tone="negative" headline="Model couldn’t be changed" body=error live="alert" configure=True only %}{% endif %}
 <div class="list-card"><div class="list-table">
 <table id="composer-models">
   <thead><tr><th scope="col">Model</th><th scope="col">Id</th><th scope="col">Selected by</th><th scope="col">Actions</th></tr></thead>

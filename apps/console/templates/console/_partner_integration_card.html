@@ -45,6 +45,6 @@
         {% if row.enabled %}{% include "console/_collector_run_handle.html" with name=row.name guide_example=guide_example only %}{% endif %}
       </span>
     </div>
-    {% if row.key == toggle_key and toggle_error %}{% include "core/callout.html" with tone="negative" body=toggle_error live="alert" only %}{% endif %}
+    {% if row.key == toggle_key and toggle_error %}{% include "core/callout.html" with tone="negative" body=toggle_error live="alert" configure=True only %}{% endif %}
   </td>
 </tr>

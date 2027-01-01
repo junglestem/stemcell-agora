@@ -1,5 +1,5 @@
 {% firstof tone "info" as state %}
-<div class="callout callout--{{ state }}"{% if live %} role="{{ live }}"{% endif %}>
+<div class="callout callout--{{ state }}"{% if live %} role="{{ live }}"{% endif %}{% if configure %} data-configure-error{% endif %}>
   <span class="callout-icon">{% include "core/icon.html" with icon=state only %}</span>
   <div class="callout-copy">
     {% if headline %}<strong>{{ headline }}</strong>{% endif %}

@@ -1,5 +1,5 @@
 {% load static %}
-<div data-shell-section data-section-cache data-section-title="{{ section_title }}"
+<div data-shell-section data-configure-surface data-section-cache data-section-title="{{ section_title }}"
      data-section-scope="{{ section_scope }}" data-section-ttl="{{ section_ttl }}" hx-history="false"
      data-section-hydrate="{% url 'console:partner_integrations' %}"
      data-section-styles="{% static 'console/credential-card.css' %}"
@@ -14,7 +14,7 @@
     <label>System beat (seconds)
       <input id="system-beat-seconds" type="number" name="system_beat_seconds" min="1" max="3600" step="1" required value="{{ beat_seconds }}">
     </label>
-    <div id="beat-error"{% if not beat_error %} hidden{% endif %}>{% if beat_error %}{% include "core/callout.html" with tone="negative" body=beat_error live="alert" only %}{% endif %}</div>
+    <div id="beat-error"{% if not beat_error %} hidden{% endif %}>{% if beat_error %}{% include "core/callout.html" with tone="negative" body=beat_error live="alert" configure=True only %}{% endif %}</div>
   </form>
   <form class="row" method="post" action="{% url 'console:partner_integrations' %}"
         hx-post="{% url 'console:partner_integrations' %}" hx-trigger="change, submit" hx-swap="none" hx-sync="this:queue last">
@@ -23,7 +23,7 @@
     <label>Max threads
       <input id="collector-max-threads" type="number" name="max_threads" min="1" max="2147483647" step="1" required value="{{ max_threads }}">
     </label>
-    <div id="threads-error"{% if not threads_error %} hidden{% endif %}>{% if threads_error %}{% include "core/callout.html" with tone="negative" body=threads_error live="alert" only %}{% endif %}</div>
+    <div id="threads-error"{% if not threads_error %} hidden{% endif %}>{% if threads_error %}{% include "core/callout.html" with tone="negative" body=threads_error live="alert" configure=True only %}{% endif %}</div>
   </form>
   <form id="snapshot-schedule" method="post" action="{% url 'console:partner_integrations' %}"
         hx-post="{% url 'console:partner_integrations' %}" hx-trigger="change, submit" hx-swap="none" hx-sync="this:queue last">

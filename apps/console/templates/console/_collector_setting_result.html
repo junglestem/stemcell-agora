@@ -1,8 +1,8 @@
 {% if setting == "set_system_beat" %}
 <input id="system-beat-seconds" hx-swap-oob="outerHTML" type="number" name="system_beat_seconds" min="1" max="3600" step="1" required value="{{ beat_seconds }}">
-<div id="beat-error" hx-swap-oob="outerHTML"{% if not error %} hidden{% endif %}>{% if error %}{% include "core/callout.html" with tone="negative" body=error live="alert" only %}{% endif %}</div>
+<div id="beat-error" hx-swap-oob="outerHTML"{% if not error %} hidden{% endif %}>{% if error %}{% include "core/callout.html" with tone="negative" body=error live="alert" configure=True only %}{% endif %}</div>
 {% if not error %}{% include "console/_partner_integration_poll.html" with poll_oob=True %}{% endif %}
 {% else %}
 <input id="collector-max-threads" hx-swap-oob="outerHTML" type="number" name="max_threads" min="1" max="2147483647" step="1" required value="{{ max_threads }}">
-<div id="threads-error" hx-swap-oob="outerHTML"{% if not error %} hidden{% endif %}>{% if error %}{% include "core/callout.html" with tone="negative" body=error live="alert" only %}{% endif %}</div>
+<div id="threads-error" hx-swap-oob="outerHTML"{% if not error %} hidden{% endif %}>{% if error %}{% include "core/callout.html" with tone="negative" body=error live="alert" configure=True only %}{% endif %}</div>
 {% endif %}

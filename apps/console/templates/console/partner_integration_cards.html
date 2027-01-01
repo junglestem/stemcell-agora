@@ -1,7 +1,7 @@
 {% if manual_pins >= 2 %}
 {% include "core/callout.html" with tone="neutral" headline="Manual cadence pins" body="Auto follows the system heartbeat. Manual is a cadence a person set." only %}
 {% endif %}
-{% if order_error %}{% include "core/callout.html" with tone="negative" body=order_error live="alert" only %}{% endif %}
+{% if order_error %}{% include "core/callout.html" with tone="negative" body=order_error live="alert" configure=True only %}{% endif %}
 <form id="collector-run-order-form" method="post" action="{% url 'console:partner_integrations' %}"
       hx-post="{% url 'console:partner_integrations' %}" hx-target="#partner-integration-cards"
       hx-sync="#partner-integration-cards:drop" hidden>

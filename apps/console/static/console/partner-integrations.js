@@ -36,6 +36,9 @@ function bindCredential(form) {
             });
             const data = await response.json();
             if (!response.ok) throw Object.assign(new Error(), {configureMessage: data.busy ? data.error : ""});
+            if (response.headers.get("X-Configure-Succeeded") === "true") {
+                form.dispatchEvent(new Event("configure:succeeded", { bubbles: true }));
+            }
             return data.value;
         } finally {
             credentialReads.delete(controller);

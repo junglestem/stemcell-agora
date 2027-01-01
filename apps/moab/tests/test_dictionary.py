@@ -73,11 +73,11 @@ class WikiTests(TestCase):
         index = self.client.get("/help/wiki/")
         self.assertContains(index, "<h1>Wiki Index</h1>")
         page = html.fromstring(index.content)
-        self.assertFalse(page.xpath('//main//time[not(ancestor::table)]'))
-        self.assertEqual(len(page.xpath('//div[@class="list-table"]//tbody/tr')), 7)
+        self.assertFalse(page.xpath("//main//table"))
+        self.assertEqual(len(page.xpath('//ul[@class="wiki-document-list"]/li')), 7)
         for title, url in self.pages.items():
-            row, = page.xpath('//tr[th/a[@href=$url]]', url=url)
-            stamp, = row.xpath('td//time')
+            row, = page.xpath('//ul[@class="wiki-document-list"]/li[a[@href=$url]]', url=url)
+            stamp, = row.xpath('./span[following-sibling::a]/time')
             document = html.fromstring(self.client.get(url).content)
             header, = document.xpath('//main/h1[.=$title]/following-sibling::p[1]//time', title=title)
             self.assertEqual(header.get("datetime"), stamp.get("datetime"))
@@ -97,7 +97,7 @@ class WikiTests(TestCase):
         self.assertIn(b"window.FLOORPLAN = ", artifact)
 
         index = html.fromstring(self.client.get("/help/wiki/").content)
-        line, = index.xpath('//tr[th/a[@href=$url]]', url=self.floorplan_url)
+        line, = index.xpath('//ul[@class="wiki-document-list"]/li[a[@href=$url]]', url=self.floorplan_url)
         stamp, = line.xpath('.//time[@data-local="iso-seconds"]')
         generated_at = stamp.get("datetime")
         self.assertIn(f'"generatedAt":"{generated_at}"'.encode(), artifact)
@@ -116,7 +116,7 @@ class WikiTests(TestCase):
                 index = html.fromstring(self.client.get("/help/wiki/").content)
                 doc = html.fromstring(self.client.get(url).content)
             return (
-                index.xpath('//tr[th/a[@href=$url]]/td//time/@datetime', url=url),
+                index.xpath('//ul[@class="wiki-document-list"]/li[a[@href=$url]]//time/@datetime', url=url),
                 doc.xpath('//main/h1/following-sibling::p[1]//time/@datetime'),
             )
 

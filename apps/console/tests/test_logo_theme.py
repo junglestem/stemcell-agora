@@ -767,19 +767,20 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                             page.evaluate("(theme) => document.documentElement.dataset.theme = theme", theme)
                             expect(logo.locator(shown)).to_be_visible()
                             expect(logo.locator(hidden)).to_be_hidden()
-                expect(page.get_by_text("227 by 56 px", exact=False)).to_be_visible()
+                expect(page.get_by_text("227 by 37.52 px", exact=False)).to_be_visible()
                 self.assertEqual(page.evaluate("() => window.__logoSlot"), 1)
                 page.reload()
                 self.assertEqual(227, logo.evaluate("""element => {
                     const style = getComputedStyle(element);
                     return element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
                 }"""))
-                for mode, dimensions in (("light", (224, 56)), ("dark", (8, 8))):
+                for mode, dimensions in (("light", (150.08, 37.52)), ("dark", (8, 8))):
                     page.evaluate("(mode) => document.documentElement.dataset.theme = mode", mode)
                     image = logo.locator(f".shell-logo-{mode}")
                     expect(image).to_be_visible()
                     box = image.bounding_box()
-                    self.assertEqual(dimensions, (box["width"], box["height"]))
+                    self.assertAlmostEqual(dimensions[0], box["width"], delta=0.05)
+                    self.assertAlmostEqual(dimensions[1], box["height"], delta=0.05)
                     self.assertEqual(logo.evaluate("(element) => getComputedStyle(element).backgroundColor"), "rgba(0, 0, 0, 0)")
                     collapse = page.locator("#shell-collapse")
                     top = collapse.bounding_box()["y"]

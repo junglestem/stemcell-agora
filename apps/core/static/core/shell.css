@@ -645,7 +645,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 .shell-search kbd { margin-inline-start: 8px; font-weight: 600; }
 /* The fixed footer slot keeps Collapse at the same height in both sidebar states. */
 .shell-sidebar-footer { flex: none; margin-block-start: auto; }
-.shell-sidebar-footer:has(.shell-tenant-logo) { --shell-logo-height: 68px; }
+.shell-sidebar-footer:has(.shell-tenant-logo) { --shell-logo-height: 45.56px; }
 [data-collapsed] .shell-sidebar-footer { padding-block-end: var(--shell-logo-height, 0px); }
 .shell-tenant-logo {
   display: grid;
@@ -660,7 +660,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 .shell-tenant-logo img {
   display: block;
   max-width: 100%;
-  max-height: 56px;
+  max-height: 37.52px;
   width: auto;
   height: auto;
   object-fit: contain;

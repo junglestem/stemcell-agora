@@ -239,7 +239,7 @@ class TenantLogoSidebarTests(ConsoleBase):
         block = css[css.index(".shell-tenant-logo {"):css.index(".app-frame[data-collapsed]")]
         image = re.search(r"\.shell-tenant-logo img \{([^}]*)\}", block).group(1)
         self.assertIn("max-width: 100%", image)
-        self.assertIn("max-height: 56px", image)
+        self.assertIn("max-height: 37.52px", image)
         self.assertIn("width: auto", image)
         self.assertIn("height: auto", image)
         self.assertIn("object-fit: contain", image)

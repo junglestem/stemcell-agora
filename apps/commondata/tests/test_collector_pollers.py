@@ -3730,6 +3730,43 @@ class GrafanaTests(SimpleTestCase):
                 "INFLUX_PRISM_BUCKET": "stemcell-moab-prism",
             }, handler)
 
+    def test_annotation_pages_stop_at_the_retention_cutoff(self):
+        window_from = int(NOW.replace(year=2025).timestamp() * 1000)
+        window_to = int(NOW.timestamp() * 1000)
+        page_size = grafana.ANNOTATION_LIMIT
+        history = [
+            {"id": offset, "time": window_from + offset}
+            for offset in range(2 * page_size - 1, -page_size - 1, -1)
+        ]
+        windows = []
+
+        def handler(method, url, kwargs):
+            path = self._path(url)
+            if path == grafana.ANNOTATIONS_PATH:
+                params = kwargs["params"]
+                windows.append((params["from"], params["to"]))
+                if params["to"] < window_from:
+                    return 500, {}, None
+                return 200, [
+                    item for item in history if params["from"] <= item["time"] <= params["to"]
+                ][:params["limit"]], None
+            if path == grafana.RULER_PATH:
+                return 200, {}, None
+            if path == grafana.STATES_PATH:
+                return 200, {"data": {"groups": []}}, None
+            return 200, [], None
+
+        outcome, _calls = run(grafana.poll, {"GRAFANA_READ_TOKEN": "grafana"}, {
+            "GRAFANA_URL": "https://grafana.example.test",
+        }, handler)
+        self.assertEqual(windows, [(window_from, window_to), (window_from, window_from + page_size - 1)])
+        self.assertFalse(outcome.failed, outcome.error_class)
+        self.assertEqual(
+            [(record.payload["id"], record.state) for record in outcome.records
+             if record.dataset == grafana.ANNOTATIONS_DATASET],
+            [(item["id"], "settled") for item in history[:2 * page_size]],
+        )
+
     def test_stages_every_folder_rule_silence_dashboard_and_annotation(self):
         """Previously withheld rows land: unbound folders, every rule, silences, dashboards, annotations."""
         folders = [

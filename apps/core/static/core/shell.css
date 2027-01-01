@@ -1059,6 +1059,13 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 .list-table th { background: var(--elevation-0, var(--bubble)); }
 .list-table :is(th, td) { padding: var(--pad-cell-y) var(--pad-cell-x); vertical-align: middle; }
 .list-table tbody tr:last-child td { border-bottom: 0; }
+.list-table a[data-shell-detail] {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  min-width: 24px;
+  vertical-align: middle;
+}
 .list-table .badge { background: var(--bubble); border: 0; padding: 2px 8px; font-weight: 600; }
 .list-table .badge.ok { background: var(--success-surface); }
 .list-table .badge.off { background: var(--danger-surface); }
@@ -1132,7 +1139,7 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 .list-tabs a {
   padding: 4px 12px;
   border: 1px solid transparent;
-  border-radius: var(--radius-button);
+  border-radius: var(--radius-chip);
   color: var(--text);
   text-decoration: none;
 }
@@ -1141,6 +1148,12 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   border-color: var(--focus-ring);
   box-shadow: var(--shadow-raise);
   font-weight: 600;
+}
+
+@media (pointer: coarse), (max-width: 640px) {
+  .list-table a[data-shell-detail] { min-height: 44px; min-width: 44px; }
+  .page .list-heading .list-icon-button { min-height: 44px; width: 44px; }
+  .list-tabs a { display: inline-flex; align-items: center; min-height: 44px; }
 }
 
 /* Secondary shell actions use the ghost surface. */

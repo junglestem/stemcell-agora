@@ -79,13 +79,6 @@ def _rows(cursor, tenant):
     return {row[0]: row[1:] for row in cursor.fetchall()}
 
 
-def _departments(cursor, tenant):
-    cursor.execute("""
-        SELECT code, name FROM public.tenant_department WHERE tenant_id = %s ORDER BY name
-    """, (tenant.pk,))
-    return cursor.fetchall()
-
-
 def _document(value):
     return json.loads(value) if isinstance(value, str) else value
 
@@ -116,7 +109,7 @@ def partner_catalog(*, actor, node, selected=None):
     known_models = {item["id"] for item in model_choices}
     with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
         current = _rows(cursor, node.tenant)
-        departments = _departments(cursor, node.tenant)
+        departments = access.departments(node.tenant, with_state=True)
         beat = read_beat(cursor)
         rows = []
         for key, (credentials, fields, _) in CATALOG.items():
@@ -223,6 +216,9 @@ def change_partner(*, actor, node, key, action, data):
         if row is None:
             raise PartnerError("Integration is unavailable.")
         enabled, declared, current, scope, assigned, cadence_mode = row
+        if action in {"save", "set_department"} and department != assigned:
+            if department not in dict(access.departments(node.tenant, active_only=True)):
+                raise PartnerError("Select a department.")
         current, scope = _document(current), _document(scope)
         if action in {"add_site", "remove_site", "restore_site"}:
             return _store_sites(cursor, key, action, data, current)

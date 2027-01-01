@@ -1,9 +1,9 @@
 {% extends "console/base.html" %}
 {% block title %}People · {{ tenant.name }}{% endblock %}
 {% block content %}
-<div class="list-heading">
-<h1>People</h1>
-<div class="list-actions">{% if can_invite %}<a class="list-add" href="#invite-person">Invite someone</a>{% endif %}</div>
-</div>
+{% if can_invite %}{% url "console:user_create" as add_url %}{% endif %}
+{% include "console/_entity_heading.html" with heading="People" add_url=add_url add_label="Add user" only %}
 <div id="people-body">{% include "console/_people_body.html" %}</div>
+{% url "console:people" as list_url %}
+{% include "console/_entity_sidecar.html" with heading="People" list_id="people-body" list_url=list_url only %}
 {% endblock %}

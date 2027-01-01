@@ -73,39 +73,43 @@ class DepartmentTests(TestCase):
         self.assign("operations")
         self.assert_can_read(self.reader, True)
 
-    def test_department_choices_and_removal_follow_live_assignments(self):
+    def test_department_deactivation_preserves_assignments_and_hides_new_choices(self):
         w = self.world
         self.client.force_login(w.olive)
         page = reverse("console:departments")
+        add = reverse("console:department_create")
         grants = reverse("console:person", args=[self.reader.pk])
-        result = self.client.get(page)
-        self.assertTemplateUsed(result, "console/departments.html")
-        self.assertEqual({name for _, name in result.context["departments"]},
-                         {"Finance", "Operations", "Customer Service", "Human Resources", "Sales & Marketing"})
-        self.assertRedirects(self.client.post(page, {"action": "add", "name": "Research"}), page)
+        self.assertContains(self.client.get(page), 'aria-label="Add department"')
+        self.assertContains(self.client.get(add), "<h1>Add Department</h1>", html=True)
+        response = self.client.post(add, {"name": "Research"})
         code = next(code for code, name in access.departments(w.acme) if name == "Research")
-        self.assertContains(self.client.get(grants), "Research")
-
-        tier_url = reverse("console:department_tier", args=[self.reader.pk])
-        self.assertRedirects(self.client.post(tier_url, {
-            "department": code, "tier": "view", "node": w.north.pk,
-        }), grants)
-        self.assertContains(self.client.post(page, {"action": "remove", "code": code}), "assigned user grants")
-        self.grant(code, w.north, "")
+        detail = reverse("console:department_detail", args=[code])
+        self.assertRedirects(response, detail)
+        self.assertContains(self.client.get(page), f'href="{detail}" data-shell-detail')
+        self.assertNotContains(self.client.get(page), "data-delete-name")
+        self.assertEqual(self.client.post(page, {"action": "remove", "code": code}).status_code, 405)
         self.assign(code)
         self.grant(code, w.north)
         self.assert_can_read(self.reader, True)
-        self.grant(code, w.north, "")
-        self.assertContains(self.client.post(page, {"action": "remove", "code": code}), "assigned integrations")
-        self.assign("finance")
-        self.assertRedirects(self.client.post(page, {"action": "remove", "code": code}), page)
-        self.assertNotContains(self.client.get(grants), "Research")
+
+        self.assertRedirects(self.client.post(detail, {"action": "deactivate"}), detail)
+        self.assertNotContains(self.client.get(page), "Research")
+        self.assertContains(self.client.get(f"{page}?state=inactive"), "Research")
+        self.assertContains(self.client.get(detail), ">Reactivate<")
+        self.assertContains(self.client.get(grants), "Research ·")
+        self.assertNotContains(self.client.get(grants), f'name="department" value="{code}"')
+        self.assert_can_read(self.reader, True)
+        with self.assertRaises(access.PolicyDenied):
+            self.grant(code, w.south)
+        self.assertRedirects(self.client.post(detail, {"action": "reactivate"}), detail)
+        self.assertContains(self.client.get(page), "Research")
+        self.assertNotContains(self.client.get(f"{page}?state=inactive"), "Research")
 
     def test_department_writes_require_the_tenant_owner(self):
         w = self.world
         self.client.force_login(self.admin)
         page = reverse("console:departments")
         self.assertNotContains(self.client.get(page), "Add department")
-        self.assertEqual(self.client.post(page, {"action": "add", "name": "Research"}).status_code, 404)
+        self.assertEqual(self.client.post(reverse("console:department_create"), {"name": "Research"}).status_code, 404)
         with self.assertRaisesMessage(access.PolicyDenied, "Only the tenant owner"):
             access.set_department_tier(self.admin, self.reader, w.north, "finance", "view")

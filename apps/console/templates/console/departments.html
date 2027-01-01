@@ -1,29 +1,9 @@
 {% extends "console/base.html" %}
 {% block title %}Departments · {{ tenant.name }}{% endblock %}
 {% block content %}
-<div class="list-heading"><h1>Departments</h1></div>
-{% if error %}{% include "core/callout.html" with tone="negative" headline="Department couldn’t be saved" body=error live="alert" only %}{% endif %}
-<div class="list-card"><div class="list-table">
-<table>
-  <thead><tr><th scope="col">Name</th>{% if can_manage %}<th scope="col">Actions</th>{% endif %}</tr></thead>
-  <tbody>
-    {% for code, name in departments %}
-    <tr><td>{{ name }}</td>{% if can_manage %}<td>
-      <form method="post" class="inline">{% csrf_token %}
-        <input type="hidden" name="code" value="{{ code }}">
-        {% include "core/delete_button.html" with object_name=name kind="department" submit_name="action" submit_value="remove" only %}
-      </form>
-    </td>{% endif %}</tr>
-    {% empty %}
-    <tr><td colspan="{% if can_manage %}2{% else %}1{% endif %}">No departments yet.</td></tr>
-    {% endfor %}
-  </tbody>
-</table>
-</div></div>
-{% if can_manage %}
-<form method="post" class="row">{% csrf_token %}
-  <label>Department name <input name="name" required></label>
-  <button class="primary" type="submit" name="action" value="add">Create department</button>
-</form>
-{% endif %}
+{% if can_manage %}{% url "console:department_create" as add_url %}{% endif %}
+{% include "console/_entity_heading.html" with heading="Departments" add_url=add_url add_label="Add department" only %}
+<div id="departments-body">{% include "console/_departments_body.html" %}</div>
+{% url "console:departments" as list_url %}
+{% include "console/_entity_sidecar.html" with heading="Departments" list_id="departments-body" list_url=list_url only %}
 {% endblock %}

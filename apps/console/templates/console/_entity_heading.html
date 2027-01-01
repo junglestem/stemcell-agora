@@ -1,0 +1,12 @@
+<div class="list-heading">
+  <h1>{{ heading }}</h1>
+  <div class="list-actions">
+    {% if add_url %}
+    <form method="get" action="{{ add_url }}" data-shell-detail>
+      <button class="list-icon-button" type="submit" aria-haspopup="dialog" aria-label="{{ add_label }}" title="{{ add_label }}" id="entity-add">
+        {% include "core/icon.html" with icon="plus" only %}
+      </button>
+    </form>
+    {% endif %}
+  </div>
+</div>

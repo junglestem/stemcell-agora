@@ -518,7 +518,10 @@ def pin(request, pk):
         raise Http404
     if not generation.ok:
         return JsonResponse({"error": generation.refusal, "state": "refused"}, status=410)
-    return JsonResponse({**payload, "source": "pin", "title": saved.title, "pin": {"pinnable": True, "id": pk}})
+    return JsonResponse({
+        **payload, "source": "pin", "sources": saved.spec["keys"],
+        "title": saved.title, "pin": {"pinnable": True, "id": pk},
+    })
 
 
 @require_POST

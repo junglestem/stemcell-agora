@@ -613,6 +613,16 @@
   const card = document.getElementById("scope-card");
   if (opener && card) opener.addEventListener("click", () => { if (!card.open) openScope(card); });
   const baseline = document.getElementById("scope-baseline");
+  function selectSources(selected) {
+    let changed = false;
+    for (const item of sources()) {
+      const pressed = ready(item) && selected.includes(item.dataset.key);
+      if (pressed === on(item)) continue;
+      item.setAttribute("aria-pressed", String(pressed));
+      changed = true;
+    }
+    if (changed) save();
+  }
   function selectOnly(target) {
     window.MoabShell.closePin();
     for (const item of sources()) item.setAttribute("aria-pressed", String(item === target));
@@ -628,7 +638,7 @@
   renderTiles();
   const nameOf = (key, fallback) => { const item = sources().find((i) => i.dataset.key === key); const label = item && item.querySelector(".src-label"); return label ? label.textContent : fallback !== undefined ? fallback : key; };
   window.MoabSelection = {
-    keys, cycle, cap: () => Math.max(0, ...drawers.map((d) => d.cap)), nameOf, replaceGroup, renderTiles,
+    keys, cycle, selectSources, cap: () => Math.max(0, ...drawers.map((d) => d.cap)), nameOf, replaceGroup, renderTiles,
     drawer: (prefix) => drawers.find((d) => d.prefix === prefix) || null,
     pendingOrderHold() { return readPendingOrder(); },
   };

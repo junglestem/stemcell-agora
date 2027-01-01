@@ -66,8 +66,7 @@ def _rows(cursor, tenant):
     cursor.execute("""
         SELECT i.integration_key, i.enabled, i.department_code, i.credential_env, i.settings,
                i.target_scope, i.cadence_seconds, i.cadence_mode, i.aligned_beat_seconds,
-               i.model_override, i.tuned_model, i.tune_state, i.tuned_at,
-               i.tune_due_at, i.bakeoff, stat.measured_at, stat.full_writes,
+               i.model_override, stat.measured_at, stat.full_writes,
                stat.stored_dittos, stat.skipped_full_writes, i.run_order,
                s.consecutive_failures, s.last_success_at, s.last_error_class,
                i.request_budget, i.failure_backoff, s.backoff_until
@@ -109,7 +108,7 @@ def _credential_label(key, name):
 def partner_catalog(*, actor, node, selected=None):
     _owner(actor, node)
     from apps.moab.services import (
-        TUNE_LABELS, choices, reason_text, registered_specs, resolve_model, selection_appearance,
+        choices, registered_specs, resolve_model, selection_appearance,
     )
     default_model = settings.COMPOSER_MODEL
     specs = registered_specs()
@@ -123,19 +122,17 @@ def partner_catalog(*, actor, node, selected=None):
         for key, (credentials, fields, _) in CATALOG.items():
             (
                 enabled, department, declared, document, scope, cadence_seconds, cadence_mode, aligned_beat,
-                override, tuned, tune_state, tuned_at, _tune_due_at, bakeoff,
+                override,
                 measured_at, full_writes, stored_dittos, skipped_full_writes, run_order,
                 failures, last_success, error_class, request_budget, failure_backoff, backoff_until,
             ) = current.get(key, (
                 False, None, credentials, settings_document(fields, {}), {}, beat, "auto", beat,
-                None, None, "never", None, None, None, None, None, None, None, None,
+                None, None, None, None, None, None,
                 None, None, None, 60, True, None,
             ))
             seconds = effective_cadence(cadence_mode, cadence_seconds, aligned_beat, beat)
             waiting = key in current and backing_off(backoff_until)
-            tune_state = tune_state or "never"
-            resolved = resolve_model(override, tuned, default_model)
-            bakeoff_document = _document(bakeoff) if bakeoff else None
+            resolved = resolve_model(override, default_model)
             api = collector_api_badge(enabled, failures, last_success, backing_off=waiting)
             shown = seconds if key in current else None
             row = {
@@ -153,15 +150,9 @@ def partner_catalog(*, actor, node, selected=None):
                 "beat": beat_badge(cadence_mode if key in current else "auto", seconds),
                 "refresh_beat": beat,
                 "list_badge": cadence_status_badge(api, shown, cadence_mode),
-                "model": selection_appearance(override, tuned, default_model, specs),
+                "model": selection_appearance(override, default_model, specs),
                 "model_id": resolved if resolved in known_models else "",
-                "tune_state": tune_state,
-                "tune_label": TUNE_LABELS.get(tune_state, "Never tuned"),
-                "tuned_at": tuned_at,
-                "tune_polling": tune_state == "tuning",
                 "model_choices": model_choices,
-                "bakeoff": bakeoff_document if isinstance(bakeoff_document, dict) else None,
-                "bakeoff_reason": reason_text(bakeoff_document.get("reason")) if isinstance(bakeoff_document, dict) else "",
             }
             if key == selected:
                 names = vault.credential_names(declared)
@@ -215,7 +206,7 @@ def change_partner(*, actor, node, key, action, data):
         if action in {"save", "disable"}:
             # Enablement changes the set accepted by the run-order editor.
             tenancy.lock_tenant(node.tenant_id)
-        if action in {"save", "auto_tune", "set_model", "add_site", "remove_site",
+        if action in {"save", "set_model", "add_site", "remove_site",
                       "set_cadence", "set_request_budget", "set_failure_backoff"}:
             cursor.execute("""
                 INSERT INTO public.collector_integration
@@ -246,21 +237,6 @@ def change_partner(*, actor, node, key, action, data):
         if action == "disable":
             cursor.execute("UPDATE public.collector_integration SET enabled = false WHERE integration_key = %s", (key,))
             return
-        if action == "auto_tune":
-            # The previous selection keeps serving. This request gets a new
-            # generation and drops the previous bakeoff, so an open tune
-            # section does not show the last run as this one's result. A
-            # battery already running for an older generation cannot apply
-            # over this one, and it may clear only the override that was
-            # current when its own request was made.
-            cursor.execute("""
-                UPDATE public.collector_integration
-                SET tune_state = 'tuning', tune_due_at = NULL, bakeoff = NULL,
-                    tune_generation = tune_generation + 1,
-                    tune_clear_generation = override_generation
-                WHERE integration_key = %s
-            """, (key,))
-            return
         if action == "set_model":
             from apps.moab.services import choices
             model = str(data.get("model") or "").strip()
@@ -269,7 +245,7 @@ def change_partner(*, actor, node, key, action, data):
                 raise PartnerError("Choose a model from the list.")
             cursor.execute("""
                 UPDATE public.collector_integration
-                SET model_override = %s, override_generation = override_generation + 1
+                SET model_override = %s
                 WHERE integration_key = %s
             """, (model, key))
             return
@@ -320,12 +296,7 @@ def change_partner(*, actor, node, key, action, data):
             _store_run_order(cursor, [*_run_order(cursor, node.tenant), key])
         cursor.execute("""
             UPDATE public.collector_integration SET enabled = true, department_tenant_id = %s,
-                department_code = %s, settings = %s, target_scope = %s,
-                tune_state = CASE WHEN enabled OR tune_state <> 'never' THEN tune_state ELSE 'tuning' END,
-                tune_due_at = CASE WHEN enabled OR tune_state <> 'never' THEN tune_due_at ELSE NULL END,
-                bakeoff = CASE WHEN enabled OR tune_state <> 'never' THEN bakeoff ELSE NULL END,
-                tune_generation = CASE WHEN enabled OR tune_state <> 'never' THEN tune_generation ELSE tune_generation + 1 END,
-                tune_clear_generation = CASE WHEN enabled OR tune_state <> 'never' THEN tune_clear_generation ELSE override_generation END
+                department_code = %s, settings = %s, target_scope = %s
             WHERE integration_key = %s
         """, (node.tenant_id, department, Jsonb(document), Jsonb(scope), key))
         _store_cadence(cursor, key, cadence_plan)

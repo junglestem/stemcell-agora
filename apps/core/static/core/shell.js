@@ -11,11 +11,6 @@
     const active = document.activeElement;
     if (!target || !active || active === document.body) return;
     if (target === active || target.contains(active)) {
-      // The tune section keeps polling while its button is focused. Its own
-      // trigger already skips an open menu or a dirty model choice. A button
-      // is not an edit the way a field is, so that poll may still swap.
-      const editing = active.closest?.("input, textarea, select, abos-dropdown");
-      if (target.id === "model-tune" && !editing) return;
       event.detail.shouldSwap = false;
     }
   });

@@ -88,8 +88,6 @@ urlpatterns = [
     path("configure/partner-integrations/", views.partner_integrations, name="partner_integrations"),
     path("configure/partner-integrations/<slug:key>/status/", views.partner_integration_status,
          name="partner_integration_status"),
-    path("configure/partner-integrations/<slug:key>/tune/", views.partner_integration_tune,
-         name="partner_integration_tune"),
     path("configure/partner-integrations/<slug:key>/", views.partner_integration_detail,
          name="partner_integration_detail"),
     path("organizations/departments/", views.departments, name="departments"),

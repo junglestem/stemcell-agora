@@ -1821,8 +1821,8 @@ Integration registry and capture configuration.
 | `demo_owner_sub` | text, null |  |
 | `department_tenant_id` | uuid, null | Composite FK (org_node_id, department_tenant_id) → `tenancy_orgnode(id, tenant_id)`. Composite FK (department_tenant_id, department_code) → `tenant_department(tenant_id, code)`. |
 | `department_code` | text, null | Composite FK (department_tenant_id, department_code) → `tenant_department(tenant_id, code)`. |
-| `model_override` | text, null |  |
-| `tuned_model` | text, null |  |
+| `model_override` | text, null | Manual composer model. Unset integrations use `COMPOSER_MODEL`. |
+| `tuned_model` | text, null | Legacy selection retained for rollout compatibility. |
 | `tune_state` | text, DB default `'never'::text` |  |
 | `tuned_at` | timestamptz, null |  |
 | `tune_due_at` | timestamptz, null |  |

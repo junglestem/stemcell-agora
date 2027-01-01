@@ -1,5 +1,4 @@
 """The tenant owner manages the composer model registry (#394)."""
-import json
 import re
 from importlib.util import find_spec
 from io import StringIO
@@ -17,8 +16,6 @@ from django.urls import reverse
 
 from apps.access.models import AuditEntry
 from apps.core.logo_color import contrast
-from apps.moab.integrations.generation import Generation
-from apps.moab.model_bakeoff import run_queued
 from apps.moab.model_registry import CANDIDATES, PALETTE
 from apps.moab.services import choices
 from config.testkit import RealCommitTestCase, World, member
@@ -54,7 +51,7 @@ def _pair(model_id):
 def _selection(key):
     with connection.cursor() as cursor:
         cursor.execute("""
-            SELECT model_override, tuned_model, tune_state
+            SELECT model_override
             FROM collector_integration WHERE integration_key = %s
         """, [key])
         return cursor.fetchone()
@@ -69,14 +66,13 @@ def _reset_extra_models():
         )
 
 
-def _store(key, *, override=None, tuned=None):
+def _store(key, *, override=None):
     with connection.cursor() as cursor:
         cursor.execute("""
             UPDATE collector_integration
-            SET model_override = %s, tuned_model = %s,
-                tune_state = CASE WHEN %s IS NULL THEN 'never' ELSE 'tuned' END
+            SET model_override = %s
             WHERE integration_key = %s
-        """, [override, tuned, tuned, key])
+        """, [override, key])
 
 
 @override_settings(**KEY)
@@ -145,28 +141,28 @@ class ComposerModelTests(TestCase):
         self.assertEqual(self.client.post(self.url, {"action": "add", "model": NEW}).status_code, 404)
 
     def test_a_failed_catalog_keeps_the_registry_and_refuses_the_add(self):
-        _store("github", tuned=SONNET)
+        _store("github", override=SONNET)
         self.catalog_error = requests.ConnectionError("catalog-boom")
         page = self.client.get(self.url)
         refused = self.client.post(self.url, {"action": "add", "model": NEW})
         html = page.content.decode()
         self.assertContains(page, "Model catalog unavailable")
-        self.assertContains(page, "The model catalog is unavailable. Registered models and auto-tune keep working.")
+        self.assertContains(page, "The model catalog is unavailable. Registered models remain available.")
         self.assertNotIn("catalog-boom", html)
         self.assertNotIn('id="add-model"', html)
         self.assertContains(page, "Claude Sonnet 4.6")
         self.assertContains(page, "Muse Wonder")
         self.assertContains(refused, "Model catalog unavailable", status_code=400)
         self.assertNotIn("Model couldn’t be changed", refused.content.decode())
-        self.assertEqual(_selection("github"), (None, SONNET, "tuned"))
+        self.assertEqual(_selection("github"), (SONNET,))
         self.assertEqual(_pair(SONNET), CANDIDATES[0].pair())
         self.assertEqual(_pair(MUSE), CANDIDATES[1].pair())
         self.assertIsNone(_pair(NEW))
 
     def test_an_added_model_joins_the_dropdown_and_keeps_other_selections(self):
-        _store("github", tuned=SONNET)
-        _store("homeassistant", tuned=MUSE)
-        _store("plaid", tuned=SONNET)
+        _store("github", override=SONNET)
+        _store("homeassistant", override=MUSE)
+        _store("plaid", override=SONNET)
         self.catalog_items[2] = {"id": NEW, "name": "  OpenAI:   GPT Test  "}
         added = self.client.post(self.url, {"action": "add", "model": NEW})
         args, kwargs = self.catalog_calls[-1]
@@ -189,8 +185,8 @@ class ComposerModelTests(TestCase):
         saved = self.client.post(self.detail("github"), {"action": "set_model", "model": NEW})
         self.assertEqual(saved.status_code, 302)
         self.assertEqual(_selection("github")[0], NEW)
-        self.assertEqual(_selection("plaid"), (None, SONNET, "tuned"))
-        self.assertEqual(_selection("homeassistant"), (None, MUSE, "tuned"))
+        self.assertEqual(_selection("plaid"), (SONNET,))
+        self.assertEqual(_selection("homeassistant"), (MUSE,))
         detail = self.client.get(self.detail("github"))
         self.assertContains(detail, NEW_LABEL)
         again = self.client.post(self.url, {"action": "add", "model": NEW})
@@ -209,11 +205,6 @@ class ComposerModelTests(TestCase):
         refused = self.client.post(self.url, {"action": "remove", "model": NEW})
         self.assertContains(refused, "This model is selected by 1 integration.", status_code=400)
         self.assertIsNotNone(_pair(NEW))
-        _store("github", tuned=NEW)
-        self.assertContains(
-            self.client.post(self.url, {"action": "remove", "model": NEW}),
-            "This model is selected by 1 integration.", status_code=400,
-        )
         _store("github")
         with connection.cursor() as cursor:
             cursor.execute("SELECT count(*) FROM collector_integration")
@@ -270,38 +261,6 @@ class ComposerModelTests(TestCase):
         self.assertContains(page, "No models are available to add.")
         self.assertNotContains(page, 'id="add-model"')
 
-    def test_an_added_model_joins_the_auto_tune_candidates(self):
-        self._add(NEW, NEW_LABEL)
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                UPDATE collector_integration
-                SET tune_state = 'tuning', tune_due_at = NULL, model_override = NULL, tuned_model = NULL
-                WHERE integration_key = 'github'
-            """)
-
-        def generate(*_args, **kwargs):
-            if kwargs.get("model") == NEW:
-                return Generation(ok=False, assist_applied=False, outcome="unsupported")
-            return Generation(
-                ok=True, assist_applied=True, queries=("one",),
-                datasets={"rows": {"rows": [1]}},
-                usage={"calls": 1, "cost": 0.01, "cost_known": True},
-            )
-
-        with patch("apps.moab.model_bakeoff._blocker", return_value=None), patch(
-            "apps.moab.model_bakeoff.integrations.generate", side_effect=generate,
-        ):
-            self.assertEqual(run_queued(connection), "github")
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT tuned_model, tune_state, bakeoff FROM collector_integration WHERE integration_key = 'github'")
-            tuned, state, bakeoff = cursor.fetchone()
-        if isinstance(bakeoff, str):
-            bakeoff = json.loads(bakeoff)
-        self.assertEqual((tuned, state), (SONNET, "tuned"))
-        labels = [item["label"] for item in bakeoff["candidates"]]
-        self.assertEqual(labels, ["Claude Sonnet 4.6", "Muse Wonder", NEW_LABEL])
-        self.assertEqual(bakeoff["winner"], SONNET)
-
     def _add(self, model_id, label):
         if not any(item["id"] == model_id for item in self.catalog_items):
             self.catalog_items.append({"id": model_id, "name": label})
@@ -322,15 +281,15 @@ class ComposerModelTests(TestCase):
     ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False, **KEY,
 )
 class ComposerModelBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
-    def test_the_owner_adds_selects_tunes_and_removes_a_model(self):
+    def test_the_owner_adds_selects_and_removes_a_model(self):
         from playwright.sync_api import expect, sync_playwright
 
         world = World()
         call_command("seed_collector_config", org_node_id=world.acme_root.pk, verbosity=0)
         _reset_extra_models()
-        _store("github", tuned=SONNET)
-        _store("plaid", tuned=SONNET)
-        _store("homeassistant", tuned=MUSE)
+        _store("github", override=SONNET)
+        _store("plaid", override=SONNET)
+        _store("homeassistant", override=MUSE)
         catalog = _body({"id": NEW, "name": NEW_LABEL})
         self.client.force_login(world.olive)
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
@@ -434,8 +393,8 @@ class ComposerModelBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     page.evaluate("() => window.AgoraTheme.set('dark')")
                     self.assertEqual(paint(page, "#shell-detail .lv-badge-model", "title")[0], dark)
                     page.evaluate("() => window.AgoraTheme.set('light')")
-                    sidecar.get_by_role("button", name="Auto-tune").click()
-                    expect(sidecar.locator("#tune-state")).to_contain_text("Tuning")
+                    choose(page, sidecar.locator('abos-dropdown:has(select[name="model"]) .abos-dropdown-trigger'), CANDIDATES[0].label)
+                    expect(sidecar.locator(f'[aria-label$="| {CANDIDATES[0].label}"]')).to_be_visible()
                 finally:
                     browser.close()
 
@@ -445,20 +404,6 @@ class ComposerModelBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 and call.kwargs.get("allow_redirects") is False
                 for call in get.call_args_list
             ))
-
-            def generate(*_args, **kwargs):
-                if kwargs.get("model") == NEW:
-                    return Generation(ok=False, assist_applied=False, outcome="unsupported")
-                return Generation(
-                    ok=True, assist_applied=True, queries=("one",),
-                    datasets={"rows": {"rows": [1]}},
-                    usage={"calls": 1, "cost": 0.01, "cost_known": True},
-                )
-
-            with patch("apps.moab.model_bakeoff._blocker", return_value=None), patch(
-                "apps.moab.model_bakeoff.integrations.generate", side_effect=generate,
-            ):
-                self.assertEqual(run_queued(connection), "github")
 
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(
@@ -471,14 +416,8 @@ class ComposerModelBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                         "name": session.key, "value": session.value, "url": self.live_server_url,
                     }])
                     page.goto(self.live_server_url + reverse("console:partner_integrations"))
-                    expect(page.locator(f'#plaid [aria-label$="| {CANDIDATES[0].label}"]')).to_be_visible()
-                    expect(page.locator(f'#homeassistant [aria-label$="| {CANDIDATES[1].label}"]')).to_be_visible()
-                    page.locator("#edit-github").click()
-                    sidecar = page.locator("dialog.shell-detail")
-                    expect(sidecar.locator("#bakeoff-scores")).to_contain_text(NEW_LABEL)
-                    expect(sidecar.locator("#bakeoff-scores")).to_contain_text("Claude Sonnet 4.6")
-                    expect(sidecar.locator("#bakeoff-scores")).to_contain_text("Muse Wonder")
-                    expect(sidecar.locator(f'[aria-label$="| {CANDIDATES[0].label}"]')).to_be_visible()
+                    expect(page.locator("#plaid").get_by_role("cell", name=CANDIDATES[0].label)).to_be_visible()
+                    expect(page.locator("#homeassistant").get_by_role("cell", name=CANDIDATES[1].label)).to_be_visible()
                     page.goto(self.live_server_url + reverse("console:composer_models"))
                     expect(page.get_by_role("button", name=f"Remove {NEW_LABEL}")).to_be_visible()
                     page.get_by_role("button", name=f"Remove {NEW_LABEL}").click()

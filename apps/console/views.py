@@ -440,7 +440,7 @@ def style_guide(request):
         {
             "key": f"guide-{key}", "name": name, "mark": integration_mark(key),
             "enabled": enabled, "api": collector_api_badge(enabled, failures, raised_at, backing_off),
-            "list_badge": {"value": cadence}, "model": selection_appearance(None, None, model),
+            "list_badge": {"value": cadence}, "model": selection_appearance(None, model),
         }
         for key, name, enabled, failures, backing_off, cadence, model in (
             ("github", "GitHub", True, 0, False, "300s (auto)", "anthropic/claude-sonnet-4.6"),
@@ -1455,7 +1455,7 @@ def partner_integration_detail(request, key):
                 )
             stays_open = action in {
                 "set_cadence", "set_request_budget", "set_failure_backoff",
-                "rotate", "set_department", "auto_tune", "set_model", "add_site", "remove_site", "restore_site",
+                "rotate", "set_department", "set_model", "add_site", "remove_site", "restore_site",
             }
             if action in {"remove_site", "restore_site"} and request.POST.get("return_to") == "integration_list":
                 stays_open = False
@@ -1465,7 +1465,7 @@ def partner_integration_detail(request, key):
                     return render(request, "console/_partner_save_result.html", {**cards, "close_sidecar": True})
             elif not htmx or action not in {
                 "set_cadence", "set_request_budget", "set_failure_backoff",
-                "auto_tune", "set_model", "rotate", "set_department",
+                "set_model", "rotate", "set_department",
             }:
                 if stays_open:
                     return redirect("console:partner_integration_detail", key=key)
@@ -1483,8 +1483,8 @@ def partner_integration_detail(request, key):
         return render(request, "console/_partner_save_result.html", {
             **cards, "save_fragment": template, "row": row, "error": error,
         }, status=400 if error else 200)
-    tune_fragment = htmx and action in {"auto_tune", "set_model"}
-    row, departments = _partner_detail(request, key, selected=None if tune_fragment else key)
+    model_fragment = htmx and action == "set_model"
+    row, departments = _partner_detail(request, key, selected=None if model_fragment else key)
     if htmx and action == "rotate":
         credential = next(
             (item for item in row["credentials"] if item["name"] == request.POST.get("credential_name")), None,
@@ -1500,11 +1500,11 @@ def partner_integration_detail(request, key):
             **cards, "save_fragment": "console/_partner_department_result.html",
             "row": row, "error": error, "department_saved": not error,
         })
-    if tune_fragment:
+    if model_fragment:
         return render(request, "console/_partner_save_result.html", {
-            **cards, "save_fragment": "console/_model_tune.html",
-            "row": row, "tune_error": error, "oob_badge": True,
-        }, status=400 if error and action == "auto_tune" else 200)
+            **cards, "save_fragment": "console/_partner_model.html",
+            "row": row, "model_error": error, "oob_badge": True,
+        })
     response = render(request, "console/partner_integration_detail.html", {
         **cards, "row": row, "departments": departments, "error": error, "refresh_beat": system_beat_seconds(),
     }, status=400 if error else 200)
@@ -1525,29 +1525,12 @@ def _partner_detail(request, key, *, selected):
 @never_cache
 @require_safe
 def partner_integration_status(request, key):
-    """Live badges, tune state, and scores. The detail page polls this."""
+    """Live integration badges. The detail page polls this."""
     _partner_owner(request)
     row, departments = _partner_detail(request, key, selected=key)
     response = render(request, "console/_partner_live.html", {
         "row": row, "departments": departments, "error": "",
         "refresh_beat": system_beat_seconds(), "poll": True,
-    })
-    response["X-ABOS-Section-Scope"] = section_scope(request)
-    return response
-
-
-@login_required
-@never_cache
-@require_safe
-def partner_integration_tune(request, key):
-    """The model-tune section while a tune is running. That section polls this."""
-    _partner_owner(request)
-    row, _departments = _partner_detail(request, key, selected=None)
-    cards = {}
-    if request.headers.get("X-Shell-Detail") == "true" and not row["tune_polling"]:
-        cards = _partner_saved_card(request, key)
-    response = render(request, "console/_partner_save_result.html", {
-        **cards, "save_fragment": "console/_model_tune.html", "row": row, "tune_error": "", "oob_badge": True,
     })
     response["X-ABOS-Section-Scope"] = section_scope(request)
     return response

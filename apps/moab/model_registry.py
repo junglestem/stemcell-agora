@@ -1,6 +1,6 @@
 """The one composer-model registry (#345, #394).
 
-The stored list is what a tune may try and what a badge may paint. Colors are
+The stored list is what an owner may select and what a badge may paint. Colors are
 assigned from ``PALETTE`` when the owner adds a model, and the seed rows keep
 the two measured pairs. Nothing else maps a model to a color.
 
@@ -11,16 +11,6 @@ and the rows migration 0023 inserts. ``BY_ID`` is that seed index only.
 from dataclasses import dataclass
 
 from django.core.exceptions import PermissionDenied
-
-# Measured Dec 22, 2026. These are the initial tuned selections, not a
-# request-time map. Migration 0019 writes them once onto rows that already
-# existed. The recurring collector seed does not.
-INITIAL_TUNED = {
-    "anthropic/claude-sonnet-4.6": (
-        "github", "godaddy", "plaid", "grafana", "proxmox", "quickbooks", "unifi_home", "websites",
-    ),
-    "meta/muse-wonder": ("homeassistant", "porkbun", "render"),
-}
 
 # Indigo and violet, then further pairs. All sit outside the health hues
 # (red ~25, amber ~85, green ~150). Each light and dark pair clears 4.5:1 for
@@ -58,7 +48,7 @@ PALETTE = (
 )
 
 CATALOG_UNAVAILABLE = (
-    "The model catalog is unavailable. Registered models and auto-tune keep working. "
+    "The model catalog is unavailable. Registered models remain available. "
     "Adding a model is unavailable until the catalog answers."
 )
 LABEL_TEXT = ("#181819", "#f8f6f0")
@@ -113,7 +103,6 @@ NEUTRAL = ModelSpec("", "—", *NEUTRAL_LIGHT, *NEUTRAL_DARK)
 # Seed index. A running app reads registered_specs().
 BY_ID = {spec.id: spec for spec in CANDIDATES}
 
-TUNE_LABELS = {"never": "Never tuned", "tuning": "Tuning", "tuned": "Tuned"}
 
 
 def model_label_sizers():
@@ -149,15 +138,14 @@ def _stored_specs():
     return tuple(ModelSpec(*row) for row in rows)
 
 
-def resolve_model(override, tuned, default):
-    """Manual override, then the tuned winner, then the global default.
+def resolve_model(override, default):
+    """Manual override, then the global default.
 
     An empty string is unset. This is the stored choice, not a chain of
     models tried while answering one question.
     """
-    for value in (override, tuned):
-        if isinstance(value, str) and value.strip():
-            return value.strip()
+    if isinstance(override, str) and override.strip():
+        return override.strip()
     return default if isinstance(default, str) else ""
 
 
@@ -174,9 +162,9 @@ def appearance(model_id, specs=None):
     return (found or NEUTRAL).paint(sizers)
 
 
-def selection_appearance(override, tuned, default, specs=None):
+def selection_appearance(override, default, specs=None):
     """Paint for the model an integration is actually using."""
-    return appearance(resolve_model(override, tuned, default), specs)
+    return appearance(resolve_model(override, default), specs)
 
 
 def choices(default, specs=None):
@@ -248,7 +236,6 @@ def _selection_counts(cursor, default):
         FROM (
             SELECT CASE
                 WHEN model_override IS NOT NULL AND btrim(model_override) <> '' THEN btrim(model_override)
-                WHEN tuned_model IS NOT NULL AND btrim(tuned_model) <> '' THEN btrim(tuned_model)
                 ELSE %s
             END AS selected
             FROM public.collector_integration
@@ -393,23 +380,3 @@ def restore_model(*, actor, node, registration):
             "composer_model.restore", actor=actor, tenant=node.tenant, node=node,
             after={"model": model_id, "label": label},
         )
-
-
-def backfill_initial_tunes(cursor):
-    """Write the Dec 22 selections onto legacy rows that have never been tuned.
-
-    Migration 0019 is the caller, and it runs while the only rows are ones that
-    already existed. The recurring seed must not call this: a disabled row it
-    just inserted has to stay untuned so the first enable queues a bakeoff.
-    A later tune or a manual override is left alone. Square is not in the map,
-    so it stays unset.
-    """
-    for model, keys in INITIAL_TUNED.items():
-        cursor.execute("""
-            UPDATE public.collector_integration
-            SET tuned_model = %s, tune_state = 'tuned', tuned_at = now()
-            WHERE integration_key = ANY(%s)
-              AND model_override IS NULL
-              AND tuned_model IS NULL
-              AND tune_state = 'never'
-        """, (model, list(keys)))

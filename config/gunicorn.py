@@ -19,8 +19,6 @@ def post_worker_init(worker):
     from django.conf import settings
 
     from apps.commondata.capture_health_loop import start as start_capture_health
-    from apps.moab.bakeoff_loop import start as start_model_bakeoff
 
-    # These daemons own worker-local threads and database connections.
-    start_model_bakeoff()
+    # This daemon owns worker-local threads and database connections.
     start_capture_health(settings.AGORA_DB_ALIAS)

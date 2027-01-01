@@ -60,7 +60,7 @@ class Completion:
 
 
 def model_for_integration(key: str | None) -> str:
-    """The model stored for this integration: override, then tuned winner, then the global default.
+    """The model stored for this integration: override, then the global default.
 
     A question does not try another model when this one fails. ``key`` is None for an
     ask that spans more than one integration, which stays on the global default.
@@ -69,14 +69,11 @@ def model_for_integration(key: str | None) -> str:
 
     if not key:
         return settings.COMPOSER_MODEL
-    found = _stored_selection(key)
-    if found is None:
-        return settings.COMPOSER_MODEL
-    return resolve_model(found[0], found[1], settings.COMPOSER_MODEL) or settings.COMPOSER_MODEL
+    return resolve_model(_stored_override(key), settings.COMPOSER_MODEL)
 
 
-def _stored_selection(key: str):
-    """``(override, tuned)`` from the integration record, or None when the row cannot be read.
+def _stored_override(key: str) -> str | None:
+    """The override from the integration record, when available.
 
     A test that forbids database access has no record, so the caller uses the global default.
     A real database error still propagates: this is not a second model to try.
@@ -89,10 +86,11 @@ def _stored_selection(key: str):
     try:
         with connections[alias].cursor() as cursor:
             cursor.execute(
-                "SELECT model_override, tuned_model FROM public.collector_integration WHERE integration_key = %s",
+                "SELECT model_override FROM public.collector_integration WHERE integration_key = %s",
                 (key,),
             )
-            return cursor.fetchone()
+            row = cursor.fetchone()
+            return row[0] if row else None
     except Exception as exc:
         if exc.__class__.__name__ != "DatabaseOperationForbidden":
             raise

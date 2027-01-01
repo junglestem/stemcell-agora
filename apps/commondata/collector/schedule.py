@@ -524,9 +524,6 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
         # next boundary is the one stored.
         defer_missed_auto(connection, wall() if wall is not None else ask_at)
     housekeep(connection, _as_utc(wall()) if wall is not None else now, log)
-    # The bakeoff does not run here. This process has no composer settings, no
-    # moab_ro login, and its owner reads sit on the dummy default database.
-    # The deployed web process runs the queued tune on the web database layout.
     return bool(due)
 
 

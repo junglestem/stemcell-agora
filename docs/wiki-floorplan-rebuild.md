@@ -6,13 +6,12 @@ The box needs the pinned Floorplan plugin (0.11.0), its authenticated Codex CLI,
 Node.js, Python 3, Git and GitHub CLI.
 
 After the script is on `main`, run from the sweep worker using its existing
-Tailscale proxy configuration. Substitute the charter's herd box 1 SSH destination
-for `HERD_BOX_1`.
+Tailscale proxy configuration and the pinned SSH host key.
 
 ```sh
 ssh -T -o BatchMode=yes \
   -o UserKnownHostsFile=/home/hatch/.ssh/known_hosts \
-  -i /home/hatch/.ssh/id_ed25519 rexy@HERD_BOX_1 \
+  -i /home/hatch/.ssh/id_ed25519 rexy@jstem-devops \
   'sudo -n -H -u charlie bash -o pipefail -c "gh api -H Accept:application/vnd.github.raw+json repos/junglestem/stemcell-agora/contents/tools/rebuild_wiki_floorplan.sh?ref=main | bash -s -- --publish"'
 ```
 

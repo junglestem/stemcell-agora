@@ -79,6 +79,7 @@ class PartnerIntegrationTests(TestCase):
         for key, labels in expected.items():
             with self.subTest(integration=key):
                 response = self.client.get(self.detail(key))
+                self.assertNotRegex(response.content.decode(), r'(?i)name="[^"]*time_?zone[^"]*"')
                 credentials = response.context["row"]["credentials"]
                 self.assertEqual(tuple(credential["label"] for credential in credentials), labels)
                 # The shared SVG must stay bounded even before the stylesheet loads.
@@ -591,6 +592,7 @@ class PartnerIntegrationTests(TestCase):
         self.assertNotContains(page, "Apply and enable")
         self.assertContains(page, 'name="access_token"')
         self.assertContains(page, 'name="refresh_token"')
+        self.assertNotContains(page, 'name="QBO_TIME_ZONE"')
 
     def test_vault_setup_commits_without_an_apply_credential_button(self):
         call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())

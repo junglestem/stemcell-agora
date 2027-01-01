@@ -25,8 +25,8 @@ INTEGRATIONS = (
     ("porkbun", ("PORKBUN_API_KEY", "PORKBUN_SECRET_API_KEY"), (), "operations"),
     ("grafana", ("GRAFANA_READ_TOKEN",), ("GRAFANA_URL",), "operations"),
     ("websites", (), (), "operations"),
-    ("quickbooks", ("QBO_CLIENT_ID", "QBO_CLIENT_SECRET", "COLLECTOR_VAULT_KEY"), ("QBO_REALM_ID", "QBO_ENVIRONMENT", "QBO_TIME_ZONE"), "finance"),
-    ("quickbooks_demo", ("QBO_CLIENT_ID", "QBO_CLIENT_SECRET", "COLLECTOR_VAULT_KEY"), ("QBO_REALM_ID", "QBO_ENVIRONMENT", "QBO_TIME_ZONE"), "finance"),
+    ("quickbooks", ("QBO_CLIENT_ID", "QBO_CLIENT_SECRET", "COLLECTOR_VAULT_KEY"), ("QBO_REALM_ID", "QBO_ENVIRONMENT"), "finance"),
+    ("quickbooks_demo", ("QBO_CLIENT_ID", "QBO_CLIENT_SECRET", "COLLECTOR_VAULT_KEY"), ("QBO_REALM_ID", "QBO_ENVIRONMENT"), "finance"),
     # GA4. The property list and the service-account key are not seeded. The row stays disabled
     # until an operator sets GA_PROPERTY_IDS and the key path.
     ("analytics", ("GOOGLE_APPLICATION_CREDENTIALS",), ("GA_PROPERTY_IDS",), "sales_marketing"),

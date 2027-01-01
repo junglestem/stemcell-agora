@@ -246,7 +246,10 @@
 }
 .app-signed-in .stack:has(> label > input:where(
   :not([type]), [type="text"], [type="email"], [type="url"], [type="password"], [type="tel"]
-)) {
+)),
+.app-signed-in .stack:has(> label > input:where(
+  :not([type]), [type="text"], [type="email"], [type="url"], [type="password"], [type="tel"]
+)) + .entity-actions {
   max-width: var(--form-column-width);
 }
 :where(.app-signed-in :is(.page, .shell-detail, .shell-search)) input:where(

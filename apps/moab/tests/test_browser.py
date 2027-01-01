@@ -928,7 +928,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     if (canvas.closest("#pinned-result")) {
                         canvas.dataset.contextAtMount = document.querySelector("#context-tiles .ctx-label").textContent;
                     }
-                    return mount(canvas, ...args);
+                    return mount.call(window.MoabCanvas, canvas, ...args);
                 };
             }""")
 

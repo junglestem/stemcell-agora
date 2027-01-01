@@ -46,10 +46,20 @@ def purge_captures(connection, now):
             if not cursor.fetchone()[0]:
                 continue
             cursor.execute("""
-                SELECT integration_key FROM public.collector_integration
+                SELECT capture_generation FROM public.collector_integration
+                WHERE integration_key = %s
+            """, (key,))
+            generation = cursor.fetchone()
+            record_expired_ids = _record_expired_ids(cursor, key, threshold)
+            cursor.execute("""
+                SELECT capture_generation FROM public.collector_integration
                 WHERE integration_key = %s FOR UPDATE
             """, (key,))
-            removed, tombstones = _purge_integration(cursor, key, threshold, now)
+            if cursor.fetchone() != generation:
+                # A binding reset raced the scan. Recompute on the next pass.
+                transaction.set_rollback(True, using=connection.alias)
+                continue
+            removed, tombstones = _purge_integration(cursor, key, threshold, now, record_expired_ids)
             if not removed and not tombstones:
                 # Release locks acquired by this check even if housekeeping
                 # runs inside a caller's transaction.
@@ -97,8 +107,8 @@ def _record_expired_ids(cursor, key, threshold):
     return ids
 
 
-def _purge_integration(cursor, key, threshold, now):
-    expiry_params = (_record_expired_ids(cursor, key, threshold), key, threshold)
+def _purge_integration(cursor, key, threshold, now, record_expired_ids):
+    expiry_params = (record_expired_ids, key, threshold)
     cursor.execute(EXPIRED_FACTS + "SELECT DISTINCT endpoint_id FROM expired_facts", expiry_params)
     endpoints = [endpoint for endpoint, in cursor.fetchall()]
     if not endpoints:

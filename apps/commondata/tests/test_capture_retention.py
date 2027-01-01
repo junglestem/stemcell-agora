@@ -6,7 +6,9 @@ from unittest.mock import patch
 from django.core.management import call_command
 from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 
+from apps.commondata.collector import retention
 from apps.commondata.collector.retention import purge_captures
 from apps.commondata.collector.stage import Record, stage_records
 from apps.commondata.collector.window import cutoff
@@ -61,8 +63,18 @@ class CaptureRetentionTests(TestCase):
                     (endpoint_id, source_record, observed_at, captured_at, state, marker)
                 VALUES (%s, 'resighted', %s, %s, 'settled', 'ditto')
             """, (endpoint, self.threshold, self.threshold))
-        with self.assertLogs("collector.retention", "INFO") as evidence:
+        with (
+            self.assertLogs("collector.retention", "INFO") as evidence,
+            CaptureQueriesContext(connection) as queries,
+        ):
             self.assertEqual(purge_captures(connection, self.now), (2, 1))
+        lock_and_scan = [
+            "scan" if "CLOSE collector_record_age" in query["sql"] else "lock"
+            for query in queries
+            if "CLOSE collector_record_age" in query["sql"]
+            or ("collector_integration" in query["sql"] and "FOR UPDATE" in query["sql"])
+        ]
+        self.assertEqual(lock_and_scan, ["scan", "lock"])
         self.assertIn("facts deleted=2, records retired=1", evidence.output[0])
         self.assertEqual(purge_captures(connection, self.now), (0, 0))
         with connection.cursor() as cursor:
@@ -73,6 +85,30 @@ class CaptureRetentionTests(TestCase):
             self.assertEqual(cursor.fetchall(), [("dormant", "tombstone", None), ("resighted", "", "42")])
             cursor.execute("SELECT source_record FROM public.facts_record_current")
             self.assertEqual(cursor.fetchall(), [("resighted",)])
+
+    def test_purge_discards_candidates_when_generation_moves_during_scan(self):
+        with connection.cursor() as cursor:
+            stage_records(cursor, self.integration, [
+                Record("invoice", "aged", {"TxnDate": "2027-02-27"}, scope={"account": "1234"}),
+            ], self.threshold - timedelta(days=1))
+
+        def scan_with_reset(cursor, key, threshold):
+            ids = scan(cursor, key, threshold)
+            self.assertEqual(len(ids), 1)
+            cursor.execute("""
+                UPDATE public.collector_integration
+                SET capture_generation = capture_generation + 1
+                WHERE integration_key = %s
+            """, (key,))
+            return ids
+
+        scan = retention._record_expired_ids
+        with patch.object(retention, "_record_expired_ids", side_effect=scan_with_reset):
+            self.assertEqual(purge_captures(connection, self.now), (0, 0))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT source_record, marker FROM public.facts_fact")
+            self.assertEqual(cursor.fetchall(), [("aged", "")])
+        self.assertEqual(purge_captures(connection, self.now), (1, 1))
 
     def test_complete_sweep_retires_invoice_that_aged_out_after_capture(self):
         invoice = Record("invoice", "aged", {"TxnDate": "2027-02-27"},

@@ -28,7 +28,8 @@ from django.utils.crypto import salted_hmac
 from psycopg.types.json import Jsonb
 
 from apps.commondata.collector import vault
-from apps.commondata.collector.budget import collecting_records, get_gate
+from apps.commondata.collector.bounded_stage import stage_spool
+from apps.commondata.collector.budget import collecting_records, collecting_secrets, get_gate
 from apps.commondata.collector.errors import BudgetExhausted, NotConfigured, PollError
 from apps.commondata.collector.health import clear_settled_retry, reconcile_integration_health
 from apps.commondata.collector.heartbeat import (
@@ -40,6 +41,7 @@ from apps.commondata.collector.http import Http
 from apps.commondata.collector.pollers import DEFAULT_RUN_ORDER
 from apps.commondata.collector.pollers.qbo_auth import CLIENT_ENV, INTEGRATION_KEYS, KEY_ENV
 from apps.commondata.collector.project import guard, guard_text, secret_values
+from apps.commondata.collector.spool import Spool, reap
 from apps.commondata.collector.stage import Outcome, Record, stage_records
 
 LOGGER = logging.getLogger("collector")
@@ -445,6 +447,8 @@ def housekeep(connection, now, log=None):
             from apps.commondata.collector.retention import purge_captures
 
             purge_captures(connection, now)
+            with connection.cursor() as cursor:
+                reap(cursor, now, POLL_LOCK_NAMESPACE)
         except Exception:
             if not log:
                 raise
@@ -1016,6 +1020,10 @@ def _claim_entry(ctx, mark):
                         row["capture_generation"] = generation
                         row["cursor"] = None
                 cursor.execute("UPDATE public.collector_run SET started_at = %s WHERE id = %s", (moment, run_id))
+                cursor.execute("""
+                    SELECT bounded_settlement FROM public.collector_integration WHERE integration_key = %s
+                """, (key,))
+                ctx["bounded_settlement"] = cursor.fetchone()[0]
                 ctx["run_id"] = run_id
                 ctx["started"] = moment
                 if row["due_at"] is None and _on_auto_mark(row, mark):
@@ -1046,17 +1054,44 @@ def _run_entry(ctx, invoke):
     gate = get_gate()
     token = gate.bind(row["key"], row.get("request_budget"))
     try:
-        with collecting_records() as built:
+        with _read_spool(ctx) as spool, collecting_records(spool) as built, collecting_secrets() as learned:
             try:
                 outcome = invoke()
+                if spool is not None and not isinstance(outcome, Outcome):
+                    outcome = Outcome(outcome)
             except BudgetExhausted:
-                outcome = Outcome(list(built), budget_limited=True)
+                if spool is None:
+                    outcome = Outcome(list(built), budget_limited=True, secrets=learned)
+                else:
+                    spool.select_fallback()
+                    outcome = Outcome(budget_limited=True, secrets=learned)
                 return outcome, None, _closed(ctx["started"], ctx["wall"])
             except Exception as exc:
                 return None, exc, _closed(ctx["started"], ctx["wall"])
         return outcome, None, _closed(ctx["started"], ctx["wall"])
     finally:
         gate.unbind(token)
+
+
+@contextmanager
+def _read_spool(ctx):
+    if not ctx.get("bounded_settlement"):
+        yield None
+        return
+    connection = ctx["connection"]
+    if ctx["caller_atomic"]:
+        spool = Spool(connection, ctx["run_id"])
+        ctx["spool"] = spool
+        yield spool
+        return
+
+    writer = connection.copy(alias="collector_spool")
+    spool = Spool(writer, ctx["run_id"])
+    ctx["spool"] = spool
+    try:
+        yield spool
+    finally:
+        writer.close()
 
 
 @contextmanager
@@ -1187,7 +1222,8 @@ def _close_poll(ctx, outcome, exc, finished):
     budget_limited = bool(getattr(outcome, "budget_limited", False))
     failed = bool(outcome.failed) and not budget_limited
     error_class = outcome.error_class if failed else None
-    record_count = len(outcome.records)
+    spool = ctx.get("spool")
+    record_count = spool.selected if spool else len(outcome.records)
     try:
         with settlement_memory(log, row, run_id, record_count), transaction.atomic(using=connection.alias):
             with connection.cursor() as cursor:
@@ -1200,6 +1236,8 @@ def _close_poll(ctx, outcome, exc, finished):
                         UPDATE public.collector_run SET finished_at = %s, outcome = 'skipped'
                         WHERE id = %s
                     """, (finished, run_id))
+                    if spool:
+                        spool.delete(cursor)
                     return
                 complete_datasets = getattr(outcome, "complete_datasets", ())
                 capture_complete = not (
@@ -1207,22 +1245,27 @@ def _close_poll(ctx, outcome, exc, finished):
                     or getattr(outcome, "resume_after", None) is not None
                 )
                 gate_counts = {dataset: {} for dataset in complete_datasets}
-                gate_counts.update({record.dataset: {} for record in outcome.records if record.empty})
+                empty_datasets = set()
+                if not spool:
+                    empty_datasets.update(record.dataset for record in outcome.records if record.empty)
                 stage_counts = {}
                 prune_before = getattr(outcome, "prune_before", None)
                 prune_datasets = getattr(outcome, "prune_datasets", ())
                 # An empty enumeration still carries a cutoff. Staging has to run
                 # so sources that were not probed can age out of their endpoints.
                 # A budget stop keeps what it read and does not retire the rest.
-                if outcome.records or complete_datasets or (prune_before is not None and prune_datasets):
-                    staged = stage_records(
-                        cursor, row, outcome.records, now,
+                if record_count or complete_datasets or (prune_before is not None and prune_datasets):
+                    stage = stage_spool if spool else stage_records
+                    extra = {"empty_datasets": empty_datasets} if spool else {}
+                    staged = stage(
+                        cursor, row, spool if spool else outcome.records, now,
                         complete=capture_complete,
                         complete_datasets=complete_datasets,
                         present_sources=getattr(outcome, "present_sources", None),
                         prune_before=prune_before,
                         prune_datasets=prune_datasets,
                         gate_counts=stage_counts,
+                        **extra,
                     )
                 else:
                     staged = 0
@@ -1265,6 +1308,7 @@ def _close_poll(ctx, outcome, exc, finished):
                             now, key, dataset, row["org_node_id"], row["rbac_domain"],
                             list(sources), now,
                         ))
+                gate_counts.update({dataset: {} for dataset in empty_datasets})
                 gate_counts.update(stage_counts)
                 if not failed:
                     for dataset, sources in getattr(outcome, "refreshed_sources", {}).items():
@@ -1302,6 +1346,8 @@ def _close_poll(ctx, outcome, exc, finished):
                     wall=wall,
                     log=log,
                 )
+                if spool:
+                    spool.delete(cursor)
     except Exception as settle_exc:
         _finish(
             connection, row, run_id, now, completed=completed, finished=finished, wall=wall,
@@ -1315,7 +1361,7 @@ def _close_poll(ctx, outcome, exc, finished):
         log(f"collector {key} {'failed ' + error_class if failed and error_class else 'failed' if failed else 'settled'}")
         log(
             f"collector {key} run={run_id} settlement_seconds={monotonic() - settle_started:.3f} "
-            f"records={record_count} staged={staged} "
+            f"records={record_count} staged={staged} spool_rows={spool.constructed if spool else 0} "
             f"partial={bool(getattr(outcome, 'partial', False))} "
             f"resume_after={getattr(outcome, 'resume_after', None)}"
         )

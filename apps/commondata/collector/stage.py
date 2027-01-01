@@ -50,6 +50,38 @@ class Record:
         note_record(self)
 
 
+    def __getattr__(self, name):
+        if name == "payload" and "_spool" in self.__dict__:
+            return self._spool.payload(self._construction_seq)
+        raise AttributeError(name)
+
+    def set_scope(self, scope):
+        self.scope = scope
+        if "_spool" in self.__dict__:
+            self._spool.update_scope(self._construction_seq, scope)
+
+
+class SelectedRecords:
+    """Append selected records directly instead of collecting a poll-wide list."""
+
+    def __init__(self, spool):
+        self.spool = spool
+
+    def append(self, record):
+        self.spool.select(record._construction_seq)
+
+    def extend(self, records):
+        for record in records:
+            self.append(record)
+
+
+def record_batch():
+    from apps.commondata.collector.budget import record_spool
+
+    spool = record_spool()
+    return SelectedRecords(spool) if spool else []
+
+
 class Outcome:
     """What one poll read. ``cursor`` is non-secret bookkeeping. An empty cursor clears a
     completed sweep even when some of its reads failed. Other cursors require a settled run.
@@ -82,7 +114,14 @@ class Outcome:
                  resume_after=None, rate_limit=None, complete_datasets=(), partial=False, present_sources=None,
                  refreshed_datasets=(), refreshed_sources=None, prune_before=None, prune_datasets=(),
                  budget_limited=False):
-        self.records = list(records or [])
+        from apps.commondata.collector.budget import record_spool
+
+        spool = record_spool()
+        if spool is None:
+            self.records = list(records or [])
+        elif records is not None and not isinstance(records, SelectedRecords):
+            for record in records:
+                spool.select(record._construction_seq)
         self.cursor = cursor
         self.failed = failed
         self.budget_limited = bool(budget_limited)
@@ -223,6 +262,17 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
         )
     if capture:
         capture.finish()
+    prune_datasets = tuple(prune_datasets) if prune_before is not None else ()
+    prune_present = _prune_presence(records, prune_datasets) if prune_datasets else None
+    _finish_endpoints(cursor, integration, touched, prune_present, prune_datasets, prune_before)
+    if isinstance(integration, dict) and complete and (staged or retired) and (not capture or capture.complete):
+        integration["ditto_capture"] = bool(
+            capture and admitted_count and capture.dittos == admitted_count and not retired
+        )
+    return staged
+
+
+def _finish_endpoints(cursor, integration, touched, prune_present, prune_datasets, prune_before):
     for endpoint_id, record in touched.items():
         cursor.execute("""
             UPDATE public.facts_endpoint AS endpoint
@@ -240,7 +290,7 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
     # names, and an empty enumeration never reaches an endpoint at all.
     aged = False
     if prune_before is not None and prune_datasets:
-        _prune_absent(cursor, integration, records, prune_datasets, prune_before)
+        _prune_absent(cursor, integration, prune_present, prune_datasets, prune_before)
         aged = True
     if aged or any(record.keep or record.prune_before is not None for record in touched.values()):
         # The same batch that dropped an endpoint's expired facts drops the skip
@@ -249,11 +299,6 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
         from apps.commondata.collector.compression import retain_compression_window
 
         retain_compression_window(cursor, integration.get("key") if isinstance(integration, dict) else None)
-    if isinstance(integration, dict) and complete and (staged or retired) and (not capture or capture.complete):
-        integration["ditto_capture"] = bool(
-            capture and admitted_count and capture.dittos == admitted_count and not retired
-        )
-    return staged
 
 
 # These collectors enumerate the credential's scope. The configured binding can
@@ -317,6 +362,10 @@ def _retire_absent(cursor, integration, capture, prepared, complete_datasets, un
         present[endpoint].add(source)
         if not record.snapshot or source != record.source_record or unique[endpoint, source] != 1:
             unsafe.add(record.dataset)
+    return _retire_present(cursor, integration, capture, complete_datasets, present_sources, present, unsafe)
+
+
+def _retire_present(cursor, integration, capture, complete_datasets, present_sources, present, unsafe):
     carried = present_sources or {}
     cursor.execute("""
         SELECT id, dataset FROM public.facts_endpoint
@@ -378,21 +427,18 @@ def retained_observation_sql(fact="fact", endpoint="endpoint"):
     """
 
 
-def _prune_absent(cursor, integration, records, datasets, prune_before):
-    """Delete aged facts for sources this cycle did not emit.
-
-    The per-record prune leaves a current pointer in place, which is the right
-    rule for a source that was just observed. A source missing from a complete
-    enumeration has no newer observation coming. Once its last rows are older
-    than the cutoff they go, including the current pointer and, when that row
-    is the endpoint's latest, the endpoint pointer. A full row that a younger
-    ditto inside the window still reconstructs from stays.
-    """
+def _prune_presence(records, datasets):
     datasets = frozenset(str(dataset) for dataset in datasets)
     present = defaultdict(set)
     for record in records:
         if record.dataset in datasets and not record.empty:
             present[record.dataset].add(str(record.source_record))
+    return present
+
+
+def _prune_absent(cursor, integration, present, datasets, prune_before):
+    """Delete aged facts for sources this cycle did not emit."""
+    datasets = frozenset(str(dataset) for dataset in datasets)
     cursor.execute("""
         SELECT id, dataset FROM public.facts_endpoint
         WHERE integration_key = %s AND dataset = ANY(%s)

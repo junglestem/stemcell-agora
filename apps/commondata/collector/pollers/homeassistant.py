@@ -6,7 +6,7 @@ from urllib.parse import quote
 from apps.commondata.collector.capture import payload_hash
 from apps.commondata.collector.errors import PollError, propagate_throttle
 from apps.commondata.collector.redact import redact
-from apps.commondata.collector.stage import Outcome, Record
+from apps.commondata.collector.stage import Outcome, Record, record_batch
 
 from .common import base_url, request_json, require_credentials, require_setting, source_id
 
@@ -75,7 +75,8 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
 
     config = get(CONFIG_PATH, dict)
     states = _objects(get(STATES_PATH, list))
-    records = [Record(CONFIG_DATASET, "config", config, snapshot=True)]
+    records = record_batch()
+    records.append(Record(CONFIG_DATASET, "config", config, snapshot=True))
     complete = {CONFIG_DATASET}
     entity_ids = []
     for index, item in enumerate(states):
@@ -84,6 +85,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
             entity_ids.append(entity_id)
         records.append(Record(STATE_DATASET, source_id(item, index, "entity_id"), item, snapshot=True))
     states_complete = len(entity_ids) == len(states)
+    del states
     if states_complete:
         complete.add(STATE_DATASET)
 

@@ -25,6 +25,7 @@ DEFAULT_HOST_INTERVAL = 1.0
 
 _scope = contextvars.ContextVar("collector_budget_scope", default=None)
 _records = contextvars.ContextVar("collector_budget_records", default=None)
+_learned_secrets = contextvars.ContextVar("collector_budget_secrets", default=None)
 _gate = None
 
 
@@ -164,18 +165,44 @@ def using_budget(gate):
 def note_record(record):
     """Keep a record built during the open poll, so a budget stop can stage it."""
     bucket = _records.get()
-    if bucket is not None:
+    if isinstance(bucket, list):
         bucket.append(record)
+    elif bucket is not None:
+        record._construction_seq = bucket.append(record)
+        record._spool = bucket
+        del record.payload
+
+
+def record_spool():
+    bucket = _records.get()
+    return None if isinstance(bucket, list) else bucket
 
 
 @contextmanager
-def collecting_records():
-    bucket = []
+def collecting_records(spool=None):
+    bucket = [] if spool is None else spool
     token = _records.set(bucket)
     try:
         yield bucket
     finally:
         _records.reset(token)
+
+
+def note_secrets(*values):
+    """Keep issued credentials in memory if a later request exhausts the budget."""
+    secrets = _learned_secrets.get()
+    if secrets is not None:
+        secrets.update(value for value in values if isinstance(value, str) and value.strip())
+
+
+@contextmanager
+def collecting_secrets():
+    secrets = set()
+    token = _learned_secrets.set(secrets)
+    try:
+        yield secrets
+    finally:
+        _learned_secrets.reset(token)
 
 
 @contextmanager

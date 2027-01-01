@@ -19,7 +19,7 @@ from urllib.parse import urljoin, urlsplit
 
 from apps.commondata.collector.budget import outbound
 from apps.commondata.collector.errors import BudgetExhausted
-from apps.commondata.collector.stage import Outcome, Record
+from apps.commondata.collector.stage import Outcome, Record, record_batch
 from apps.commondata.collector.website_sites import probe_targets, seed_targets
 
 # The seed, so a cycle with no stored list still probes the original six. Tests patch this.
@@ -76,7 +76,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
 
 
 def _from_attempts(attempts, prune_before, *, budget_limited=False):
-    records = []
+    records = record_batch()
     failed = False
     error_class = None
     for slug, item in attempts:

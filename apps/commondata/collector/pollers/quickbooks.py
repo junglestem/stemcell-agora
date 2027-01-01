@@ -50,10 +50,11 @@ from datetime import date, timedelta, timezone
 from decimal import Decimal
 from time import monotonic
 
+from apps.commondata.collector.budget import note_secrets
 from apps.commondata.collector.errors import BudgetExhausted, NotConfigured, PollError
 from apps.commondata.collector.http import status_error
 from apps.commondata.collector.project import guard
-from apps.commondata.collector.stage import Outcome, Record, empty_dataset
+from apps.commondata.collector.stage import Outcome, Record, empty_dataset, record_batch
 from apps.commondata.collector.window import cutoff
 
 from .common import setting
@@ -255,6 +256,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         return _stopped([], resume_index, resume_start, sweep, open_ids, [], trusted, set(), {}, None)
     headers = {"Authorization": f"Bearer {pair['access_token']}", "Accept": "application/json"}
     secrets = [pair["access_token"], pair["refresh_token"]]
+    note_secrets(*secrets)
     resume_found = (
         isinstance(state_cursor, dict)
         and state_cursor.get("rate_found") is True
@@ -263,7 +265,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     # Ids from earlier polls of this sweep. This poll's rows are not copied in.
     prior_sweep = {key: list(ids) for key, ids in sweep.items()}
     prior_open = list(open_ids)
-    records = []
+    records = record_batch()
     seen = set(open_ids)
     made = 0
     started = monotonic()

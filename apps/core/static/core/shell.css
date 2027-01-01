@@ -246,7 +246,10 @@
 }
 .app-signed-in .stack:has(> label > input:where(
   :not([type]), [type="text"], [type="email"], [type="url"], [type="password"], [type="tel"]
-)) {
+)),
+.app-signed-in .stack:has(> label > input:where(
+  :not([type]), [type="text"], [type="email"], [type="url"], [type="password"], [type="tel"]
+)) + .entity-actions {
   max-width: var(--form-column-width);
 }
 :where(.app-signed-in :is(.page, .shell-detail, .shell-search)) input:where(
@@ -767,6 +770,14 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
     overlay var(--side-card-motion) allow-discrete,
     display var(--side-card-motion) allow-discrete;
 }
+.entity-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin-top: var(--space-24);
+}
+.stack + .entity-actions { max-width: 26rem; }
+.entity-actions > .primary { margin-inline-start: auto; }
 /* A settled dialog lets its shared dropdown menu use viewport coordinates. */
 .shell-detail[open] { transform: none; }
 @starting-style {

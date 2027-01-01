@@ -498,7 +498,7 @@ class TenantScopeOnlyTests(ConsoleBase):
         for client, expect in ((self.olive_c, True), (self.sid_c, False)):
             person = self.html(client, f"/organizations/users/{self.wes.pk}/")
             self.assertEqual(">Deactivate<" in person, expect)
-            self.assertEqual("Rename" in person, expect)
+            self.assertEqual('form="user-edit" name="action" value="rename">Save</button>' in person, expect)
             sites = self.html(client, "/organizations/sites/")
             self.assertEqual("New Site" in sites, expect)
             detail = self.html(client, reverse("console:site_detail", args=[self.w.loc_north.pk]))

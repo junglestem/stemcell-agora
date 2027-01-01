@@ -3,21 +3,22 @@
 <p>{{ client_company.name }}</p>
 {% url 'console:company_detail' client_company.pk as save_url %}
 {% if can_update %}
-<form method="post" action="{{ save_url }}" class="stack">
+<form method="post" action="{{ save_url }}" id="company-edit" class="stack">
   {% csrf_token %}
   {% with form=company_form %}{% include "console/_location_fields.html" %}{% endwith %}
-  <button class="primary" type="submit" name="action" value="save">Save</button>
 </form>
 {% endif %}
-{% if can_state %}
-{% include "console/_entity_state.html" with csrf_token=csrf_token state_url=save_url active=client_company.is_active object_name=client_company.name consequence="This company and its sites will be deactivated. Its site locations will be archived." only %}
+{% if can_update or can_state %}
+  {% if can_update %}{% firstof "Save" as primary_label %}{% endif %}
+  {% if can_state %}{% firstof save_url as state_url %}{% endif %}
+  {% include "console/_entity_actions.html" with form_id="company-edit" primary_label=primary_label submit_action="save" csrf_token=csrf_token state_url=state_url active=client_company.is_active object_name=client_company.name consequence="This company and its sites will be deactivated. Its site locations will be archived." only %}
 {% endif %}
 {% else %}
 {% if can_manage_clients %}
 <h1>Add Company</h1>
-<form method="post" action="{% url 'console:company_create' %}" class="row">{% csrf_token %}
+<form method="post" action="{% url 'console:company_create' %}" id="company-create" class="stack">{% csrf_token %}
   {% with form=company_form %}{% include "console/_location_fields.html" %}{% endwith %}
-  <button class="primary" type="submit">Create company</button>
 </form>
+{% include "console/_entity_actions.html" with form_id="company-create" primary_label="Create company" only %}
 {% endif %}
 {% endif %}

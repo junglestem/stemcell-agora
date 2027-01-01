@@ -25,6 +25,7 @@ from time import monotonic
 
 from django.db import OperationalError, connections, transaction
 from django.utils.crypto import salted_hmac
+from psycopg.errors import DeadlockDetected, LockNotAvailable
 from psycopg.types.json import Jsonb
 
 from apps.commondata.collector import vault
@@ -1225,129 +1226,18 @@ def _close_poll(ctx, outcome, exc, finished):
     spool = ctx.get("spool")
     record_count = spool.selected if spool else len(outcome.records)
     try:
-        with settlement_memory(log, row, run_id, record_count), transaction.atomic(using=connection.alias):
-            with connection.cursor() as cursor:
-                cursor.execute("""
-                    SELECT capture_generation FROM public.collector_integration
-                    WHERE integration_key = %s FOR UPDATE
-                """, (key,))
-                if cursor.fetchone() != (row["capture_generation"],):
-                    cursor.execute("""
-                        UPDATE public.collector_run SET finished_at = %s, outcome = 'skipped'
-                        WHERE id = %s
-                    """, (finished, run_id))
-                    if spool:
-                        spool.clear_rows(cursor)
-                    return
-                complete_datasets = getattr(outcome, "complete_datasets", ())
-                capture_complete = not (
-                    failed or budget_limited or getattr(outcome, "partial", False)
-                    or getattr(outcome, "resume_after", None) is not None
-                )
-                gate_counts = {dataset: {} for dataset in complete_datasets}
-                empty_datasets = set()
-                if not spool:
-                    empty_datasets.update(record.dataset for record in outcome.records if record.empty)
-                stage_counts = {}
-                prune_before = getattr(outcome, "prune_before", None)
-                prune_datasets = getattr(outcome, "prune_datasets", ())
-                # An empty enumeration still carries a cutoff. Staging has to run
-                # so sources that were not probed can age out of their endpoints.
-                # A budget stop keeps what it read and does not retire the rest.
-                if record_count or complete_datasets or (prune_before is not None and prune_datasets):
-                    stage = stage_spool if spool else stage_records
-                    extra = {"empty_datasets": empty_datasets} if spool else {}
-                    staged = stage(
-                        cursor, row, spool if spool else outcome.records, now,
-                        complete=capture_complete,
-                        complete_datasets=complete_datasets,
-                        present_sources=getattr(outcome, "present_sources", None),
-                        prune_before=prune_before,
-                        prune_datasets=prune_datasets,
-                        gate_counts=stage_counts,
-                        **extra,
-                    )
-                else:
-                    staged = 0
-                # Rows left unchanged were not inserted. Health treats any settled
-                # fact inside the cadence window as fresh, so the latest fact's
-                # staged_at moves. Ask reads the current view, which prefers
-                # facts_record_current.last_staged_at, the column the ditto
-                # trigger writes when a row is re-verified. Elided rows never
-                # insert, so that column moves here, and only for rows compared
-                # and left in place. last_seen stays, so the observation and
-                # its payload are not rewritten.
-                refreshed = getattr(outcome, "refreshed_datasets", ())
-                if not failed and refreshed:
-                    cursor.execute("""
-                        UPDATE public.facts_fact AS fact
-                        SET staged_at = %s
-                        FROM public.facts_endpoint AS endpoint
-                        WHERE fact.id = endpoint.latest_settled_fact_id
-                          AND endpoint.integration_key = %s
-                          AND endpoint.dataset = ANY(%s)
-                          AND endpoint.org_node_id = %s
-                          AND endpoint.rbac_domain = %s
-                          AND fact.state = 'settled'
-                    """, (now, key, list(refreshed), row["org_node_id"], row["rbac_domain"]))
-                    for dataset, sources in getattr(outcome, "refreshed_sources", {}).items():
-                        if dataset not in refreshed or not sources:
-                            continue
-                        cursor.execute("""
-                            UPDATE public.facts_record_current AS current
-                            SET last_staged_at = %s
-                            FROM public.facts_endpoint AS endpoint
-                            WHERE current.endpoint_id = endpoint.id
-                              AND endpoint.integration_key = %s
-                              AND endpoint.dataset = %s
-                              AND endpoint.org_node_id = %s
-                              AND endpoint.rbac_domain = %s
-                              AND current.source_record = ANY(%s)
-                              AND (current.last_staged_at IS NULL OR current.last_staged_at < %s)
-                        """, (
-                            now, key, dataset, row["org_node_id"], row["rbac_domain"],
-                            list(sources), now,
-                        ))
-                gate_counts.update({dataset: {} for dataset in empty_datasets})
-                gate_counts.update(stage_counts)
-                if not failed:
-                    for dataset, sources in getattr(outcome, "refreshed_sources", {}).items():
-                        counts = gate_counts.setdefault(dataset, {})
-                        counts["returned"] = counts.get("returned", 0) + len(sources)
-                        counts["staged"] = counts.get("staged", 0) + len(sources)
-                for measurement in gate_counts.values():
-                    for name in ("returned", "staged", "scope", "policy", "declaration", "invalid-clock"):
-                        measurement.setdefault(name, 0)
-                    measurement["complete"] = capture_complete
-                    measurement["refused"] = sum(
-                        measurement[name] for name in ("scope", "policy", "declaration", "invalid-clock")
-                    )
-                cursor.execute(
-                    "UPDATE public.collector_run SET dataset_gate = %s WHERE id = %s",
-                    (Jsonb(gate_counts) if gate_counts else None, run_id),
-                )
-                _finish_cursor(
-                    cursor, row, run_id, now,
-                    outcome="failed" if failed else "settled",
-                    error_class=error_class,
-                    failures=row["failures"] + 1 if failed else 0,
-                    success_at=None if failed else now,
-                    store_success=not failed,
-                    cursor_value=outcome.cursor,
-                    store_cursor=outcome.cursor is not None and (not failed or outcome.cursor == {}),
-                    store_error=True,
-                    # Failed polls still append history. Only a settled run records what it staged.
-                    staged_observations=staged if not failed and isinstance(staged, int) else None,
-                    resume_after=None if failed or budget_limited else getattr(outcome, "resume_after", None),
-                    rate_limit=getattr(outcome, "rate_limit", None),
-                    budget_limited=budget_limited,
-                    completed=completed,
-                    finished=finished,
-                    wall=wall,
-                    log=log,
-                )
-                if spool:
-                    spool.clear_rows(cursor)
+        with settlement_memory(log, row, run_id, record_count):
+            staged = _settle_with_binding(ctx, outcome, spool, failed, budget_limited,
+                                          error_class, record_count, finished)
+    except _CaptureReset:
+        with transaction.atomic(using=connection.alias), connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE public.collector_run SET finished_at = %s, outcome = 'skipped'
+                WHERE id = %s
+            """, (finished, run_id))
+            if spool:
+                spool.clear_rows(cursor)
+        return
     except Exception as settle_exc:
         _finish(
             connection, row, run_id, now, completed=completed, finished=finished, wall=wall,
@@ -1365,6 +1255,191 @@ def _close_poll(ctx, outcome, exc, finished):
             f"partial={bool(getattr(outcome, 'partial', False))} "
             f"resume_after={getattr(outcome, 'resume_after', None)}"
         )
+
+
+class _CaptureReset(Exception):
+    """The poll's binding is obsolete, so discard its staged facts."""
+
+
+class _RetrySettlement(Exception):
+    """Re-stage against changed configuration in the same generation."""
+
+
+class _CaptureLockBusy(Exception):
+    """An integration lock would wait while settlement holds staged facts."""
+
+
+def _capture_matches(cursor, row, *, nowait=False):
+    if nowait:
+        # NOWAIT covers the row; bound the implicit table lock too. An explicit
+        # LOCK TABLE here would require broader privileges for agora_collector.
+        cursor.execute("SELECT current_setting('lock_timeout')")
+        previous_timeout = cursor.fetchone()[0]
+        cursor.execute("SET LOCAL lock_timeout = '1ms'")
+    try:
+        cursor.execute("""
+            SELECT capture_generation FROM public.collector_integration
+            WHERE integration_key = %s FOR UPDATE
+        """ + (" NOWAIT" if nowait else ""), (row["key"],))
+    except OperationalError as exc:
+        if nowait and isinstance(exc.__cause__, LockNotAvailable):
+            raise _CaptureLockBusy from exc
+        raise
+    matches = cursor.fetchone() == (row["capture_generation"],)
+    if nowait:
+        cursor.execute("SELECT set_config('lock_timeout', %s, true)", (previous_timeout,))
+    return matches
+
+
+def _settle_with_binding(ctx, outcome, spool, failed, budget_limited, error_class, record_count, finished):
+    connection = ctx["connection"]
+    row = ctx["row"]
+    while True:
+        try:
+            with transaction.atomic(using=connection.alias), connection.cursor() as cursor:
+                return _settle_poll(cursor, ctx, row.copy(), outcome, spool, failed, budget_limited,
+                                    error_class, record_count, finished)
+        except _RetrySettlement:
+            # Capture settings changed without invalidating the poll's generation.
+            continue
+        except (_CaptureLockBusy, OperationalError) as exc:
+            deadlock = isinstance(exc, OperationalError) and isinstance(exc.__cause__, DeadlockDetected)
+            if not deadlock and not isinstance(exc, _CaptureLockBusy):
+                raise
+            # The reset trigger locks integration, then state and facts.
+            # Settlement stages facts first. It can take the integration lock
+            # only without waiting, or it must release its fact locks before
+            # waiting for the reset and deciding whether a retry is valid.
+            with transaction.atomic(using=connection.alias), connection.cursor() as cursor:
+                if not _capture_matches(cursor, row):
+                    raise _CaptureReset from exc
+            if deadlock:
+                raise
+
+
+def _settle_poll(cursor, ctx, row, outcome, spool, failed, budget_limited, error_class, record_count, finished):
+    run_id = ctx["run_id"]
+    now = ctx["now"]
+    key = row["key"]
+    deferred_capture = []
+    complete_datasets = getattr(outcome, "complete_datasets", ())
+    capture_complete = not (
+        failed or budget_limited or getattr(outcome, "partial", False)
+        or getattr(outcome, "resume_after", None) is not None
+    )
+    gate_counts = {dataset: {} for dataset in complete_datasets}
+    empty_datasets = set()
+    if not spool:
+        empty_datasets.update(record.dataset for record in outcome.records if record.empty)
+    stage_counts = {}
+    prune_before = getattr(outcome, "prune_before", None)
+    prune_datasets = getattr(outcome, "prune_datasets", ())
+    # An empty enumeration still carries a cutoff. Staging has to run
+    # so sources that were not probed can age out of their endpoints.
+    # A budget stop keeps what it read and does not retire the rest.
+    if record_count or complete_datasets or (prune_before is not None and prune_datasets):
+        stage = stage_spool if spool else stage_records
+        extra = {"empty_datasets": empty_datasets} if spool else {}
+        staged = stage(
+            cursor, row, spool if spool else outcome.records, now,
+            complete=capture_complete,
+            complete_datasets=complete_datasets,
+            present_sources=getattr(outcome, "present_sources", None),
+            prune_before=prune_before,
+            prune_datasets=prune_datasets,
+            gate_counts=stage_counts,
+            deferred_capture=deferred_capture,
+            **extra,
+        )
+    else:
+        staged = 0
+    # Rows left unchanged were not inserted. Health treats any settled
+    # fact inside the cadence window as fresh, so the latest fact's
+    # staged_at moves. Ask reads the current view, which prefers
+    # facts_record_current.last_staged_at, the column the ditto
+    # trigger writes when a row is re-verified. Elided rows never
+    # insert, so that column moves here, and only for rows compared
+    # and left in place. last_seen stays, so the observation and
+    # its payload are not rewritten.
+    refreshed = getattr(outcome, "refreshed_datasets", ())
+    if not failed and refreshed:
+        cursor.execute("""
+            UPDATE public.facts_fact AS fact
+            SET staged_at = %s
+            FROM public.facts_endpoint AS endpoint
+            WHERE fact.id = endpoint.latest_settled_fact_id
+              AND endpoint.integration_key = %s
+              AND endpoint.dataset = ANY(%s)
+              AND endpoint.org_node_id = %s
+              AND endpoint.rbac_domain = %s
+              AND fact.state = 'settled'
+        """, (now, key, list(refreshed), row["org_node_id"], row["rbac_domain"]))
+        for dataset, sources in getattr(outcome, "refreshed_sources", {}).items():
+            if dataset not in refreshed or not sources:
+                continue
+            cursor.execute("""
+                UPDATE public.facts_record_current AS current
+                SET last_staged_at = %s
+                FROM public.facts_endpoint AS endpoint
+                WHERE current.endpoint_id = endpoint.id
+                  AND endpoint.integration_key = %s
+                  AND endpoint.dataset = %s
+                  AND endpoint.org_node_id = %s
+                  AND endpoint.rbac_domain = %s
+                  AND current.source_record = ANY(%s)
+                  AND (current.last_staged_at IS NULL OR current.last_staged_at < %s)
+            """, (
+                now, key, dataset, row["org_node_id"], row["rbac_domain"],
+                list(sources), now,
+            ))
+    gate_counts.update({dataset: {} for dataset in empty_datasets})
+    gate_counts.update(stage_counts)
+    if not failed:
+        for dataset, sources in getattr(outcome, "refreshed_sources", {}).items():
+            counts = gate_counts.setdefault(dataset, {})
+            counts["returned"] = counts.get("returned", 0) + len(sources)
+            counts["staged"] = counts.get("staged", 0) + len(sources)
+    for measurement in gate_counts.values():
+        for name in ("returned", "staged", "scope", "policy", "declaration", "invalid-clock"):
+            measurement.setdefault(name, 0)
+        measurement["complete"] = capture_complete
+        measurement["refused"] = sum(
+            measurement[name] for name in ("scope", "policy", "declaration", "invalid-clock")
+        )
+    cursor.execute(
+        "UPDATE public.collector_run SET dataset_gate = %s WHERE id = %s",
+        (Jsonb(gate_counts) if gate_counts else None, run_id),
+    )
+    if spool:
+        spool.clear_rows(cursor)
+    if not _capture_matches(cursor, row, nowait=True):
+        raise _CaptureReset
+    for capture in deferred_capture:
+        if capture.configuration_changed():
+            raise _RetrySettlement
+        capture.finish()
+    _finish_cursor(
+        cursor, row, run_id, now,
+        outcome="failed" if failed else "settled",
+        error_class=error_class,
+        failures=row["failures"] + 1 if failed else 0,
+        success_at=None if failed else now,
+        store_success=not failed,
+        cursor_value=outcome.cursor,
+        store_cursor=outcome.cursor is not None and (not failed or outcome.cursor == {}),
+        store_error=True,
+        # Failed polls still append history. Only a settled run records what it staged.
+        staged_observations=staged if not failed and isinstance(staged, int) else None,
+        resume_after=None if failed or budget_limited else getattr(outcome, "resume_after", None),
+        rate_limit=getattr(outcome, "rate_limit", None),
+        budget_limited=budget_limited,
+        completed=ctx["completed"],
+        finished=finished,
+        wall=ctx.get("wall"),
+        log=ctx["log"],
+        integration_locked=True,
+    )
+    return staged
 
 
 def _fail(connection, row, run_id, now, exc, log, *, completed=None, finished=None, wall=None):
@@ -1392,10 +1467,11 @@ def _finish(connection, row, run_id, now, *, completed=None, finished=None, wall
             )
 
 
-def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, resume_after=None, rate_limit=None, budget_limited=False, retry_after=None, completed=None, finished=None, wall=None, log=None):
+def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, resume_after=None, rate_limit=None, budget_limited=False, retry_after=None, completed=None, finished=None, wall=None, log=None, integration_locked=False):
     # Row lock first, then the clock lock: the sidecar holds the integration row
     # before it rebases. The reload replaces the clock this poll started with.
-    _lock_row(cursor, row["key"])
+    if not integration_locked:
+        _lock_row(cursor, row["key"])
     _clock_lock(cursor)
     _reload_clock(cursor, row)
     secrets = row.get("secrets") or []

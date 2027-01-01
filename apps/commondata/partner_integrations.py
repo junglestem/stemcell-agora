@@ -4,7 +4,7 @@ import os
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
-from django.db import connections, transaction
+from django.db import connections
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 from psycopg.types.json import Jsonb
@@ -28,6 +28,7 @@ from apps.commondata.management.commands.seed_collector_config import (
 )
 from apps.commondata.snapshot_schedule import edited_snapshot_schedule, read_snapshot_schedule
 from apps.core.badges import cadence_status_badge
+from apps.core.configure_writes import configure_write
 from apps.core.services import utcnow
 from apps.tenancy import services as tenancy
 
@@ -187,7 +188,7 @@ def change_partner(*, actor, node, key, action, data):
         raise PartnerError("Unknown integration.")
     credentials, fields, domain = CATALOG[key]
     alias = settings.AGORA_DB_ALIAS
-    with transaction.atomic(using=alias), connections[alias].cursor() as cursor:
+    with configure_write(alias) as cursor:
         if action in {"save", "set_department"}:
             department = data.get("department")
             try:
@@ -210,7 +211,7 @@ def change_partner(*, actor, node, key, action, data):
             SELECT i.enabled, i.credential_env, i.settings, i.target_scope, i.department_code,
                    i.cadence_mode
             FROM public.collector_integration i JOIN public.tenancy_orgnode n ON n.id = i.org_node_id
-            WHERE i.integration_key = %s AND n.tenant_id = %s AND n.is_active FOR UPDATE OF i
+            WHERE i.integration_key = %s AND n.tenant_id = %s AND n.is_active FOR NO KEY UPDATE OF i
         """, (key, node.tenant_id))
         row = cursor.fetchone()
         if row is None:
@@ -348,7 +349,7 @@ def set_system_beat(*, actor, tenant, seconds):
     from apps.commondata.collector.schedule import rebase_ordinary_deadlines
 
     alias = settings.AGORA_DB_ALIAS
-    with transaction.atomic(using=alias), connections[alias].cursor() as cursor:
+    with configure_write(alias) as cursor:
         tenancy.lock_tenant(tenant.pk)
         if beat != read_beat(cursor):
             tenancy.save_setting(tenant, tenancy.SYSTEM_HEARTBEAT, str(beat), actor_id=actor.pk)
@@ -392,7 +393,7 @@ def snapshot_schedule_settings():
 def set_snapshot_schedule(*, actor, tenant, daily, weekdays, value):
     _owner(actor, tenancy.root_of(tenant))
     alias = settings.AGORA_DB_ALIAS
-    with transaction.atomic(using=alias), connections[alias].cursor() as cursor:
+    with configure_write(alias) as cursor:
         tenancy.lock_tenant(tenant.pk)
         current = read_snapshot_schedule(cursor)
         try:
@@ -417,7 +418,7 @@ def set_max_threads(*, actor, tenant, value):
     if not text.isascii() or not text.isdecimal() or len(text) > 10 or not 1 <= int(text) <= 2147483647:
         raise PartnerError("Enter max threads as a positive whole number up to 2147483647.")
     alias = settings.AGORA_DB_ALIAS
-    with transaction.atomic(using=alias), connections[alias].cursor() as cursor:
+    with configure_write(alias) as cursor:
         tenancy.lock_tenant(tenant.pk)
         if int(text) != read_max_threads(cursor):
             tenancy.save_setting(tenant, tenancy.COLLECTOR_MAX_THREADS, str(int(text)), actor_id=actor.pk)
@@ -426,7 +427,7 @@ def set_max_threads(*, actor, tenant, value):
 def set_run_order(*, actor, tenant, keys):
     _owner(actor, tenancy.root_of(tenant))
     alias = settings.AGORA_DB_ALIAS
-    with transaction.atomic(using=alias), connections[alias].cursor() as cursor:
+    with configure_write(alias) as cursor:
         tenancy.lock_tenant(tenant.pk)
         current = _run_order(cursor, tenant)
         if len(keys) != len(current) or set(keys) != set(current):

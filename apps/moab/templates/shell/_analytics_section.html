@@ -7,7 +7,10 @@
   <template id="analytics-empty-table">{% include "core/empty_state.html" with icon="table" only %}</template>
   <template id="analytics-empty-logs">{% include "core/empty_state.html" with icon="logs" only %}</template>
 {% endif %}
-<h1>{{ board_title }}</h1>
+<header class="analytics-heading">
+  <h1>{{ board_title }}</h1>
+  {% include "core/print_button.html" with button_id="analytics-print" only %}
+</header>
 <div id="analytics-refresh" hidden data-beat="{{ refresh_beat }}" hx-get="{% url 'shell:scope_refresh' %}"
      hx-trigger="every {{ refresh_beat }}s, abos:refocus" hx-swap="none"></div>
 

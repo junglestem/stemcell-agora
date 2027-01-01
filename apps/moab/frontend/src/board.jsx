@@ -3,6 +3,7 @@
 // library, and every colour a --dt-* token or a series colour, so a board follows the display theme (Standard, Showcase, Editorial, Compact) and light and dark with no code of its own.
 // Every widget reads a dataset of the one answer (a query, read once), so two widgets reading the same query show the same figures; each shows its own empty state and its own freshness.
 import React, { Component, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useRenderNode } from "@openuidev/react-lang";
 import { Coverage, Provenance, Spark, chartDatum, fmt, niceCeil, pieGeometry, renderers as base, swatch, useControls, useDataset } from "./components.jsx";
 import { aggregate, cellText, choices, displayDate, figure, grouped, ranking, slices, sortRows, TABLE_PAGE, timeSeries, totals, trend } from "./datasets.js";
@@ -83,13 +84,14 @@ function Dashboard({ props }) {
   const pagesRef = useRef(1);
   const [rowsPerPage, setRowsPerPage] = useState(CANONICAL_PAGE_ROWS);
   const [page, setPage] = useState(0);
+  const [printing, setPrinting] = useState(false);
   const children = props.children || [];
   const after = children.findIndex((c) => c?.typeName === "FilterBar") + 1; // the active choices sit right under the filter bar, or at the top of a board that has none
   const units = boardUnits(children.slice(Math.max(after, 0)));
   const unitsRef = useRef(units);
   unitsRef.current = units;
   const layout = pageUnits(units, rowsPerPage, page);
-  const groups = groupsFor(layout.units);
+  const groups = groupsFor(printing ? units : layout.units);
   pagesRef.current = layout.pages;
   const headerKey = units.map((unit) => {
     const section = unit.section?.props || {};
@@ -114,7 +116,19 @@ function Dashboard({ props }) {
       });
     };
     node.addEventListener("board-page", onPage);
-    return () => node.removeEventListener("board-page", onPage);
+    const print = node.closest("#analytics-results");
+    // The browser captures the document immediately after beforeprint.
+    const beforePrint = () => flushSync(() => setPrinting(true));
+    const afterPrint = () => setPrinting(false);
+    if (print) {
+      window.addEventListener("beforeprint", beforePrint);
+      window.addEventListener("afterprint", afterPrint);
+    }
+    return () => {
+      node.removeEventListener("board-page", onPage);
+      window.removeEventListener("beforeprint", beforePrint);
+      window.removeEventListener("afterprint", afterPrint);
+    };
   }, []);
 
   useEffect(() => {

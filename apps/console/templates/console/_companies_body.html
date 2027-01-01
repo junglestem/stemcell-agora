@@ -1,6 +1,7 @@
 {% url "console:companies" as list_url %}
-{% include "console/_entity_tabs.html" with list_url=list_url show_inactive=show_inactive only %}
-<div class="list-card"><div class="list-table">
+<div class="list-card">
+{% include "console/_entity_tabs.html" with list_url=list_url show_inactive=show_inactive count=rows|length only %}
+<div class="list-table">
 <table>
   <tr><th>Name</th><th>Level</th><th>Active sites</th><th>State</th></tr>
   {% for r in rows %}<tr>

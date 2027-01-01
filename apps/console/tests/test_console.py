@@ -741,9 +741,9 @@ class PeopleAndGrantsTests(ConsoleBase):
         access.grant_role(w.olive, self.wes, w.north, "agora.right_view")
         self.assertEqual(self.olive_c.post(f"/organizations/users/{self.wes.pk}/remove/").status_code, 302)
         self.assertFalse(accounts.has_active_membership(self.wes, w.acme))
+        undo = self.olive_c.session["removal_undo"]["fields"]["undo"]
         self.assertNotContains(self.olive_c.get(reverse("console:people")), self.wes.email)
         self.assertContains(self.olive_c.get(reverse("console:people"), {"state": "inactive"}, **HX), self.wes.email)
-        undo = self.olive_c.session["removal_undo"]["fields"]["undo"]
         response = self.olive_c.post(f"/organizations/users/{self.wes.pk}/remove/", {"undo": undo})
         self.assertEqual(response.status_code, 302)
         self.assertTrue(accounts.has_active_membership(self.wes, w.acme))

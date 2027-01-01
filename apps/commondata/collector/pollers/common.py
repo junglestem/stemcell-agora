@@ -82,3 +82,12 @@ def source_id(item, index, *keys):
             if value not in (None, ""):
                 return str(value)
     return str(index)
+
+
+def unserved_dataset_error(records):
+    """Return the first error from a dataset with failures and no settled observations."""
+    served = {record.dataset for record in records if record.state == "settled"}
+    return next(
+        (record.error_class for record in records if record.state == "failed" and record.dataset not in served),
+        None,
+    )

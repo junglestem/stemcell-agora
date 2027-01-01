@@ -45,6 +45,7 @@ RESTARTS = 3
 MUTATION = "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION"
 PATHS = ("/accounts/get", "/accounts/balance/get", "/liabilities/get", "/transactions/sync")
 OPTIONAL_PATHS = ("/accounts/balance/get", "/liabilities/get")
+OPTIONAL_PRODUCT_REFUSALS = frozenset({"PRODUCT_NOT_READY", "PRODUCTS_NOT_SUPPORTED", "PRODUCT_NOT_ENABLED"})
 LIABILITY_KINDS = ("credit", "mortgage", "student", "loan", "line_of_credit")
 
 
@@ -155,7 +156,15 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         records.extend(item_records)
         completed.append(item_complete)
     error = failures[-1].error_class if failures else next(
-        (record.error_class for record in records if record.state == "failed"), None,
+        (
+            record.error_class for record in records
+            if record.state == "failed"
+            and not (
+                record.dataset in (BALANCE_DATASET, LIABILITY_DATASET)
+                and record.error_class in OPTIONAL_PRODUCT_REFUSALS
+            )
+        ),
+        None,
     )
     if failures:
         return Outcome(records, failed=True, error_class=error)
@@ -353,7 +362,7 @@ def _call(http, host, path, headers, body):
         if code == MUTATION:
             raise _Mutated
         if path in OPTIONAL_PATHS and isinstance(code, str) and code:
-            raise PollError(code)
+            raise status_error(response, error_class=code)
         raise status_error(response)
     if not isinstance(page, dict):
         raise PollError("invalid_response")

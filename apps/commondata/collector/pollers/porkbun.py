@@ -10,7 +10,7 @@ from apps.commondata.collector.errors import PollError, propagate_throttle
 from apps.commondata.collector.http import status_error
 from apps.commondata.collector.stage import Outcome, Record
 
-from .common import require_credentials
+from .common import require_credentials, unserved_dataset_error
 
 HOST = "https://api.porkbun.com/api/json/v3"
 PAGE_SIZE = 1000
@@ -85,7 +85,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                 # Transport identifiers change on every call.
                 payload.pop("requestId", None)
             records.append(Record(dataset, name, {**payload, "domain": name, "api_access": True}, snapshot=True))
-    error = next((record.error_class for record in records if record.state == "failed"), None)
+    error = unserved_dataset_error(records)
     return Outcome(records, failed=error is not None, error_class=error)
 
 

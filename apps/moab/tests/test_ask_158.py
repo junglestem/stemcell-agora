@@ -4,7 +4,7 @@ import json
 import socket
 from copy import deepcopy
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as dt_timezone
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -903,6 +903,56 @@ class AskReadTests(TestCase):
                         self.assertEqual(len(rows), expected)
                         if bounds:
                             self.assertEqual({row["date"] for row in rows}, {"2026-12-01", "2026-12-31"})
+
+    def test_board_range_replaces_the_composed_window(self):
+        dashboard = (
+            'root = Dashboard([bar, section])\n'
+            'bar = FilterBar([dates])\n'
+            'dates = DateRangeFilter("transactions", "date")\n'
+            'section = Section("Checking transactions", [row])\n'
+            'row = Row([card])\n'
+            'card = Card("Transactions by date", [trend], "full")\n'
+            'trend = TimeSeries("transactions", "date", [total])\n'
+            'total = Series("Total", "sum", "amount")'
+        )
+        days = ["2026-03-01", "2026-12-01", "2026-12-03", "2026-12-31", "2027-01-01", "2027-02-01"]
+        _stage("plaid", [
+            Record("transaction", f"tx-{i}", {
+                "transaction_id": f"tx-{i}", "account_id": "checking",
+                "date": day, "amount": 4.50, "iso_currency_code": "USD",
+            }, scope={"account": "plaid"})
+            for i, day in enumerate(days)
+        ], {"account": ["plaid"]})
+        queries = [{
+            "id": "transactions", "entity": "transaction", "select": ["date", "amount"],
+            "where": [
+                {"field": "date", "op": "gte", "value": {"days_before_today": 29}},
+                {"field": "date", "op": "lte", "value": {"days_before_today": 0}},
+                {"field": "amount", "op": "gte", "value": 1},
+            ],
+        }]
+        today = datetime(2027, 1, 1, tzinfo=dt_timezone.utc)
+        cases = (
+            ("year", {"from": "2026-01-01", "to": "2026-12-31"}, days[:4]),
+            ("december", {"from": "2026-12-01", "to": "2026-12-31"}, days[1:4]),
+            ("narrower", {"from": "2026-12-06", "to": "2026-12-31"}, [days[3]]),
+            ("disjoint", {"from": "2027-02-01", "to": "2027-02-28"}, [days[5]]),
+            ("open-ended", {"to": "2026-12-31"}, days[:4]),
+            ("unsteered", {}, days[2:5]),
+        )
+        original = deepcopy(queries)
+        with self._patched()[0], self._patched()[1], self._patched()[2], patch(
+            "apps.moab.integrations.query.utcnow", return_value=today,
+        ):
+            scope = document_views.scope_for(self.owner)
+            for name, ends, expected in cases:
+                with self.subTest(name=name):
+                    params = {"range": {"transactions": ends}} if ends else {}
+                    result, _ = integrations.rerun("plaid", queries, dashboard, "", params, scope)
+                    self.assertTrue(result.ok, result.refusal)
+                    self.assertEqual(sorted(row["date"] for row in result.datasets["transactions"]["rows"]), expected)
+                    self.assertIn(original[0]["where"][2], result.queries[0].compiled()["where"])
+                    self.assertEqual(queries, original)
 
     def test_plaid_show_data_keeps_rows_one_chart_and_distinct_additions(self):
         """Assisted Show data paints Items, Accounts, and Transactions once, then distinct views.

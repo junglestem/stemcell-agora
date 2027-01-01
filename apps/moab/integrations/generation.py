@@ -590,16 +590,27 @@ def _conditions(selected: list[services.Integration], queries, applied, today) -
 
 
 def _narrowed(queries, conditions, skip=None):
-    """The saved queries with the choices added to their `where` (never edited in place). A choice made on one query narrows every query of the board over the same entity of the same source,
-    so every widget answers the same question (#362, WS9); `skip` leaves one choice off."""
+    """Apply the choices to copies of the saved queries over the same entity and source (#362, WS9).
+    A range replaces saved bounds on its field. `skip` leaves one choice off."""
     out = copy.deepcopy(queries)
-    for tag, alias, condition in conditions:
-        base = _spec(out, alias)
-        if tag == skip or not base:
+    active = [(_spec(queries, alias), tag, condition) for tag, alias, condition in conditions if tag != skip]
+    if not active:
+        return out
+    for spec in out:
+        if not isinstance(spec, dict):
             continue
-        for spec in out:
-            if isinstance(spec, dict) and spec.get("entity") == base.get("entity") and spec.get("integration") == base.get("integration"):
-                spec["where"] = [*(spec.get("where") or []), dict(condition)]
+        choices = [
+            (tag, condition) for base, tag, condition in active
+            if base and spec.get("entity") == base.get("entity") and spec.get("integration") == base.get("integration")
+        ]
+        if not choices:
+            continue
+        range_fields = [condition["field"] for tag, condition in choices if tag[0] == "range"]
+        where = [
+            bound for bound in spec.get("where") or []
+            if not (isinstance(bound, dict) and bound.get("op") in ("gte", "lte") and bound.get("field") in range_fields)
+        ]
+        spec["where"] = where + [dict(condition) for _, condition in choices]
     return out
 
 

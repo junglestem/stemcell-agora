@@ -92,22 +92,23 @@ def stored_file(tenant, mode=None):
     return core.tenant_logo_bytes(tenant, mode)
 
 
-# The signed-in sidebar uses the active palette's --panel token (base.css and shell.css).
-SIDEBAR_SURFACES = {
-    "junglestem": {"light": "#faf9f5", "dark": "#181819"},
-    "signal": {"light": "#fffaf5", "dark": "#1c1814"},
-    "elevation": {"light": "#ffffff", "dark": "#1a1e26"},
-    "kind": {"light": "#ffffff", "dark": "#1e1e1c"},
+# Match the signed-in sidebar backgrounds defined in shell.css.
+DARK_SIDEBAR_SURFACES = {
+    "junglestem": "#181819",
+    "signal": "#1c1814",
+    "elevation": "#1a1e26",
+    "kind": "#1e1e1c",
 }
 
 
 def update_variants(tenant, changes):
     """Validate uploads, keep the original bytes, and report low contrast in the modes used."""
     palette, _ = core.present_theme(core.resolve_tenant_theme(tenant))
+    surfaces = {"light": "#ffffff", "dark": DARK_SIDEBAR_SURFACES[palette]}
     reports = {}
     for mode, data in changes.items():
         if data:
-            reports[mode] = core.sidebar_contrast(data, SIDEBAR_SURFACES[palette])
+            reports[mode] = core.sidebar_contrast(data, surfaces)
     occupied = core.save_logo_slots(tenant, changes)
     if len(occupied) == 1 and reports:
         report = next(iter(reports.values()))

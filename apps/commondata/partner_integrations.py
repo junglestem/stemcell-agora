@@ -70,7 +70,7 @@ def _rows(cursor, tenant):
                i.model_override, stat.measured_at, stat.full_writes,
                stat.stored_dittos, stat.skipped_full_writes, i.run_order,
                s.consecutive_failures, s.last_success_at, s.last_error_class,
-               i.request_budget, i.failure_backoff, s.backoff_until,
+               i.request_budget, s.backoff_until,
                ARRAY(SELECT c.name FROM public.collector_credential c WHERE c.integration_key = i.integration_key),
                EXISTS(SELECT 1 FROM collector_secret.oauth_token q WHERE q.integration_key = i.integration_key)
         FROM public.collector_integration i
@@ -122,12 +122,12 @@ def partner_catalog(*, actor, node, selected=None):
                 enabled, department, declared, document, scope, cadence_seconds, cadence_mode, aligned_beat,
                 override,
                 measured_at, full_writes, stored_dittos, skipped_full_writes, run_order,
-                failures, last_success, error_class, request_budget, failure_backoff, backoff_until,
+                failures, last_success, error_class, request_budget, backoff_until,
                 stored, seeded,
             ) = current.get(key, (
                 False, None, credentials, settings_document(fields, {}), {}, beat, "auto", beat,
                 None, None, None, None, None, None,
-                None, None, None, 60, True, None, [], False,
+                None, None, None, 60, None, [], False,
             ))
             seconds = effective_cadence(cadence_mode, cadence_seconds, aligned_beat, beat)
             waiting = key in current and backing_off(backoff_until)
@@ -142,7 +142,6 @@ def partner_catalog(*, actor, node, selected=None):
                 "compression": compression_badge(measured_at, full_writes, stored_dittos, skipped_full_writes),
                 "cadence_mode": cadence_mode, "cadence_seconds": int(cadence_seconds),
                 "request_budget": int(request_budget or 60),
-                "failure_backoff": bool(failure_backoff) if failure_backoff is not None else True,
                 "backing_off": waiting,
                 "backoff_until": backoff_until if waiting else None,
                 "cadence_note": _cadence_note(cadence_mode if key in current else "auto", seconds, beat),
@@ -216,7 +215,7 @@ def change_partner(*, actor, node, key, action, data):
             # Enablement changes the set accepted by the run-order editor.
             tenancy.lock_tenant(node.tenant_id)
         if action in {"save", "configure", "set_model", "add_site", "remove_site",
-                      "set_cadence", "set_request_budget", "set_failure_backoff"}:
+                      "set_cadence", "set_request_budget"}:
             cursor.execute("""
                 INSERT INTO public.collector_integration
                     (integration_key, org_node_id, rbac_domain, credential_env, settings)
@@ -266,12 +265,6 @@ def change_partner(*, actor, node, key, action, data):
             return
         if action == "set_request_budget":
             _store_request_budget(cursor, key, data.get("request_budget"))
-            return
-        if action == "set_failure_backoff":
-            _store_failure_backoff(cursor, key, data.get("failure_backoff"))
-            from apps.commondata.collector.schedule import clear_active_backoff
-
-            clear_active_backoff(cursor, key)
             return
         name = data.get("credential_name")
         names = _credential_names(key, declared, current)
@@ -346,7 +339,6 @@ def change_partner(*, actor, node, key, action, data):
         "restore_site": "watched site restoration",
         "set_cadence": "cadence change",
         "set_request_budget": "request budget change",
-        "set_failure_backoff": "failure backoff change",
         "rotate": "credential replacement",
         "reveal": "credential",
     }.get(action, "settings change")
@@ -511,15 +503,6 @@ def _store_request_budget(cursor, key, raw):
         (number, key),
     )
 
-
-def _store_failure_backoff(cursor, key, raw):
-    text = "" if raw is None else str(raw).strip().lower()
-    if text not in {"true", "false", "on", "off", "1", "0"}:
-        raise PartnerError("Choose whether failure backoff is on.")
-    cursor.execute(
-        "UPDATE public.collector_integration SET failure_backoff = %s WHERE integration_key = %s",
-        (text in {"true", "on", "1"}, key),
-    )
 
 
 def _store_run_order(cursor, keys):

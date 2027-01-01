@@ -204,7 +204,7 @@ class PlaidSetPollTests(TestCase):
         dispatch_due(
             connection, now=self.now + timedelta(minutes=5), environ=environ, transport=_Transport(handler),
         )
-        self._assert_run("settled", None)
+        self._assert_run("failed", "HTTP_400")
         self.assertEqual(self._run_count(), 2)
         self.assertEqual(self._failures(), [("item", "item-bank", "HTTP_400")])
         self.assertEqual(self._current("account", "acc-bank"), "settled")
@@ -214,10 +214,10 @@ class PlaidSetPollTests(TestCase):
         self.assertEqual(self._tombstones(), [])
         with connection.cursor() as cursor:
             cursor.execute("""
-                SELECT consecutive_failures, last_error_class
+                SELECT consecutive_failures, last_error_class, backoff_until = due_at
                 FROM collector_state WHERE integration_key = 'plaid'
             """)
-            self.assertEqual(cursor.fetchone(), (0, None))
+            self.assertEqual(cursor.fetchone(), (1, "HTTP_400", True))
 
     def _run_count(self):
         with connection.cursor() as cursor:

@@ -63,10 +63,6 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
             page, snapshot = _list_page(http, headers, plan["list_marker"])
         except BudgetExhausted:
             return _budget(records, plan)
-        except PollError as exc:
-            if exc.error_class == "HTTP_429" and records:
-                return _partial(records, plan, exc.rate_limit, exc.retry_after)
-            raise
         calls += 1
         if len(page) > PAGE_SIZE:
             raise PollError("invalid_response")
@@ -97,11 +93,6 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         except BudgetExhausted:
             plan["pending"].insert(0, name)
             return _budget(records, plan)
-        except PollError as exc:
-            if exc.error_class == "HTTP_429" and records:
-                plan["pending"].insert(0, name)
-                return _partial(records, plan, exc.rate_limit, exc.retry_after)
-            raise
         calls += 1
         for item_index, item in enumerate(payload):
             if not isinstance(item, dict):
@@ -142,10 +133,9 @@ def _budget(records, plan):
     return Outcome(records, cursor=_cursor(plan), budget_limited=True)
 
 
-def _partial(records, plan, snapshot, wait=None):
+def _partial(records, plan, snapshot):
     """Stage what this cycle read and continue the same domains after the window opens."""
-    if wait is None or wait <= 0:
-        wait = _resume_wait(snapshot)
+    wait = _resume_wait(snapshot)
     return Outcome(
         records, cursor=_cursor(plan), resume_after=wait, rate_limit=_reported(snapshot),
     )

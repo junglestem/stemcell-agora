@@ -1835,7 +1835,6 @@ Integration registry and capture configuration.
 | `aligned_beat_seconds` | integer, DB default `300` |  |
 | `run_order` | integer, DB default `2147483647` |  |
 | `request_budget` | integer, DB default `60` |  |
-| `failure_backoff` | boolean, DB default `true` |  |
 
 - `CHECK ((aligned_beat_seconds > 0))`
 - `CHECK (((bakeoff IS NULL) OR (jsonb_typeof(bakeoff) = 'object'::text)))`

@@ -63,7 +63,7 @@ LOAD = """
            i.cadence_mode, i.aligned_beat_seconds,
            coalesce(s.partial_retries, 0), i.xmin::text,
            s.last_fire_mark, s.integration_key IS NOT NULL,
-           i.request_budget, i.failure_backoff, i.capture_generation, i.capture_credential_digest
+           i.request_budget, i.capture_generation, i.capture_credential_digest
     FROM public.collector_integration i
     LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
 """
@@ -140,18 +140,16 @@ def _reload_clock(cursor, row):
     """
     cursor.execute(
         """
-        SELECT COALESCE(i.cadence_mode, 'auto'), i.cadence_seconds, i.aligned_beat_seconds,
-               i.failure_backoff
+        SELECT COALESCE(i.cadence_mode, 'auto'), i.cadence_seconds, i.aligned_beat_seconds
         FROM public.collector_integration i
         WHERE i.integration_key = %s
         """,
         (row["key"],),
     )
-    mode, cadence, aligned, failure_backoff = cursor.fetchone()
+    mode, cadence, aligned = cursor.fetchone()
     row["cadence_mode"] = mode
     row["cadence"] = int(cadence)
     row["aligned_beat"] = int(aligned)
-    row["failure_backoff"] = bool(failure_backoff)
     row["beat"] = read_beat(cursor)
 
 
@@ -566,9 +564,8 @@ def _integration(raw):
         "last_fire_mark": raw[18],
         "has_state": raw[19],
         "request_budget": int(raw[20] or 60),
-        "failure_backoff": bool(raw[21]),
-        "capture_generation": raw[22],
-        "capture_credential_digest": raw[23],
+        "capture_generation": raw[21],
+        "capture_credential_digest": raw[22],
         "secrets": [],
     }
 
@@ -1492,7 +1489,7 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
         due = floor_due(_recorded_at(now, completed), cadence, math.ceil(resume_after), beat)
         # The sweep resumes on the beat. The ordinary cadence resumes after that poll.
         cadence_anchor = None
-    elif failures and row.get("failure_backoff"):
+    elif failures:
         anchor = _backoff_anchor(now, completed)
         policy = anchor + timedelta(seconds=_backoff_seconds(cadence, failures, retry_after))
         cadence_anchor = now

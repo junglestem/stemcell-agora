@@ -148,25 +148,22 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         except PollError as exc:
             if sole:
                 raise
+            propagate_throttle(exc)
             failures.append(exc)
             records.append(_failed_item(spec, exc.error_class))
             continue
         records.extend(item_records)
         completed.append(item_complete)
-    if failures and not completed:
-        throttle = next((exc for exc in reversed(failures) if exc.retry_after is not None), None)
-        if throttle is not None:
-            raise throttle
-        return Outcome(records, failed=True, error_class=failures[-1].error_class)
+    error = failures[-1].error_class if failures else next(
+        (record.error_class for record in records if record.state == "failed"), None,
+    )
     if failures:
-        # The failed item is recorded and is left out of the authoritative
-        # enumeration, so this run cannot retire the other items either.
-        return Outcome(records)
+        return Outcome(records, failed=True, error_class=error)
     shared = set(completed[0])
     for names in completed[1:]:
         shared &= set(names)
     complete = [name for name in DATASETS if name in shared]
-    return Outcome(records, complete_datasets=tuple(complete))
+    return Outcome(records, complete_datasets=tuple(complete), failed=error is not None, error_class=error)
 
 
 def _items_value(settings):

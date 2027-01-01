@@ -186,12 +186,16 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
             propagate_throttle(exc)
             if not records:
                 raise api_error or exc
+            api_error = exc
         else:
             records.extend(classic_records)
             secrets.extend(classic_secrets)
     elif api_error is not None:
         raise api_error
-    return Outcome(records, secrets=secrets)
+    error = api_error.error_class if api_error else next(
+        (record.error_class for record in records if record.state == "failed"), None,
+    )
+    return Outcome(records, secrets=secrets, failed=error is not None, error_class=error)
 
 
 def _api_key(http, root, api_key, verify):

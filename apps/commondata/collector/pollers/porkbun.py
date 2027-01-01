@@ -85,7 +85,8 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                 # Transport identifiers change on every call.
                 payload.pop("requestId", None)
             records.append(Record(dataset, name, {**payload, "domain": name, "api_access": True}, snapshot=True))
-    return Outcome(records, partial=any(record.state == "failed" for record in records))
+    error = next((record.error_class for record in records if record.state == "failed"), None)
+    return Outcome(records, failed=error is not None, error_class=error)
 
 
 def _domains(http, auth):

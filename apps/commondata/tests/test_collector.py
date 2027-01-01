@@ -23,9 +23,9 @@ from apps.commondata.capture_health_loop import refresh_if_due
 from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, LOCK_KEY, ElapsedClock, dispatch_due
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import Response
-from apps.commondata.collector.pollers import REGISTRY, godaddy, plaid, proxmox, quickbooks, render, square
+from apps.commondata.collector.pollers import REGISTRY, godaddy, grafana, meta, plaid, proxmox, quickbooks, render, square
 from apps.commondata.collector.website_sites import seed_rows
-from apps.commondata.collector import schedule
+from apps.commondata.collector import schedule, vault
 from apps.commondata.collector.health import reconcile_integration_health
 from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Outcome, Record, stage_records
@@ -582,7 +582,7 @@ class QuickBooksSweepHealthTests(TestCase):
         def run(moment):
             cycle(
                 connection, now=moment, environ={}, registry={"quickbooks": quickbooks},
-                transport=transport, sleep=lambda seconds: None,
+                transport=transport, sleep=lambda seconds: None, completed=lambda: moment,
             )
             with connection.cursor() as cursor:
                 cursor.execute("""
@@ -664,18 +664,12 @@ class QuickBooksSweepHealthTests(TestCase):
             badge, issues, _latest, _seconds = coverage(failed_at)
             self.assertEqual(badge["value"], "Partial")
             self.assertIn(f"{fail['entity'].lower()} (failed: invalid_response)", issues)
-            self.assertNotIn("invoice (stale)", issues)
-            self.assertFalse(any("(stale)" in issue for issue in issues))
-            event = NotificationEvent.objects.get(
-                event_type=NotificationEvent.INTEGRATION_HEALTH, subtitle="quickbooks", cleared_at__isnull=True,
-            )
-            self.assertEqual(event.title, "QuickBooks is Partial")
-            self.assertIn(f"{fail['entity'].lower()} (failed: invalid_response)", event.detail_lines)
-            self.assertFalse(any("(stale)" in line for line in event.detail_lines))
-            due, retries, _success, failures = state()
-            self.assertEqual(failures, 0)
-            self.assertEqual(retries, 1)
-            self.assertEqual(due, failed_at + timedelta(seconds=60))
+            self.assertIn("invoice (stale)", issues)
+            due, retries, success, failures = state()
+            self.assertEqual(failures, 1)
+            self.assertEqual(retries, 0)
+            self.assertEqual(success, third)
+            self.assertEqual(due, failed_at + timedelta(seconds=beat))
 
 
 class SchedulerTests(TestCase):
@@ -863,6 +857,85 @@ class SchedulerTests(TestCase):
             """, (key,))
             return cursor.fetchone()
 
+    def test_grafana_annotation_failure_backs_off_with_healthy_siblings(self):
+        self._only("grafana")
+
+        def poll(credentials, settings, **kwargs):
+            return grafana.poll(credentials, {"GRAFANA_URL": "https://grafana.example.test"}, **kwargs)
+
+        def transport(method, url, **kwargs):
+            if url.endswith(grafana.ANNOTATIONS_PATH):
+                if fail_annotations:
+                    return Response(500)
+                return Response(200, json.dumps([{"id": 1, "time": int(moment.timestamp() * 1000)}]))
+            if url.endswith(grafana.RULER_PATH):
+                return Response(200, b"{}")
+            if url.endswith(grafana.STATES_PATH):
+                return Response(200, b'{"data":{"groups":[]}}')
+            return Response(200, b"[]")
+
+        moment = self.now
+        for fail_annotations, verdict, error in ((True, "failed", "HTTP_500"), (False, "settled", None)):
+            # On the failing run, the budget closes on the next dataset.
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    UPDATE collector_integration SET request_budget = %s WHERE integration_key = 'grafana'
+                """, (5 if fail_annotations else 60,))
+            cycle(
+                connection, now=moment, environ={"GRAFANA_READ_TOKEN": "fixture"},
+                registry={"grafana": SimpleNamespace(poll=poll)}, transport=transport,
+                completed=lambda: moment,
+            )
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    SELECT outcome, error_class, backoff_until
+                    FROM collector_run JOIN collector_state USING (integration_key)
+                    WHERE integration_key = 'grafana' ORDER BY id DESC LIMIT 1
+                """)
+                due = moment + timedelta(seconds=300)
+                self.assertEqual(cursor.fetchone(), (verdict, error, due if fail_annotations else None))
+                cursor.execute("""
+                    SELECT f.state FROM facts_fact f JOIN facts_endpoint e ON e.id = f.endpoint_id
+                    WHERE e.integration_key = 'grafana' AND e.dataset = %s
+                    ORDER BY f.observed_at DESC LIMIT 1
+                """, (grafana.ANNOTATIONS_DATASET,))
+                self.assertEqual(cursor.fetchone(), (verdict,))
+                cursor.execute("""
+                    SELECT count(*) FROM facts_fact f JOIN facts_endpoint e ON e.id = f.endpoint_id
+                    WHERE e.integration_key = 'grafana' AND e.dataset = %s AND f.state = 'settled'
+                """, (grafana.FOLDERS_DATASET,))
+                self.assertGreater(cursor.fetchone()[0], 0)
+            moment = due
+
+    def test_meta_retry_after_uses_failure_backoff(self):
+        self._only("meta")
+
+        def transport(method, url, **kwargs):
+            if url.endswith("me/accounts"):
+                return Response(200, b'{"data":[]}')
+            self.assertTrue(url.endswith("me/adaccounts"))
+            return Response(429, b"", {"Retry-After": "1399"})
+
+        environ = {vault.KEY_ENV: Fernet.generate_key().decode()}
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO collector_credential (integration_key, name, ciphertext)
+                VALUES ('meta', %s, %s)
+            """, (meta.TOKEN, vault.cipher(environ).encrypt(b"fixture")))
+        cycle(
+            connection, now=self.now, environ=environ,
+            registry={"meta": meta}, transport=transport, completed=lambda: self.now,
+        )
+        due = self.now + timedelta(seconds=1399)
+        self.assertEqual(self._state("meta"), (due, 1, None, "HTTP_429"))
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT outcome, backoff_until, paced_continuation
+                FROM collector_run JOIN collector_state USING (integration_key)
+                WHERE integration_key = 'meta'
+            """)
+            self.assertEqual(cursor.fetchone(), ("failed", due, False))
+
     def test_a_429_with_retry_after_defers_the_next_attempt(self):
         self._only("proxmox")
 
@@ -1028,53 +1101,9 @@ class SchedulerTests(TestCase):
             )
             self.assertEqual(cursor.fetchone(), (300, 0))
 
-    def test_backoff_off_keeps_a_long_failure_streak_on_the_cadence(self):
-        """Backoff off retries a 429 at the cadence. The old failure count does not stretch the wait."""
-        self._only("proxmox")
-        with connection.cursor() as cursor:
-            cursor.execute("UPDATE collector_integration SET failure_backoff = false WHERE integration_key = 'proxmox'")
-            cursor.execute("""
-                INSERT INTO collector_state
-                    (integration_key, due_at, consecutive_failures, last_error_class)
-                VALUES ('proxmox', %s, 797, 'HTTP_429')
-            """, (self.now - timedelta(seconds=300),))
-
-        def poll(credentials, settings, **kwargs):
-            kwargs["http"].request("GET", "https://api.example.test/v1/domains")
-
-        def transport(method, url, **kwargs):
-            return Response(429, b"", {"Retry-After": "1399"})
-
-        registry = {"proxmox": SimpleNamespace(poll=poll)}
-        moment = self.now
-        waits = []
-        with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
-            cycle(connection, now=moment, environ={}, registry=registry, transport=transport, completed=lambda: moment)
-            due, failures, _, error = self._state("proxmox")
-            self.assertEqual(error, "HTTP_429")
-            self.assertEqual(failures, 798)
-            self.assertEqual(due, moment + timedelta(seconds=300))
-            cycle(
-                connection, now=due - timedelta(seconds=6), environ={}, registry=registry,
-                transport=transport, completed=lambda: moment,
-            )
-            self.assertEqual(self._state("proxmox")[0], due)
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT count(*) FROM collector_run WHERE integration_key = 'proxmox'")
-                self.assertEqual(cursor.fetchone()[0], 1)
-            for _ in range(2):
-                moment = due
-                cycle(connection, now=moment, environ={}, registry=registry, transport=transport, completed=lambda: moment)
-                due, failures, _, _ = self._state("proxmox")
-                waits.append(int((due - moment).total_seconds()))
-        self.assertEqual(waits, [300, 300])
-        self.assertEqual(failures, 800)
-
     def test_repeated_429s_replace_the_ordinary_next_mark(self):
-        """Backoff off keeps a 429 on the next beat. The Retry-After does not move that mark."""
+        """A server wait replaces the next mark without changing the stored cadence."""
         self._only("proxmox")
-        with connection.cursor() as cursor:
-            cursor.execute("UPDATE collector_integration SET failure_backoff = false WHERE integration_key = 'proxmox'")
 
         def poll(credentials, settings, **kwargs):
             calls.append(kwargs["now"])
@@ -1109,8 +1138,8 @@ class SchedulerTests(TestCase):
                     connection, now=due - timedelta(seconds=1), environ={}, registry=registry, transport=transport,
                 ))
                 moment = due
-        self.assertEqual(calls, [self.now + timedelta(seconds=offset) for offset in (0, 300, 600)])
-        self.assertEqual(waits, [300, 300, 300])
+        self.assertEqual(calls, [self.now + timedelta(seconds=offset) for offset in (0, 600, 1201)])
+        self.assertEqual(waits, [600, 601, 1200])
         self.assertEqual(rungs, [300, 300, 300])
         self.assertEqual(failures, 3)
 
@@ -2066,12 +2095,20 @@ class SchedulerTests(TestCase):
 
     def test_a_diagnostic_change_keeps_the_open_row_and_recovery_clears_it(self):
         self._only("render")
-        with connection.cursor() as cursor:
-            cursor.execute("UPDATE collector_integration SET failure_backoff = false WHERE integration_key = 'render'")
         errors = iter(("HTTP_429", "HTTP_401"))
 
         def poll(credentials, settings, **kwargs):
-            raise PollError(next(errors))
+            return Outcome([
+                Record(render.SERVICE_DATASET, "poll", state="failed", error_class=next(errors)),
+            ])
+
+        def stamp_diagnostic(moment):
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    UPDATE facts_fact f SET staged_at = %s
+                    FROM facts_endpoint e
+                    WHERE e.id = f.endpoint_id AND e.integration_key = 'render' AND f.observed_at = %s
+                """, (moment, moment))
 
         registry = {"render": SimpleNamespace(poll=poll)}
         with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
@@ -2080,12 +2117,11 @@ class SchedulerTests(TestCase):
             self.assertEqual(event.title, "Render is Broken")
             self.assertEqual(event.raised_at, self.now)
             self.assertEqual(event.detail_lines, [
-                "HTTP_429",
                 f"{render.DEPLOY_DATASET} (never staged)",
-                f"{render.SERVICE_DATASET} (never staged)",
+                f"{render.SERVICE_DATASET} (failed, never staged: HTTP_429)",
             ])
-            due, _, _, error = self._health_state("render")
-            self.assertEqual(error, "HTTP_429")
+            stamp_diagnostic(self.now)
+            due, _, _, _ = self._health_state("render")
 
             cycle(connection, now=due, environ={}, registry=registry, completed=lambda: due)
             kept = self._open_health("render")
@@ -2093,14 +2129,15 @@ class SchedulerTests(TestCase):
             self.assertEqual(kept.raised_at, self.now)
             self.assertIsNone(kept.cleared_at)
             self.assertEqual(kept.detail_lines, [
-                "HTTP_401",
                 f"{render.DEPLOY_DATASET} (never staged)",
-                f"{render.SERVICE_DATASET} (never staged)",
+                f"{render.SERVICE_DATASET} (failed, never staged: HTTP_401)",
             ])
             self.assertEqual(NotificationEvent.objects.filter(
                 event_type=NotificationEvent.INTEGRATION_HEALTH, subtitle="render",
             ).count(), 1)
             self.assertFalse(LogEntry.objects.filter(summary__startswith="Cleared:").exists())
+
+            stamp_diagnostic(due)
 
             def recover(credentials, settings, **kwargs):
                 return Outcome([

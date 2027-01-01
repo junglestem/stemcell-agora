@@ -91,12 +91,16 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     }
     plan = _resume(state_cursor)
     records = []
+    budget_limited = False
     try:
         while plan["phase"] is not None:
             _run_phase(http, host, headers, now, plan, records)
     except BudgetExhausted:
+        budget_limited = True
+    error = plan.get("error")
+    if budget_limited and error is None:
         return Outcome(records, cursor=_checkpoint(plan), budget_limited=True)
-    return Outcome(records, cursor={})
+    return Outcome(records, cursor={}, failed=error is not None, error_class=error)
 
 
 def _fresh():
@@ -289,6 +293,7 @@ def _history(http, host, headers, path, dataset, now, plan, records):
                 plan["window"] = 0
                 _reset_page(plan)
                 continue
+            plan["error"] = exc.error_class
             records.append(Record(dataset, "poll", state="failed", error_class=exc.error_class))
             plan["rows"] = True
             _advance(plan)
@@ -343,6 +348,7 @@ def _one(http, host, headers, method, path, dataset, *, plan, sink, params=None,
         propagate_throttle(exc)
         if exc.error_class == "too_many":
             raise
+        plan["error"] = exc.error_class
         sink.append(Record(dataset, "poll", state="failed", error_class=exc.error_class))
         plan["rows"] = True
         return

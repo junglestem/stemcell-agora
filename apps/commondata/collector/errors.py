@@ -6,7 +6,7 @@ class PollError(Exception):
     """A poll failure whose text is an error class, never a body or a credential.
 
     ``retry_after`` is seconds the server asked the scheduler to wait. It is set for a throttle
-    and left unset for every other failure, which comes back at the row's cadence.
+    and left unset when the integration should use its computed backoff.
     ``rate_limit`` is the RateLimit-Limit / Remaining / Reset snapshot from that response.
     It holds counts and a wait, never a credential.
     """

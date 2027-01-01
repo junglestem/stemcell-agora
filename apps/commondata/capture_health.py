@@ -347,7 +347,7 @@ def dataset_health(cursor, keys, *, now=None):
     return {
         key: (*_dataset_status(
             key, expected[key], facts, failures, failure_markers[key], empty_markers[key],
-            shape_readers[key], holds[key],
+            shape_readers[key], holds[key], getattr(REGISTRY.get(key), "OPTIONAL_DATASETS", ()),
         ), cadences[key])
         for key, _, _, _, _, _, _, _, failures, _cursor, _success in configurations
     }
@@ -371,7 +371,7 @@ def _continuation_hold(poller, failures, last_success, state_cursor, now, second
     return bool(covers(document))
 
 
-def _dataset_status(key, datasets, facts, failures, markers, empty_markers, shape_reader, hold_aged=False):
+def _dataset_status(key, datasets, facts, failures, markers, empty_markers, shape_reader, hold_aged=False, optional=()):
     issues = []
     # Shape notes are dataset_issues. They are not failures, so they do not
     # choose Partial or Broken. A stored fault whose text is the API's "no
@@ -403,7 +403,9 @@ def _dataset_status(key, datasets, facts, failures, markers, empty_markers, shap
                 latest, state, error_class = empty_at, empty_state, empty_error
                 shape_kind, shape_fault = empty_kind, empty_fault
         evidence = None
-        if shape_reader is not None:
+        if dataset in optional and error_class == "HTTP_404":
+            evidence = "optional endpoint unsupported"
+        elif shape_reader is not None:
             evidence = shape_reader(error_class, shape_kind, shape_fault)
         if evidence is not None:
             # A pre-fix failure is state=failed, so the settled freshness probe

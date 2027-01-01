@@ -83,12 +83,11 @@ The default cap is 16.
 
 ## Server waits
 
-A paced continuation waits until the first beat at or after its server
-resume deadline, measured from attempt completion. A stored due time is a
+A successful poll that closes a quota window resumes on the first beat at or
+after its reset deadline, measured from attempt completion. A stored due time is a
 floor, so the five-second early tolerance cannot shorten the wait.
 
-With failure backoff enabled, the wait starts at one cadence and doubles
-on consecutive failures up to one day. A positive Retry-After can extend
-that wait. The resulting backoff deadline stays at its computed instant and
-can fall between beats. With failure backoff disabled, a failed attempt
-keeps its ordinary cadence.
+Every failed poll engages integration backoff. The wait starts at one cadence
+and doubles on consecutive failures up to one day. A positive Retry-After
+can extend that wait. The resulting deadline stays at its computed instant
+and can fall between beats.

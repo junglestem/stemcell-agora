@@ -65,13 +65,13 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         try:
             error = _property(http, token, property_id, records, plan)
         except BudgetExhausted:
+            failure = plan.get("error") or error_class
+            if failure:
+                records.append(Record(PROPERTY_FAILURE, property_id, state="failed", error_class=failure,
+                                      scope={"account": property_id}))
+                return Outcome(records, failed=True, error_class=failure, secrets=[private_key, token, assertion])
             return Outcome(records, cursor=plan, partial=True, budget_limited=True,
                            secrets=[private_key, token, assertion])
-        except PollError as exc:
-            if exc.retry_after is None:
-                raise
-            return Outcome(records, cursor=plan, partial=True, resume_after=exc.retry_after,
-                           rate_limit=exc.rate_limit, secrets=[private_key, token, assertion])
         if error:
             records.append(Record(PROPERTY_FAILURE, property_id, state="failed", error_class=error,
                                   scope={"account": property_id}))

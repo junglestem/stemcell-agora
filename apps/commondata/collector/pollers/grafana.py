@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from math import ceil
 from urllib.parse import quote
 
-from apps.commondata.collector.errors import NotConfigured, PollError, propagate_throttle
+from apps.commondata.collector.errors import BudgetExhausted, NotConfigured, PollError, propagate_throttle
 from apps.commondata.collector.http import status_error
 from apps.commondata.collector.stage import Outcome, Record
 from apps.commondata.collector.window import cutoff
@@ -122,54 +122,58 @@ def _grafana(http, credentials, settings, now):
     error = None
     titles = {}
 
-    folder_records, folder_error, titles = _folders(http, root, headers)
-    records.extend(folder_records)
-    error = folder_error or error
+    try:
+        folder_records, folder_error, titles = _folders(http, root, headers)
+        records.extend(folder_records)
+        error = folder_error or error
 
-    silence_records, silence_error = _silences(http, root, headers, titles)
-    records.extend(silence_records)
-    error = silence_error or error
+        silence_records, silence_error = _silences(http, root, headers, titles)
+        records.extend(silence_records)
+        error = silence_error or error
 
-    alert_records, alert_error = _alerts(http, root, headers, titles)
-    records.extend(alert_records)
-    error = alert_error or error
+        alert_records, alert_error = _alerts(http, root, headers, titles)
+        records.extend(alert_records)
+        error = alert_error or error
 
-    dashboards, dashboard_error, folder_by_dashboard = _dashboards(http, root, headers, titles)
-    records.extend(dashboards)
-    error = dashboard_error or error
+        dashboards, dashboard_error, folder_by_dashboard = _dashboards(http, root, headers, titles)
+        records.extend(dashboards)
+        error = dashboard_error or error
 
-    annotation_records, annotation_error = _annotations(http, root, headers, now, titles, folder_by_dashboard)
-    records.extend(annotation_records)
-    error = annotation_error or error
+        annotation_records, annotation_error = _annotations(http, root, headers, now, titles, folder_by_dashboard)
+        records.extend(annotation_records)
+        error = annotation_error or error
 
-    rules, source, rules_error, airports = _rules(http, root, headers, titles)
-    if rules_error and rules is None:
-        records.append(Record(RULES_DATASET, "poll", state="failed", error_class=rules_error))
+        rules, source, rules_error, airports = _rules(http, root, headers, titles)
+        if rules_error and rules is None:
+            records.append(Record(RULES_DATASET, "poll", state="failed", error_class=rules_error))
+            error = rules_error or error
+        elif rules is None:
+            records.append(Record(RULES_DATASET, source or "ruler", state="failed", error_class="invalid_response"))
+            error = error or "invalid_response"
+        else:
+            records.append(Record(RULES_DATASET, source, rules, snapshot=True))
         error = rules_error or error
-    elif rules is None:
-        records.append(Record(RULES_DATASET, source or "ruler", state="failed", error_class="invalid_response"))
-        error = error or "invalid_response"
-    else:
-        records.append(Record(RULES_DATASET, source, rules, snapshot=True))
-    error = rules_error or error
 
-    state_records, state_error, state_airports = _states(http, root, headers, titles)
-    records.extend(state_records)
-    error = state_error or error
-    for uid, name in state_airports.items():
-        if name and not airports.get(uid):
-            airports[uid] = name
+        state_records, state_error, state_airports = _states(http, root, headers, titles)
+        records.extend(state_records)
+        error = state_error or error
+        for uid, name in state_airports.items():
+            if name and not airports.get(uid):
+                airports[uid] = name
 
-    if rules is None:
-        records.append(Record(HISTORY_DATASET, "poll", state="failed", error_class=rules_error or "invalid_response"))
-    else:
-        history_records, history_error = _history(http, root, headers, now, rules, source, airports)
-        records.extend(history_records)
-        error = history_error or error
+        if rules is None:
+            records.append(Record(HISTORY_DATASET, "poll", state="failed", error_class=rules_error or "invalid_response"))
+        else:
+            history_records, history_error = _history(http, root, headers, now, rules, source, airports)
+            records.extend(history_records)
+            error = history_error or error
 
-    body_records, body_error = _dashboard_bodies(http, root, headers, dashboards, titles)
-    records.extend(body_records)
-    error = body_error or error
+        body_records, body_error = _dashboard_bodies(http, root, headers, dashboards, titles)
+        records.extend(body_records)
+        error = body_error or error
+    except BudgetExhausted:
+        if error is None:
+            raise
     return records, error
 
 

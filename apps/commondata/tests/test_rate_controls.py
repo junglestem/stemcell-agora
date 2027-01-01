@@ -467,22 +467,6 @@ class FailureBackoffTests(TestCase):
             moment = due
         self.assertEqual(waits, [600, 601, 1200])
 
-    def test_backoff_off_ignores_retry_after_and_does_not_double(self):
-        with connection.cursor() as cursor:
-            cursor.execute("UPDATE collector_integration SET failure_backoff = false WHERE integration_key = 'proxmox'")
-
-        def fail(credentials, settings, **kwargs):
-            raise PollError("HTTP_429", retry_after=900)
-
-        moment = self.now
-        for expected in (1, 2):
-            self._run(fail, moment)
-            due, failures, _error, backoff = self._state()
-            self.assertEqual(failures, expected)
-            self.assertIsNone(backoff)
-            self.assertEqual(due, moment + timedelta(seconds=300))
-            moment = due
-
     def test_a_manual_pin_and_a_manual_poll_clear_the_wait(self):
         def fail(credentials, settings, **kwargs):
             raise PollError("HTTP_429", retry_after=900)
@@ -514,7 +498,7 @@ class FailureBackoffTests(TestCase):
             """, (self.now, self.now + timedelta(hours=5)))
             cursor.execute("""
                 UPDATE collector_integration
-                SET cadence_mode = 'manual', cadence_seconds = 60, failure_backoff = true
+                SET cadence_mode = 'manual', cadence_seconds = 60
                 WHERE integration_key = 'proxmox'
             """)
         self._run(fail, self.now)
@@ -528,7 +512,7 @@ class FailureBackoffTests(TestCase):
         ))
         self.assertEqual(self._state()[1], 6)
 
-    def test_re_enabling_or_the_toggle_clears_backoff_without_resetting_failures(self):
+    def test_re_enabling_clears_backoff_without_resetting_failures(self):
         def fail(credentials, settings, **kwargs):
             raise PollError("HTTP_401")
 
@@ -544,23 +528,6 @@ class FailureBackoffTests(TestCase):
                 WHERE integration_key = 'proxmox'
             """, [self.world.acme.pk])
         change_partner(
-            actor=self.world.olive, node=self.world.north, key="proxmox", action="set_failure_backoff",
-            data={"failure_backoff": "false"},
-        )
-        due, failures, _error, backoff = self._state()
-        self.assertEqual(failures, 2)
-        self.assertIsNone(backoff)
-        self.assertNotEqual(due, stretched)
-        self.assertLess(abs((due - utcnow()).total_seconds()), 400)
-
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                UPDATE collector_integration SET failure_backoff = true WHERE integration_key = 'proxmox'
-            """)
-            cursor.execute("""
-                UPDATE collector_state SET backoff_until = %s, due_at = %s WHERE integration_key = 'proxmox'
-            """, (self.now + timedelta(hours=5), self.now + timedelta(hours=5)))
-        change_partner(
             actor=self.world.olive, node=self.world.north, key="proxmox", action="disable", data={},
         )
         change_partner(
@@ -570,7 +537,7 @@ class FailureBackoffTests(TestCase):
         due, failures, _error, backoff = self._state()
         self.assertEqual(failures, 2)
         self.assertIsNone(backoff)
-        self.assertNotEqual(due, self.now + timedelta(hours=5))
+        self.assertNotEqual(due, stretched)
 
 
 class BackoffHealthTests(TestCase):
@@ -594,7 +561,7 @@ class BackoffHealthTests(TestCase):
         with connection.cursor() as cursor:
             cursor.execute("""
                 UPDATE collector_integration
-                SET cadence_mode = 'manual', cadence_seconds = 300, failure_backoff = true
+                SET cadence_mode = 'manual', cadence_seconds = 300
                 WHERE integration_key = 'render'
             """)
 

@@ -288,19 +288,17 @@ class HeartbeatSchedulerTests(TestCase):
         ))
         self.assertEqual(self._due()[0], due)
 
-    def test_a_throttle_keeps_the_stored_cadence_and_waits_one_beat(self):
-        """A 429 records the error and is due on the next beat. The stored cadence stays."""
+    def test_auto_keeps_the_stored_cadence_and_runs_on_the_beat(self):
+        """An auto poll runs on the next beat and preserves the stored cadence."""
         self._only()
         with connection.cursor() as cursor:
             cursor.execute(
-                "UPDATE collector_integration SET cadence_seconds = 1200, failure_backoff = false "
+                "UPDATE collector_integration SET cadence_seconds = 1200 "
                 "WHERE integration_key = 'proxmox'"
             )
-        state = {"throttle": True, "n": 0}
+        state = {"n": 0}
 
         def poll(credentials, settings, **kwargs):
-            if state["throttle"]:
-                raise PollError("HTTP_429", retry_after=1)
             # Every dataset stays Connected. A partial result would pull the next due off the beat.
             state["n"] += 1
             observed = kwargs["now"] + timedelta(microseconds=state["n"])
@@ -315,13 +313,11 @@ class HeartbeatSchedulerTests(TestCase):
         for _ in range(4):
             cycle(connection, now=moment, environ={}, registry=registry, completed=lambda: moment)
             backed.append(self._cadence()[1])
-            due, streak = self._due()
-            self.assertEqual(streak, 0)
+            due, _ = self._due()
             self.assertEqual(due, moment + timedelta(seconds=300))
             moment = due
         self.assertEqual(backed, [1200, 1200, 1200, 1200])
 
-        state["throttle"] = False
         cycle(connection, now=moment, environ={}, registry=registry, completed=lambda: moment)
         self.assertEqual(self._cadence()[0:2], ("auto", 1200))
         self.assertEqual(self._due()[0], moment + timedelta(seconds=300))
@@ -331,7 +327,7 @@ class HeartbeatSchedulerTests(TestCase):
         with connection.cursor() as cursor:
             cursor.execute("""
                 UPDATE collector_integration
-                SET cadence_mode = 'manual', cadence_seconds = 60, failure_backoff = false
+                SET cadence_mode = 'manual', cadence_seconds = 60
                 WHERE integration_key = 'proxmox'
             """)
 
@@ -354,9 +350,8 @@ class HeartbeatSchedulerTests(TestCase):
             connection, now=moment, environ={}, registry={"proxmox": SimpleNamespace(poll=throttled)},
             completed=lambda: moment,
         )
-        due, streak = self._due()
-        self.assertEqual(due, moment + timedelta(seconds=60))
-        self.assertEqual(streak, 0)
+        due, _ = self._due()
+        self.assertEqual(due, moment + timedelta(seconds=1399))
         self.assertEqual(self._cadence()[0:2], ("manual", 60))
 
     def test_a_reset_wait_snaps_to_the_beat_without_moving_the_cadence(self):

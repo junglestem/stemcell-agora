@@ -1617,7 +1617,7 @@ def partner_integration_detail(request, key):
                     action="restore_site", undo=token, return_to=request.POST.get("return_to", ""),
                 )
             stays_open = action in {
-                "set_cadence", "set_request_budget", "set_failure_backoff",
+                "set_cadence", "set_request_budget",
                 "rotate", "set_department", "set_model", "add_site", "remove_site", "restore_site",
             }
             if action in {"remove_site", "restore_site"} and request.POST.get("return_to") == "integration_list":
@@ -1629,7 +1629,7 @@ def partner_integration_detail(request, key):
                 if not stays_open:
                     return render(request, "console/_partner_save_result.html", {**cards, "close_sidecar": True})
             elif not htmx or action not in {
-                "set_cadence", "set_request_budget", "set_failure_backoff",
+                "set_cadence", "set_request_budget",
                 "set_model", "rotate", "set_department",
             }:
                 if stays_open:
@@ -1643,14 +1643,10 @@ def partner_integration_detail(request, key):
         return render(request, "console/_partner_save_result.html", {
             **cards, "save_fragment": "console/_cadence_result.html", "cadence_key": key, "error": error,
         })
-    if htmx and action in {"set_request_budget", "set_failure_backoff"}:
+    if htmx and action == "set_request_budget":
         row, _departments = _partner_detail(request, key, selected=key)
-        template = (
-            "console/_request_budget_result.html" if action == "set_request_budget"
-            else "console/_failure_backoff_form.html"
-        )
         return render(request, "console/_partner_save_result.html", {
-            **cards, "save_fragment": template, "row": row, "error": error,
+            **cards, "save_fragment": "console/_request_budget_result.html", "row": row, "error": error,
         }, status=400 if error and not busy else 200)
     model_fragment = htmx and action == "set_model"
     row, departments = _partner_detail(request, key, selected=None if model_fragment else key)

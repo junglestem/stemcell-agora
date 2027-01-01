@@ -1656,6 +1656,7 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   clip-path: inset(50%);
 }
 .partner-integration-actions .shell-switch,
+.partner-integration-actions form[data-shell-detail] button,
 .partner-integration-grip,
 .partner-integration-grip .collector-run-handle {
   display: inline-grid;

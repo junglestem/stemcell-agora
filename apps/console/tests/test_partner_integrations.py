@@ -54,6 +54,99 @@ class PartnerIntegrationTests(TestCase):
     def detail(self, key):
         return reverse("console:partner_integration_detail", args=[key])
 
+    def test_quickbooks_demo_configure_then_toggle(self):
+        self._seed()
+        key = "quickbooks_demo"
+        url = self.detail(key)
+        cipher = Fernet(self.key)
+        now = utcnow()
+        pair = {
+            "system": "sandbox-9341458600290816",
+            "access_token": "fixture-access", "refresh_token": "fixture-refresh",
+            "access_expires_at": (now + timedelta(hours=1)).isoformat(),
+            "refresh_expires_at": (now + timedelta(days=1)).isoformat(),
+        }
+        with connection.cursor() as cursor:
+            cursor.executemany("""
+                INSERT INTO collector_credential (integration_key, name, ciphertext) VALUES (%s, %s, %s)
+            """, [(key, name, cipher.encrypt(b"fixture-credential"))
+                  for name in ("QBO_CLIENT_ID", "QBO_CLIENT_SECRET")])
+            cursor.execute("""
+                INSERT INTO collector_secret.oauth_token (integration_key, ciphertext) VALUES (%s, %s)
+            """, (key, cipher.encrypt(json.dumps(pair).encode())))
+        listing = self.client.get(self.url)
+        self.assertContains(listing, 'aria-label="Configure QuickBooks Demo"')
+        self.assertNotContains(listing, 'id="enable-quickbooks_demo"')
+        self.assertNotContains(listing, 'name="department"')
+        self.assertNotContains(listing, 'name="QBO_REALM_ID"')
+
+        headers = {"HTTP_HX_REQUEST": "true", "HTTP_X_INTEGRATION_LIST": "true"}
+        stale = self.client.post(url, {"action": "enable", "department": "finance"}, **headers)
+        self.assertContains(stale, "Complete the integration configuration before enabling.")
+        self.assertNotContains(stale, 'id="enable-quickbooks_demo"')
+        detail = self.client.get(url)
+        self.assertContains(detail, "Department (required)")
+        self.assertContains(detail, 'name="QBO_REALM_ID" value="9341458600290816"')
+        self.assertContains(detail, 'name="QBO_ENVIRONMENT" value="sandbox"')
+        self.assertNotContains(detail, "QBO_TIME_ZONE")
+        self.assertFalse(detail.context["row"]["missing_credentials"])
+        self.assertFalse(detail.context["row"].get("qbo_expiries"))
+        saved = self.client.post(url, {"action": "configure", "department": "finance"},
+                                 HTTP_X_SHELL_DETAIL="true")
+        self.assertContains(saved, "data-close-shell-detail")
+        self.assertContains(saved, 'id="enable-quickbooks_demo"')
+        self.assertContains(saved, 'aria-checked="true"')
+
+        disabled = self.client.post(url, {"action": "disable"}, **headers)
+        self.assertContains(disabled, 'id="enable-quickbooks_demo"')
+        self.assertFalse(html.fromstring(disabled.content).xpath(
+            '//*[@id="quickbooks_demo"]//form[@data-shell-detail]'
+        ))
+        self.assertNotContains(disabled, 'name="department"')
+        enabled = self.client.post(url, {"action": "enable", "department": "operations",
+                                         "QBO_REALM_ID": "123"}, **headers)
+        self.assertIn(key, {row["key"] for row in enabled.context["enabled_rows"]})
+        self.assertNotContains(enabled, "data-close-shell-detail")
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT department_code, settings->>'QBO_REALM_ID' FROM collector_integration
+                WHERE integration_key = %s
+            """, (key,))
+            self.assertEqual(cursor.fetchone(), ("finance", "9341458600290816"))
+
+    def test_plaid_item_credentials_satisfy_the_configuration_gate(self):
+        self._seed()
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET department_tenant_id = %s, department_code = 'finance',
+                    settings = '{"PLAID_ENVIRONMENT": "sandbox", "PLAID_ITEMS": [
+                        {"item_id": "fixture-item", "credential": "PLAID_ACCESS_TOKEN:fixture-item"}
+                    ]}'
+                WHERE integration_key = 'plaid_demo'
+            """, (self.world.acme.pk,))
+            cursor.executemany("""
+                INSERT INTO collector_credential (integration_key, name, ciphertext) VALUES ('plaid_demo', %s, %s)
+            """, [(name, Fernet(self.key).encrypt(b"fixture-credential"))
+                  for name in ("PLAID_CLIENT_ID", "PLAID_SECRET", "PLAID_ACCESS_TOKEN:fixture-item")])
+        listing = self.client.get(self.url)
+        self.assertContains(listing, 'id="enable-plaid_demo"')
+        response = self.client.post(self.detail("plaid_demo"), {"action": "enable"},
+                                    HTTP_HX_REQUEST="true", HTTP_X_INTEGRATION_LIST="true")
+        self.assertIn("plaid_demo", {row["key"] for row in response.context["enabled_rows"]})
+
+    def test_disable_legacy_enabled_integration_with_missing_settings_and_credentials(self):
+        self._seed()
+        self._assign("render")
+        response = self.client.post(self.detail("render"), {"action": "disable"},
+                                    HTTP_HX_REQUEST="true", HTTP_X_INTEGRATION_LIST="true")
+        self.assertContains(response, 'aria-label="Configure Render"')
+        self.assertNotContains(response, 'id="enable-render"')
+        detail = self.client.get(self.detail("render"))
+        self.assertContains(detail, "RENDER_OWNER_ID (required)")
+        self.assertContains(detail, "Enter the required credentials.")
+        self.assertNotContains(detail, "Department (required)")
+
     def test_credential_headings_for_the_fleet(self):
         expected = {
             "proxmox": ("Token ID", "Token secret"),
@@ -119,7 +212,8 @@ class PartnerIntegrationTests(TestCase):
         self.assertNotRegex(html, r"(?i)partner integrations")
         guide = self.client.get(reverse("core:app_help_view")).content.decode()
         self.assertNotRegex(guide, r"(?i)partner integrations")
-        self.assertContains(response, 'role="switch"', count=16)
+        self.assertContains(response, '>Configure</button>', count=16)
+        self.assertNotContains(response, 'role="switch"')
         self.client.force_login(self.operator)
         self.assertNotContains(self.client.get("/"), self.url)
         self.assertEqual(self.client.get(self.url).status_code, 404)
@@ -284,8 +378,8 @@ class PartnerIntegrationTests(TestCase):
         self.assertIn('aria-checked="true"', github_card)
         analytics_card = table_row("analytics")
         self.assertIn('class="lv-badge lv-badge--neutral" aria-label="API | —"', analytics_card)
-        self.assertLess(analytics_card.index(">Disabled<"), analytics_card.index('role="switch"'))
-        self.assertIn('aria-checked="false"', analytics_card)
+        self.assertLess(analytics_card.index(">Disabled<"), analytics_card.index(">Configure</button>"))
+        self.assertNotIn('role="switch"', analytics_card)
         detail = self.client.get(self.detail("github"))
         self.assertContains(detail, 'aria-label="API | Connected | Claude Sonnet 4.6"')
         self.assertContains(detail, ">Connected<")
@@ -1602,16 +1696,17 @@ class SlideOverRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase)
                     "window.integrationPage === document.querySelector('#partner-integration-cards')"
                 ))
 
-                page.locator("#enable-websites").click()
-                setup = page.locator("[data-integration-setup]")
-                expect(setup).to_be_visible()
-                expect(sidecar).to_be_hidden()
-                setup.locator('select[name="department"]').select_option("operations", force=True)
-                setup.get_by_role("button", name="Enable", exact=True).click()
+                websites = page.locator("#unused-integrations #websites")
+                expect(websites.get_by_role("switch")).to_have_count(0)
+                websites.get_by_role("button", name="Configure Websites").click()
+                expect(sidecar).to_be_visible()
+                expect(sidecar.get_by_text("Department (required)")).to_be_visible()
+                expect(page.locator('#partner-integration-cards select[name="department"]')).to_have_count(0)
+                sidecar.locator('select[name="department"]').select_option("operations")
+                sidecar.get_by_role("button", name="Enable", exact=True).click()
                 expect(page.locator("#enabled-integrations #enable-websites")).to_have_attribute(
                     "aria-checked", "true",
                 )
-                expect(setup).to_have_count(0)
                 expect(sidecar).to_be_hidden()
                 expect(page).to_have_url(self.live_server_url + page_path)
             finally:

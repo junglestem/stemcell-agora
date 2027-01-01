@@ -543,7 +543,7 @@ def style_guide(request):
     integration_examples = [
         {
             "key": f"guide-{key}", "name": name, "mark": integration_mark(key),
-            "enabled": enabled, "api": collector_api_badge(enabled, failures, raised_at, backing_off),
+            "enabled": enabled, "configured": enabled, "api": collector_api_badge(enabled, failures, raised_at, backing_off),
             "list_badge": {"value": cadence}, "model": selection_appearance(None, model),
         }
         for key, name, enabled, failures, backing_off, cadence, model in (
@@ -1581,7 +1581,9 @@ def partner_integration_detail(request, key):
     busy = False
     action = request.POST.get("action") if request.method == "POST" else ""
     from_list = htmx and not sidecar and request.headers.get("X-Integration-List") == "true"
-    list_toggle = from_list and action in {"save", "disable"}
+    list_toggle = from_list and action in {"enable", "disable"}
+    if from_list and not list_toggle:
+        return render(request, "console/partner_integration_cards.html", _partner_card_context(request))
     if request.method == "POST":
         try:
             data = request.POST
@@ -1630,16 +1632,10 @@ def partner_integration_detail(request, key):
                 if stays_open:
                     return redirect("console:partner_integration_detail", key=key)
                 return redirect("console:partner_integrations")
-    if list_toggle or (from_list and request.method == "GET"):
-        context = _partner_card_context(request)
-        context.update(toggle_key=key, toggle_error=error)
-        if not action or (action == "save" and not busy):
-            row, departments = _partner_detail(request, key, selected=key)
-            if not row["enabled"]:
-                context.update(
-                    setup_row=row, setup_departments=departments, setup_department=request.POST.get("department"),
-                )
-        return render(request, "console/partner_integration_cards.html", context)
+    if list_toggle:
+        return render(request, "console/partner_integration_cards.html", {
+            **_partner_card_context(request), "toggle_key": key, "toggle_error": error,
+        })
     if htmx and action == "set_cadence":
         return render(request, "console/_partner_save_result.html", {
             **cards, "save_fragment": "console/_cadence_result.html", "cadence_key": key, "error": error,

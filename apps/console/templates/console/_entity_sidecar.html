@@ -1,0 +1,11 @@
+<dialog data-section-private class="shell-detail" id="shell-detail" aria-label="{{ heading }}"
+        data-detail-section="entity-detail" data-detail-list="{{ list_id }}" data-detail-refresh="{{ list_url }}">
+  <header>
+    <form method="dialog">
+      <button type="submit" class="shell-dismiss" data-shell-back aria-label="Back to {{ heading }}" title="Back to {{ heading }}">
+        {% include "core/icon.html" with icon="back" only %}
+      </button>
+    </form>
+  </header>
+  <div class="shell-detail-content"></div>
+</dialog>

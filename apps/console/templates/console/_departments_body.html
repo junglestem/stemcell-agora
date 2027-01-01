@@ -1,0 +1,14 @@
+{% url "console:departments" as list_url %}
+{% include "console/_entity_tabs.html" with list_url=list_url show_inactive=show_inactive only %}
+<div class="list-card"><div class="list-table">
+<table>
+  <thead><tr><th scope="col">Name</th></tr></thead>
+  <tbody>
+    {% for code, name in departments %}
+    <tr><td>{% if can_manage %}<a href="{% url 'console:department_detail' code %}" data-shell-detail id="edit-{{ code }}">{{ name }}</a>{% else %}{{ name }}{% endif %}</td></tr>
+    {% empty %}
+    <tr><td>No departments in this view.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div></div>

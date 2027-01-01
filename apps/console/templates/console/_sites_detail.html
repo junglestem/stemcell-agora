@@ -1,0 +1,34 @@
+{% if location %}
+<h1>Edit Site</h1>
+<p>{{ location.name }}</p>
+{% url 'console:site_detail' location.pk as save_url %}
+{% if can_update %}
+<form method="post" action="{{ save_url }}" class="stack">
+  {% csrf_token %}
+  {% include "console/_location_fields.html" %}
+  <button class="primary" type="submit" name="action" value="save">Save</button>
+</form>
+{% endif %}
+{% if can_state %}
+{% include "console/_entity_state.html" with csrf_token=csrf_token state_url=save_url active=site_active object_name=location.name consequence="This site will be archived and removed from active site pickers." only %}
+{% endif %}
+{% else %}
+<h1>Add Site</h1>
+{% if can_add_site %}
+<h2>Site</h2>
+<p class="muted">A site belongs to a company, chosen from the <a href="{% url 'console:companies' %}">Company list</a>. The tenant company's sites are the tenant's own: they produce and hold inventory and do not receive shipments. A client company's sites only receive shipments. A site and its location are created together.</p>
+<form method="post" action="{% url 'console:site_create' %}" class="stack">{% csrf_token %}
+  {% include "console/_location_fields.html" %}
+  <button class="primary" type="submit">Create site</button>
+</form>
+{% endif %}
+{% if can_add_customer_site %}
+<h2>Customer site</h2>
+<p class="muted">A customer site is a ship-to address: a name and an address. It has no company and no org node, and nobody signs in to it.</p>
+{% if customer_error %}{% include "core/callout.html" with tone="negative" headline="Customer site error" body=customer_error live="alert" only %}{% endif %}
+<form method="post" action="{% url 'console:customer_site_create' %}" class="stack">{% csrf_token %}
+  {% with form=customer_form %}{% include "console/_location_fields.html" %}{% endwith %}
+  <button class="primary" type="submit">Add customer site</button>
+</form>
+{% endif %}
+{% endif %}

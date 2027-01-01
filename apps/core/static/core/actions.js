@@ -30,16 +30,18 @@
   const confirmed = new WeakSet();
 
   document.addEventListener("click", (event) => {
-    const button = event.target.closest?.("[data-delete-name]");
+    const button = event.target.closest?.("[data-delete-name], [data-state-name]");
     if (!button || confirmed.has(button)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     if (dialog.open) return;
 
     const { deleteName: name, deleteKind: kind, deleteConsequence: consequence } = button.dataset;
-    dialog.querySelector("h2").textContent = `Delete ${name}?`;
-    dialog.querySelector("p").textContent = consequence || `This deletes ${name} and all its data. This cannot be undone.`;
-    dialog.querySelector('[value="delete"]').textContent = `Delete ${kind}`;
+    const { stateName, stateConsequence } = button.dataset;
+    const verb = stateName ? "Deactivate" : "Delete";
+    dialog.querySelector("h2").textContent = `${verb} ${stateName || name}?`;
+    dialog.querySelector("p").textContent = stateConsequence || consequence || `This deletes ${name} and all its data. This cannot be undone.`;
+    dialog.querySelector('[value="delete"]').textContent = stateName ? verb : `Delete ${kind}`;
     dialog.returnValue = "cancel";
     dialog.showModal();
     dialog.addEventListener("close", () => {

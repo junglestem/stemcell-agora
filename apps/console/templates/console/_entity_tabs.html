@@ -1,0 +1,4 @@
+<nav class="list-tabs" aria-label="Filter by state" data-detail-list-tabs>
+  <a href="{{ list_url }}"{% if not show_inactive %} aria-current="page"{% endif %}{% if people_swap %} hx-get="{{ list_url }}" hx-target="#people-body" hx-push-url="true" hx-sync="#people-body:replace"{% endif %}>Active Only</a>
+  <a href="{{ list_url }}?state=inactive"{% if show_inactive %} aria-current="page"{% endif %}{% if people_swap %} hx-get="{{ list_url }}?state=inactive" hx-target="#people-body" hx-push-url="true" hx-sync="#people-body:replace"{% endif %}>Show Inactive</a>
+</nav>

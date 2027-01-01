@@ -815,6 +815,7 @@
         closePin({ keepEpoch: true });
         show();
       }
+      if (Array.isArray(payload.sources)) window.MoabSelection?.selectSources(payload.sources);
       window.MoabPins.mark(id, "ok");
       canvas.textContent = "";
       if (payload.shape === "board" && !payload.board) mountStage(canvas, { kiosk: true });
@@ -855,7 +856,8 @@
     // A closed expanded board can leave its payload beside the replacement canvas.
     document.querySelectorAll("#board-view pre.board-held").forEach((node) => node.remove());
     window.MoabRotation?.interrupt?.();
-    const binding = onBoard?.binding;
+    const pin = pinnedResult.dataset.pin && readHeld(pinnedResult.querySelector(".board-view"))?.pin?.id;
+    const binding = pin ? { pin } : onBoard?.binding;
     closePin();
     const clearedEpoch = ++epoch;
     releaseStages(thread);

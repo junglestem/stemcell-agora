@@ -10,35 +10,35 @@ Alignment: https://www.dublincore.org/specifications/dublin-core/dcmi-type-vocab
 
 ### source_record
 
-The collector key described above.
+The staged row identifier assembled as described above. This collector key has no column in the supplied GA4 reports.
 
 Preferred label: top page traffic record key
 Synonyms: staged record key, row identifier
 
 ### property_id
 
-The numeric property identifier is staged as text from the request path.
+The numeric GA4 property ID from the report request, staged as text. This is collector context with no column in the supplied reports.
 
 Preferred label: Analytics property identifier
 Synonyms: GA4 property ID, reporting property
 
 ### page
 
-The `dimensions.pagePath` value for this row.
+The URL path staged as `dimensions.pagePath`. The supplied Views report groups by the separate Page title and screen class dimension.
 
 Preferred label: page path
 Synonyms: URL path, page pathname
 
 ### views
 
-The integer `metrics.screenPageViews` for this page path.
+Views counts page and screen views, including repeat views. This projection stages the integer `metrics.screenPageViews` grouped by page path.
 
-Preferred label: page view count
+Preferred label: Views
 Synonyms: page views, screen page views
 
 ### users
 
-The integer `metrics.totalUsers` for this page path.
+Total users counts distinct users for this page path, staged as the integer `metrics.totalUsers`. The supplied reports display the separate Active users metric.
 
 Preferred label: Total users
 Synonyms: user count, distinct visitors

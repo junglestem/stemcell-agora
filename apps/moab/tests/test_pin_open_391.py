@@ -134,6 +134,7 @@ class LiveAskPinShareTests(TestCase):
             self.assertEqual(opened.status_code, 200, opened.content)
             body = opened.json()
             self.assertNotIn("error", body)
+            self.assertEqual(body["sources"], ["websites"])
             self.assertEqual(body["outcome"], "matched", body)
             self.assertEqual(body["datasets"]["status"]["rows"], [{"site": "junglestem.com", "state": "up"}])
             self._assert_public_share(pin)

@@ -168,7 +168,8 @@
 <section id="lists" aria-labelledby="lists-heading">
   <h2 id="lists-heading">Lists and tables</h2>
   <p>Use rows for comparable records. Use the handle where rows can be reordered, mark the current page, and explain what belongs in an empty list.</p>
-  <p>In the Wiki Index, use a list card with the Updated stamp to the left of each document link. Set the links in Type 24 using the console font.</p>
+  <p>In the Wiki Index, use a list card with the Updated stamp to the left of each document link. Use a 25px gap between consecutive document rows. Set the links in Type 24 using the console font.</p>
+  <p>For entity lists, put the + glyph button in the top-right list actions and default to Active Only. Use the filter toggle to reach inactive records. Link each record name to its sidecar and put Deactivate and Reactivate in Edit mode. Retain deactivated records and their history.</p>
   <p>Integration rows are 56px at normal zoom. Switches and grips have 40px targets on desktop. Name links have a 24px minimum. All three targets have a 44px minimum on touch layouts.</p>
   {% include "console/_partner_integration_table.html" with enabled_rows=integration_examples.enabled_rows disabled_rows=integration_examples.disabled_rows guide_example=True %}
   <div class="list-card">
@@ -209,8 +210,9 @@
 <section id="dialogs" aria-labelledby="dialogs-heading">
   <h2 id="dialogs-heading">Sidecars and dialogs</h2>
   <p>Use a single Model dropdown in the integration sidecar. The model half of the integration indicator shows the selected model, with the global default shown when the integration has no manual choice.</p>
-  <p>Place the 24 px app mark before the integration title, vertically centered with an 8 px gap. Use the sidecar back arrow to return to the list. Name the object in a Delete confirmation, explain what happens, and label the confirm action with the verb.</p>
-  <p>Keep focus in the Delete confirmation and block input to the page while the dialog is open.</p>
+  <p>Place the 24 px app mark before the integration title, vertically centered with an 8 px gap. Use the sidecar back arrow to return to the list. Name the object in a state-change or Delete confirmation, explain what happens, and label the confirm action with the verb.</p>
+  <p>Keep focus in the confirmation and block input to the page while the dialog is open.</p>
+  <p>Open a blank Add sidecar from the list’s + button. Open an Edit sidecar with the record’s fields and state actions from its name link. Refresh the list after a save.</p>
   <div class="row">
     <button type="button" class="shell-ghost" command="show-modal" commandfor="shell-detail">Open example sidecar</button>
     <div hx-on::before-request="event.preventDefault()">
@@ -228,7 +230,7 @@
 
 <section id="tabs" aria-labelledby="tabs-heading">
   <h2 id="tabs-heading">Tabs</h2>
-  <p>Use tabs to move between views at the same level. Mark the view that is open.</p>
+  <p>Use tabs to move between views at the same level. For toggled filter views, use the segmented <code>.list-tabs</code> control. Put the options inside one rounded container and mark the current link with <code>aria-current="page"</code> so it displays as an outlined pill. Entity lists use Active Only and Show Inactive, which lists inactive records.</p>
   {% include "canopy/device_catalog.html" with section="devices" only %}
 </section>
 

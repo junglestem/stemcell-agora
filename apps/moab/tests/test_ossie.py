@@ -61,6 +61,7 @@ class OssieEmitterTests(SimpleTestCase):
         demos = {"quickbooks": "quickbooks_demo", "plaid": "plaid_demo"}
         prepared = ossie.prepared_packs()
         self.assertIn("meta", prepared)
+        self.assertIn("unifi_home", prepared)
         for key in prepared:
             compiled = {
                 (entity["name"], field["name"]): field["description"]

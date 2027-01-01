@@ -761,6 +761,97 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             }"""))
             browser.close()
 
+    def test_pin_load_restores_saved_source(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from apps.moab.boards import services as boards
+        from apps.moab.boards.models import Pin
+        from apps.moab.components.validate import manifest_for
+        from apps.moab.models import SelectedContext
+        from apps.moab.selected_context import read
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk, verbosity=0)
+        with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key IN ('render', 'unifi_home')")
+        self.enterContext(patch("apps.moab.integrations.available", return_value=[
+            {"key": "render", "description": "Render services"},
+            {"key": "unifi_home", "description": "UniFi networks"},
+        ]))
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        owner = str(world.olive.pk)
+        self.addCleanup(SelectedContext.objects.filter(owner_sub=owner).delete)
+        lang = (
+            'root = Dashboard([section])\nsection = Section("Networks", [row])\n'
+            'row = Row([card])\ncard = Card("VLANs", [table], "full")\n'
+            'table = Table("vlans", [name])\nname = Column("name", "Network")\n'
+        )
+        pin = Pin.objects.create(
+            title="Show VLANs", owner_sub=owner, kind=Pin.INTEGRATION, spec_key="show-vlans",
+            spec={"keys": ["unifi_home"], "lang": lang}, sources=["unifi_home"], lang=lang, question="Show VLANs",
+        )
+        boards.save_board_state(owner, pin.spec_key, {"site": "office"}, [])
+        payload = {
+            "shape": "board", "source": "pin", "sources": pin.spec["keys"],
+            "pin": {"pinnable": True, "id": pin.pk}, "lang": lang,
+            "manifest": manifest_for(None, surface="integration"),
+            "datasets": {"vlans": {
+                "fields": [{"name": "name", "type": "text"}],
+                "rows": [{"name": "Guest VLAN"}, {"name": "Office VLAN"}],
+                "total": 2, "source": {"mode": "live", "state": "ok", "outcome": "matched"},
+            }},
+        }
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+            page.route(f"**/pinned-views/pins/{pin.pk}*", lambda route: route.fulfill(json=payload))
+            page.route("**/ask/query", lambda route: route.fulfill(json={"board": {"title": "Follow-up"}}))
+            page.goto(f"{self.live_server_url}/monitor/analytics/")
+            scope = page.locator("#scope-card")
+            chip = page.locator("#context-tiles .ctx-label")
+            result = page.locator("#pinned-result")
+
+            def open_pin():
+                page.locator("#open-scope").click()
+                section = scope.locator("#scope-pins")
+                if section.get_attribute("open") is None:
+                    section.locator("summary").click()
+                section.get_by_role("button", name="Show VLANs", exact=True).click()
+                for row in ("Guest VLAN", "Office VLAN"):
+                    expect(result.get_by_text(row, exact=True)).to_be_visible()
+
+            page.locator("#open-scope").click()
+            with page.expect_response("**/analytics/context"):
+                scope.locator('.src[data-key="render"]').click()
+            scope.get_by_role("button", name="Back to Analytics").click()
+            expect(chip).to_have_text("Render")
+
+            open_pin()
+            expect(chip).to_have_text("UniFi")
+            question = page.locator("#question")
+            question.fill("List the networks")
+            with page.expect_request("**/ask/query") as follow_up:
+                question.press("Enter")
+            self.assertEqual(follow_up.value.post_data_json["integration"], "unifi_home")
+            expect(page.get_by_role("heading", name="Follow-up")).to_be_visible()
+
+            # Reopening in the same context keeps the source and renders the same rows.
+            open_pin()
+            expect(chip).to_have_text("UniFi")
+
+            with page.expect_response("**/ask/clear") as cleared:
+                page.locator("#clear-board").click()
+            self.assertTrue(cleared.value.ok)
+            expect(result).to_be_hidden()
+            expect(page.locator("#thread .msg")).to_have_count(0)
+            expect(chip).to_have_text("UniFi")
+            browser.close()
+        self.assertEqual(boards.board_state(owner, pin.spec_key), ({}, []))
+        self.assertEqual(read(owner), ["unifi_home"])
+
     def test_chat_board_is_its_natural_height_and_fullscreen_still_pages(self):
         from playwright.sync_api import expect, sync_playwright
 

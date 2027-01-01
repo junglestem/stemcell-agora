@@ -1,45 +1,9 @@
 {% extends "console/base.html" %}
 {% block title %}Sites · {{ tenant.name }}{% endblock %}
 {% block content %}
-<div class="list-heading">
-<h1>Sites</h1>
-<div class="list-actions">{% if can_add_site %}<a class="list-add" href="#add-site">Add site</a>{% endif %}
-{% if can_add_customer_site %}<a class="list-add" href="#add-customer-site">Add customer site</a>{% endif %}</div>
-</div>
-{% if error %}{% include "core/callout.html" with tone="negative" headline="Error" body=error live="alert" only %}{% endif %}
-<div class="list-card"><div class="list-table">
-<table>
-  <tr><th>Name</th><th>Company</th><th>Side</th><th>Type</th><th>State</th><th></th></tr>
-  {% for r in rows %}<tr>
-    <td>{{ r.name }}{% if r.customer %}<br><span class="muted">Ship-to address, no org node: {{ r.loc.address_line1 }}, {{ r.loc.city }}{% if r.loc.region %}, {{ r.loc.region }}{% endif %}, {{ r.loc.country }}</span>{% endif %}</td>
-    <td>{% if r.customer %}<span class="muted">none</span>{% else %}{{ r.company }}{% endif %}</td><td><span class="muted">{{ r.side }}</span></td>
-    <td>{% if r.loc %}{{ r.loc.get_kind_display }}{% endif %}</td>
-    <td>{% if r.active %}<span class="badge ok">active</span>{% else %}<span class="badge off">retired</span>{% endif %}</td>
-    <td>{% if r.can_retire %}{% if r.loc %}
-      <form method="post" class="inline" action="{% url 'console:site_retire' r.loc.pk %}">{% csrf_token %}<button type="submit">Retire</button></form>
-      {% endif %}{% endif %}</td>
-  </tr>{% empty %}
-  <tr><td class="empty-state-cell" colspan="6">
-    {% if can_add_site %}{% firstof "#add-site" as empty_action %}{% firstof "Add site" as empty_label %}{% elif can_add_customer_site %}{% firstof "#add-customer-site" as empty_action %}{% firstof "Add customer site" as empty_label %}{% endif %}
-    {% include "core/empty_state.html" with icon="store" heading="No sites" body="Sites registered for this tenant appear here." action_url=empty_action action_label=empty_label only %}
-  </td></tr>{% endfor %}
-</table>
-</div></div>
-{% if can_add_site %}
-<h2 id="add-site">Add a site</h2>
-<p class="muted">A site belongs to a company, chosen from the <a href="{% url 'console:companies' %}">Company list</a>. The tenant company's sites are the tenant's own: they produce and hold inventory and do not receive shipments. A client company's sites only receive shipments. A site and its location are created together.</p>
-<form method="post" action="{% url 'console:site_create' %}" class="stack">{% csrf_token %}
-  {% include "console/_location_fields.html" %}
-  <button class="primary" type="submit">Create site</button>
-</form>
-{% endif %}
-{% if can_add_customer_site %}
-<h2 id="add-customer-site">Add a customer site</h2>
-<p class="muted">A customer site is a ship-to address: a name and an address. It has no company and no org node, and nobody signs in to it.</p>
-{% if customer_error %}{% include "core/callout.html" with tone="negative" headline="Customer site error" body=customer_error live="alert" only %}{% endif %}
-<form method="post" action="{% url 'console:customer_site_create' %}" class="stack">{% csrf_token %}
-  {% with form=customer_form %}{% include "console/_location_fields.html" %}{% endwith %}
-  <button class="primary" type="submit">Add customer site</button>
-</form>
-{% endif %}
+{% if can_add_site or can_add_customer_site %}{% url "console:site_create" as add_url %}{% endif %}
+{% include "console/_entity_heading.html" with heading="Sites" add_url=add_url add_label="Add site" only %}
+<div id="sites-body">{% include "console/_sites_body.html" %}</div>
+{% url "console:sites" as list_url %}
+{% include "console/_entity_sidecar.html" with heading="Sites" list_id="sites-body" list_url=list_url only %}
 {% endblock %}

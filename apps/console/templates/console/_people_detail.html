@@ -1,0 +1,6 @@
+<h1>Add User</h1>
+<form method="post" action="{% url 'console:user_create' %}" class="stack">
+  {% csrf_token %}
+  {% include "console/_location_fields.html" %}
+  <button class="primary" type="submit">Create user</button>
+</form>

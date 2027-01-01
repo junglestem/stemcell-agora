@@ -1,0 +1,15 @@
+{% if record %}
+<h1>Edit Department</h1>
+{% url 'console:department_detail' record.0 as save_url %}
+{% else %}
+<h1>Add Department</h1>
+{% url 'console:department_create' as save_url %}
+{% endif %}
+<form method="post" action="{{ save_url }}" class="stack">
+  {% csrf_token %}
+  {% include "console/_location_fields.html" %}
+  <button class="primary" type="submit" name="action" value="rename">{% if record %}Save{% else %}Create department{% endif %}</button>
+</form>
+{% if record %}
+{% include "console/_entity_state.html" with csrf_token=csrf_token state_url=save_url active=record.2 object_name=record.1 consequence="This department will no longer be offered for new assignments. Existing assignments remain." only %}
+{% endif %}

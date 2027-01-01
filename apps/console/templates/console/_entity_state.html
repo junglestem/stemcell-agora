@@ -1,0 +1,9 @@
+<form method="post" action="{{ state_url }}">
+  {% csrf_token %}
+  {% if active %}
+  <button type="submit" name="action" value="deactivate" aria-haspopup="dialog"
+          data-state-name="{{ object_name }}" data-state-consequence="{{ consequence }}">Deactivate</button>
+  {% else %}
+  <button type="submit" name="action" value="reactivate">Reactivate</button>
+  {% endif %}
+</form>

@@ -1,22 +1,16 @@
+{% url "console:people" as list_url %}
+{% include "console/_entity_tabs.html" with list_url=list_url show_inactive=show_inactive people_swap=True only %}
 {% if error %}{% include "core/callout.html" with tone="negative" headline="Error" body=error live="alert" only %}{% endif %}
+{{ form.errors }}
 {% if result %}{% include "core/callout.html" with tone="positive" headline=result.message live="status" only %}{% endif %}
 <div class="list-card"><div class="list-table">
 <table>
   <tr><th>Name</th><th>Email</th><th>Membership</th></tr>
   {% for m in members %}<tr>
-    <td><a href="{% url 'console:person' m.user.pk %}">{{ m.user.name }}</a></td>
+    <td><a href="{% url 'console:person' m.user.pk %}" data-shell-detail id="edit-{{ m.user.pk }}">{{ m.user.name }}</a></td>
     <td>{{ m.user.email }}</td>
     <td>{% if m.is_active %}<span class="badge ok">active</span>{% else %}<span class="badge off">ended</span>{% endif %}{% if not m.user.is_active %} <span class="badge off">deactivated</span>{% endif %}</td>
-  </tr>{% empty %}<tr><td class="empty-state-cell" colspan="3">{% if can_invite %}{% firstof "#invite-person" as empty_action %}{% endif %}
-    {% include "core/empty_state.html" with icon="users" heading="No members yet" body="Members appear here after they join." action_url=empty_action action_label="Invite someone" only %}</td></tr>{% endfor %}
+  </tr>{% empty %}<tr><td class="empty-state-cell" colspan="3">
+    {% include "core/empty_state.html" with icon="users" heading="No members yet" body="Members appear here after they join." only %}</td></tr>{% endfor %}
 </table>
 </div></div>
-{% if can_invite %}
-<h2 id="invite-person">Invite someone</h2>
-<form method="post" action="{% url 'console:invite' %}" class="row" hx-post="{% url 'console:invite' %}" hx-target="#people-body" hx-swap="innerHTML">{% csrf_token %}
-  <label>{{ form.name.label }} {{ form.name }}</label>
-  <label>{{ form.email.label }} {{ form.email }}</label>
-  <button class="primary" type="submit">Send invitation</button>
-</form>
-{{ form.errors }}
-{% endif %}

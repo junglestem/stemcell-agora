@@ -10,28 +10,28 @@ Alignment: https://www.dublincore.org/specifications/dublin-core/dcmi-type-vocab
 
 ### source_record
 
-The collector key described above.
+The staged row identifier assembled as described above. This collector key has no column in the supplied GA4 reports.
 
 Preferred label: leading website hostname record key
 Synonyms: staged record key, row identifier
 
 ### property_id
 
-The numeric property identifier is staged as text from the request path.
+The numeric GA4 property ID from the report request, staged as text. This is collector context with no column in the supplied reports.
 
 Preferred label: Analytics property identifier
 Synonyms: GA4 property ID, reporting property
 
 ### host
 
-The `dimensions.hostName` value.
+The website hostname staged as `dimensions.hostName`. The supplied reports have no hostname column.
 
 Preferred label: website hostname
 Synonyms: web host, site hostname
 
 ### sessions
 
-The integer value of `metrics.sessions` for the dimensions on this row.
+Sessions recorded by GA4 for this row, staged as the integer `metrics.sessions`.
 
-Preferred label: session count
-Synonyms: visits, traffic sessions
+Preferred label: Sessions
+Synonyms: session count

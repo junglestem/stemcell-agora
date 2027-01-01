@@ -375,18 +375,18 @@ class PartnerIntegrationTests(TestCase):
         }).status_code, 302)
         self.assertIn("websites", shared.moab_integration_keys(grants, actor=self.operator))
 
-    def test_save_reports_department_removed_after_form_load(self):
+    def test_save_reports_department_deactivated_after_form_load(self):
         actor, tenant = self.world.olive, self.world.acme
         code = shared.add_department(actor=actor, tenant=tenant, name="Research")
         self.assertContains(self.client.get(self.detail("github")), "Research")
         lock_department = access.lock_department
 
-        def remove_before_validation(selected_tenant, selected_code):
+        def deactivate_before_validation(selected_tenant, selected_code):
             with patch.object(access, "lock_department", lock_department):
-                shared.remove_department(actor=actor, tenant=tenant, code=code)
+                shared.update_department(actor=actor, tenant=tenant, code=code, active=False)
             lock_department(selected_tenant, selected_code)
 
-        with patch.object(access, "lock_department", side_effect=remove_before_validation):
+        with patch.object(access, "lock_department", side_effect=deactivate_before_validation):
             response = self.client.post(self.detail("github"), {
                 "action": "save", "department": code,
                 "GITHUB_TOKEN": "fixture-original",
@@ -410,12 +410,13 @@ class PartnerIntegrationTests(TestCase):
         self.assertEqual(response.status_code, 302)
         lock_index = next(i for i, (sql, _) in enumerate(statements)
                           if "FROM public.tenant_department" in sql and "FOR UPDATE" in sql)
-        self.assertEqual(statements[lock_index][1], (self.world.acme.pk, "operations"))
+        self.assertEqual(statements[lock_index][1], (self.world.acme.pk, "operations", False))
         integration_index = next(i for i, (sql, _) in enumerate(statements) if "collector_integration" in sql)
         self.assertLess(lock_index, integration_index)
-        self.assertContains(self.client.post(reverse("console:departments"), {
-            "action": "remove", "code": "operations",
-        }), "assigned integrations")
+        detail = reverse("console:department_detail", args=["operations"])
+        self.assertRedirects(self.client.post(detail, {"action": "deactivate"}), detail)
+        self.assertContains(self.client.get(self.detail("github")), 'value="operations" selected')
+        self.assertNotContains(self.client.get(self.detail("render")), 'value="operations"')
 
     def test_required_department_onboarding_rotation_and_poll(self):
         values = {"action": "save", "GITHUB_TOKEN": "fixture-original"}

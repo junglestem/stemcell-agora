@@ -1,0 +1,24 @@
+<h1>{{ person.name }}</h1>
+<p>{{ person.email }} {% if membership.is_active %}<span class="badge ok">member</span>{% else %}<span class="badge off">membership ended</span>{% endif %}{% if not person.is_active %} <span class="badge off">account deactivated</span>{% endif %}</p>
+{% if error and not rows and not node_options %}{% include "core/callout.html" with tone="negative" headline="Error" body=error live="alert" only %}{% endif %}
+{% if invite_sent %}{% include "core/callout.html" with tone="positive" headline="Invitation queued" live="status" only %}{% endif %}
+{% if can_invite and membership.is_active and person.is_active %}
+<form method="post" action="{% url 'console:user_invite' person.pk %}">
+  {% csrf_token %}
+  <button type="submit">Invite</button>
+</form>
+{% endif %}
+<div id="grants-panel">{% include "console/_grants_panel.html" %}</div>
+{% if can_remove %}
+<h2>Membership</h2>
+<form method="post" action="{% url 'console:member_remove' person.pk %}">{% csrf_token %}{% include "core/remove_button.html" with object_name=person.name only %}</form>
+<p class="muted">Removing them also removes their access here. Their account is not deleted.</p>
+{% endif %}
+{% if can_deactivate %}
+<h2>Account</h2>
+<div class="row">
+  {% url 'console:account_state' person.pk as state_url %}
+  {% include "console/_entity_state.html" with csrf_token=csrf_token state_url=state_url active=person.is_active object_name=person.name consequence="This user will be blocked from signing in and their sessions will end on their next request. Memberships and grants remain." only %}
+  <form method="post" class="row" action="{% url 'console:account_state' person.pk %}">{% csrf_token %}<input type="hidden" name="action" value="rename"><label>Display name {{ rename_form.name }}</label><button type="submit">Rename</button></form>
+</div>
+{% endif %}

@@ -1,4 +1,19 @@
 (() => {
+  document.addEventListener("configure:succeeded", ({ target }) => {
+    const selector = "[data-configure-surface], #main";
+    const surface = target.closest(selector);
+    surface?.querySelectorAll("[data-configure-error]").forEach(alert => {
+      if (alert.closest(selector) === surface) alert.hidden = true;
+    });
+  });
+
+  document.addEventListener("htmx:beforeSwap", ({ detail }) => {
+    if (detail.xhr.getResponseHeader("X-Configure-Succeeded") !== "true") return;
+    detail.requestConfig.elt.dispatchEvent(new Event("configure:succeeded", { bubbles: true }));
+  });
+})();
+
+(() => {
   // The every-filter runs when a poll starts. Recheck in htmx:beforeSwap, the
   // same refusal smart-board.js uses, so a control focused while that response
   // is in flight stays put. HTMX can restore a replaced node that has an id.
@@ -289,7 +304,7 @@
       });
       const page = new DOMParser().parseFromString(await response.text(), "text/html");
       if (!response.ok) return { state: "rejected", page };
-      return { state: "committed", page };
+      return { state: "committed", page, configured: response.headers.get("X-Configure-Succeeded") === "true" };
     }
 
     // Save and delete share this. closeAfter is the only branch: a list document closes, a detail stays.
@@ -308,6 +323,9 @@
         if (section) mount(section);
         else noteOn(form, "The change was not saved.");
         return;
+      }
+      if (posted.configured && sameOpenEdit(session)) {
+        form.dispatchEvent(new Event("configure:succeeded", { bubbles: true }));
       }
       const undo = posted.page.querySelector("form.abos-undo-toast");
       if (undo) {

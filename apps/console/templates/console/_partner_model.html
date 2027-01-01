@@ -2,7 +2,7 @@
   {% include "core/labeled_value_badge.html" with badge=row.api model=row.model badge_id="partner-api-badge" oob="outerHTML" only %}
 {% endif %}
 <section id="partner-model" class="stack">
-  {% if model_error %}<p class="errorlist" role="alert">{{ model_error }}</p>{% endif %}
+  {% if model_error %}{% include "core/callout.html" with tone="negative" body=model_error live="alert" configure=True only %}{% endif %}
   <form method="post" action="{% url 'console:partner_integration_detail' row.key %}" class="stack"
         hx-post="{% url 'console:partner_integration_detail' row.key %}"
         hx-trigger="change, submit" hx-validate="true" hx-target="#partner-model"

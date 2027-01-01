@@ -19,6 +19,14 @@ function bindCredential(form) {
     const copy = form.querySelector("[data-copy]");
     const output = form.querySelector("output");
 
+    const error = form.querySelector("[data-credential-error]");
+    const errorBody = error.querySelector(".callout-copy > div");
+
+    function showError(message) {
+        errorBody.textContent = message;
+        error.hidden = false;
+    }
+
     async function readCredential() {
         const controller = new AbortController();
         credentialReads.set(controller, form);
@@ -26,8 +34,12 @@ function bindCredential(form) {
             const response = await fetch(form.getAttribute("action"), {
                 method: "POST", body: new FormData(form), signal: controller.signal,
             });
-            if (!response.ok) throw new Error("Credential unavailable");
-            return (await response.json()).value;
+            const data = await response.json();
+            if (!response.ok) throw Object.assign(new Error(), {configureMessage: data.busy ? data.error : ""});
+            if (response.headers.get("X-Configure-Succeeded") === "true") {
+                form.dispatchEvent(new Event("configure:succeeded", { bubbles: true }));
+            }
+            return data.value;
         } finally {
             credentialReads.delete(controller);
         }
@@ -36,6 +48,7 @@ function bindCredential(form) {
     form.addEventListener("submit", async event => {
         event.preventDefault();
         output.textContent = "";
+        error.hidden = true;
         if (field.type === "text") {
             maskCredential(form);
             return;
@@ -49,22 +62,24 @@ function bindCredential(form) {
             reveal.title = "Hide";
             reveal.setAttribute("aria-label", "Hide");
             reveal.setAttribute("aria-pressed", "true");
-        } catch {
-            output.textContent = "Credential unavailable.";
+        } catch (failure) {
+            if (form.isConnected) showError(failure.configureMessage || "Credential unavailable.");
         } finally {
             reveal.disabled = false;
         }
     });
 
     copy.addEventListener("click", async () => {
+        output.textContent = "";
+        error.hidden = true;
         copy.disabled = true;
         try {
             const value = await readCredential();
             if (!form.isConnected) return;
             await navigator.clipboard.writeText(value);
             output.textContent = "Copied.";
-        } catch {
-            output.textContent = "Could not copy credential.";
+        } catch (failure) {
+            if (form.isConnected) showError(failure.configureMessage || "Could not copy credential.");
         } finally {
             copy.disabled = false;
         }

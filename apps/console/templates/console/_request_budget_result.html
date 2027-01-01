@@ -1,2 +1,2 @@
 <input id="request-budget-{{ row.key }}" hx-swap-oob="outerHTML" type="number" name="request_budget" min="1" max="1000000" step="1" required value="{{ row.request_budget }}">
-<p class="errorlist" id="request-budget-error-{{ row.key }}" role="alert" hx-swap-oob="outerHTML"{% if not error %} hidden{% endif %}>{{ error }}</p>
+<div id="request-budget-error-{{ row.key }}" hx-swap-oob="outerHTML"{% if not error %} hidden{% endif %}>{% if error %}{% include "core/callout.html" with tone="negative" body=error live="alert" configure=True only %}{% endif %}</div>

@@ -194,14 +194,16 @@ def partner_catalog(*, actor, node, selected=None):
     return rows, departments
 
 
-@sensitive_variables("data", "value", "values")
+@sensitive_variables("data")
 def change_partner(*, actor, node, key, action, data):
     _owner(actor, node)
     if key not in CATALOG:
         raise PartnerError("Unknown integration.")
     credentials, fields, domain = CATALOG[key]
     alias = settings.AGORA_DB_ALIAS
-    with configure_write(alias) as cursor:
+
+    @sensitive_variables()
+    def write(cursor):
         if action in {"save", "configure", "set_department"}:
             department = data.get("department")
             try:
@@ -332,6 +334,25 @@ def change_partner(*, actor, node, key, action, data):
         if not enabled:
             _clear_enablement_backoff(cursor, key)
 
+    setting = {
+        "save": "settings change",
+        "configure": "configuration change",
+        "enable": "enable request",
+        "disable": "disable request",
+        "set_department": "department change",
+        "set_model": "model change",
+        "add_site": "watched site addition",
+        "remove_site": "watched site removal",
+        "restore_site": "watched site restoration",
+        "set_cadence": "cadence change",
+        "set_request_budget": "request budget change",
+        "set_failure_backoff": "failure backoff change",
+        "rotate": "credential replacement",
+        "reveal": "credential",
+    }.get(action, "settings change")
+    name = NAMES.get(key, key.title())
+    return configure_write(alias, write, subject=f"{name} {setting}", read=action == "reveal")
+
 
 def _clear_enablement_backoff(cursor, key):
     from apps.commondata.collector.schedule import clear_active_backoff
@@ -379,11 +400,14 @@ def set_system_beat(*, actor, tenant, seconds):
     from apps.commondata.collector.schedule import rebase_ordinary_deadlines
 
     alias = settings.AGORA_DB_ALIAS
-    with configure_write(alias) as cursor:
+
+    def write(cursor):
         tenancy.lock_tenant(tenant.pk)
         if beat != read_beat(cursor):
             tenancy.save_setting(tenant, tenancy.SYSTEM_HEARTBEAT, str(beat), actor_id=actor.pk)
             rebase_ordinary_deadlines(cursor)
+
+    configure_write(alias, write, subject="The system heartbeat change")
 
 
 def _cadence_note(mode, seconds, beat):
@@ -423,7 +447,8 @@ def snapshot_schedule_settings():
 def set_snapshot_schedule(*, actor, tenant, daily, weekdays, value):
     _owner(actor, tenancy.root_of(tenant))
     alias = settings.AGORA_DB_ALIAS
-    with configure_write(alias) as cursor:
+
+    def write(cursor):
         tenancy.lock_tenant(tenant.pk)
         current = read_snapshot_schedule(cursor)
         try:
@@ -441,6 +466,8 @@ def set_snapshot_schedule(*, actor, tenant, daily, weekdays, value):
             """, (schedule.daily, list(schedule.days), schedule.anchor_utc,
                   schedule.zone_name, schedule.next_after(utcnow())))
 
+    configure_write(alias, write, subject="The snapshot schedule change")
+
 
 def set_max_threads(*, actor, tenant, value):
     _owner(actor, tenancy.root_of(tenant))
@@ -448,22 +475,28 @@ def set_max_threads(*, actor, tenant, value):
     if not text.isascii() or not text.isdecimal() or len(text) > 10 or not 1 <= int(text) <= 2147483647:
         raise PartnerError("Enter max threads as a positive whole number up to 2147483647.")
     alias = settings.AGORA_DB_ALIAS
-    with configure_write(alias) as cursor:
+
+    def write(cursor):
         tenancy.lock_tenant(tenant.pk)
         if int(text) != read_max_threads(cursor):
             tenancy.save_setting(tenant, tenancy.COLLECTOR_MAX_THREADS, str(int(text)), actor_id=actor.pk)
+
+    configure_write(alias, write, subject="The max threads change")
 
 
 def set_run_order(*, actor, tenant, keys):
     _owner(actor, tenancy.root_of(tenant))
     alias = settings.AGORA_DB_ALIAS
-    with configure_write(alias) as cursor:
+
+    def write(cursor):
         tenancy.lock_tenant(tenant.pk)
         current = _run_order(cursor, tenant)
         if len(keys) != len(current) or set(keys) != set(current):
             raise PartnerError("The integration list changed. Try reordering again.")
         if keys != current:
             _store_run_order(cursor, keys)
+
+    configure_write(alias, write, subject="The integration run order change")
 
 
 def _store_request_budget(cursor, key, raw):

@@ -1012,6 +1012,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
       oklch(from var(--callout-surface) calc(l - .11) calc(c * (l + .55)) h));
   color: var(--text);
 }
+[data-configure-error][hidden] { display: none; }
 .callout--positive { --callout-ink: var(--ok); --callout-surface: var(--success-surface); }
 .callout--negative { --callout-ink: var(--danger); --callout-surface: var(--danger-surface); }
 .callout--warning { --callout-ink: var(--warn); --callout-surface: var(--warning-surface); }

@@ -1,1 +1,7 @@
-<p id="department-result-{{ row.key }}" role="status"{% if error %} class="errorlist"{% endif %}{% if not error and not department_saved %} hidden{% endif %}>{% if error %}{{ error }}{% elif department_saved %}Department updated.{% endif %}</p>
+<div id="department-result-{{ row.key }}"{% if not error and not department_saved %} hidden{% endif %}>
+  {% if error %}
+    {% include "core/callout.html" with tone="negative" body=error live="alert" configure=True only %}
+  {% else %}
+    <div role="status">{% if department_saved %}Department updated.{% endif %}</div>
+  {% endif %}
+</div>

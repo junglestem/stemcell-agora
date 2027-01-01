@@ -46,7 +46,7 @@ from apps.commondata.services import (
     system_beat_seconds,
     update_department,
 )
-from apps.core.configure_writes import ConfigureWriteBusy
+from apps.core.configure_writes import ConfigureWriteBusy, configure_action, configure_error
 from apps.locations import services as locations
 from apps.logs import services as logs
 from apps.moab.services import (
@@ -1431,6 +1431,7 @@ def integration_health_refresh(request):
 @login_required
 @never_cache
 @require_http_methods(["GET", "POST"])
+@configure_action
 def composer_models(request):
     """The tenant owner's model registry. Same seat as Integrations."""
     if not open_tenant(request) or not access.is_owner(request.user, request.tenant):
@@ -1460,7 +1461,7 @@ def composer_models(request):
             else:
                 raise Http404("Not found.")
         except (ModelRegistryError, ConfigureWriteBusy) as exc:
-            error = str(exc)
+            error = configure_error(request, exc)
         else:
             return redirect("console:composer_models")
     page = model_surface(actor=request.user, node=request.root)
@@ -1502,6 +1503,7 @@ def _partner_card_context(request):
 @never_cache
 @vary_on_headers("HX-Request", "X-ABOS-Section")
 @require_http_methods(["GET", "HEAD", "POST"])
+@configure_action
 def partner_integrations(request):
     _partner_owner(request)
     action = request.POST.get("action")
@@ -1525,7 +1527,7 @@ def partner_integrations(request):
             else:
                 raise Http404("Not found.")
         except (PartnerError, ConfigureWriteBusy) as exc:
-            error = str(exc)
+            error = configure_error(request, exc)
         if is_htmx(request):
             if action == "set_run_order":
                 return render(request, "console/partner_integration_cards.html", {
@@ -1572,6 +1574,7 @@ def partner_integrations_refresh(request):
 @sensitive_post_parameters()
 @sensitive_variables()
 @require_http_methods(["GET", "POST"])
+@configure_action
 def partner_integration_detail(request, key):
     _partner_owner(request)
     htmx = is_htmx(request)
@@ -1596,8 +1599,8 @@ def partner_integration_detail(request, key):
         except (PartnerError, VaultError, ConfigureWriteBusy) as exc:
             busy = isinstance(exc, ConfigureWriteBusy)
             if action == "reveal":
-                return JsonResponse({"error": str(exc)}, status=400)
-            error = str(exc)
+                return JsonResponse({"error": str(exc), **({"busy": True} if busy else {})}, status=400)
+            error = configure_error(request, exc)
         else:
             if action == "reveal":
                 return JsonResponse({"value": value})

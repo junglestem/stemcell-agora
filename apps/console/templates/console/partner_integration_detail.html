@@ -7,7 +7,7 @@
 <script src="{% static 'console/collector-settings.js' %}" defer></script>
 {% endblock %}
 {% block content %}
-<section id="partner-integration-detail" class="partner-detail">
+<section data-configure-surface id="partner-integration-detail" class="partner-detail">
   <div class="stack">
   <h1 class="integration-sidecar-title">
     {% include "console/_integration_mark.html" with mark=row.mark only %}
@@ -15,7 +15,7 @@
   </h1>
   <div hidden hx-get="{% url 'console:partner_integration_status' row.key %}" hx-trigger="every {{ refresh_beat }}s, abos:refocus" hx-swap="none"></div>
   {% include "console/_partner_badges_region.html" %}
-  {% if error %}<p class="errorlist" role="alert">{{ error }}</p>{% endif %}
+  {% if error %}{% include "core/callout.html" with tone="negative" body=error live="alert" configure=True only %}{% endif %}
   {% if row.enabled or row.configured %}
   <form method="post" action="{% url 'console:partner_integration_detail' row.key %}">
     {% csrf_token %}

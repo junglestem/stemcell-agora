@@ -1,6 +1,7 @@
 <div class="list-heading">
   <h1>{{ heading }}</h1>
-  <div class="list-actions">
+  <div class="list-actions entity-list-actions">
+    {% include "console/_entity_tabs.html" with list_url=list_url show_inactive=show_inactive people_swap=people_swap only %}
     {% if add_url %}
     <form method="get" action="{{ add_url }}" data-shell-detail>
       <button class="entity-add-button" type="submit" aria-haspopup="dialog" id="entity-add">

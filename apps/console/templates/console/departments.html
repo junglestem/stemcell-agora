@@ -1,8 +1,6 @@
 {% extends "console/base.html" %}
 {% block title %}Departments · {{ tenant.name }}{% endblock %}
 {% block content %}
-{% if can_manage %}{% url "console:department_create" as add_url %}{% endif %}
-{% include "console/_entity_heading.html" with heading="Departments" add_url=add_url add_label="New Department" only %}
 <div id="departments-body">{% include "console/_departments_body.html" %}</div>
 {% url "console:departments" as list_url %}
 {% include "console/_entity_sidecar.html" with heading="Departments" list_id="departments-body" list_url=list_url only %}

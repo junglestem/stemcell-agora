@@ -156,8 +156,18 @@ class LogoThemeTests(TestCase):
         shown = self.olive.get(self.record)
         self.assertContains(shown, 'class="shell-logo-light"')
         self.assertContains(shown, 'class="shell-logo-dark"')
-        self.assertEqual(self.olive.get("/tenant-logo/?mode=light").content, brown)
-        self.assertEqual(self.olive.get("/tenant-logo/?mode=dark").content, white)
+        variants = tenancy.tenant_logo_variants(self.w.acme)
+        for mode, content in (("light", brown), ("dark", white)):
+            with self.subTest(mode=mode):
+                url = variants[mode]
+                self.assertTrue(url.startswith(f"/tenant-logo/?mode={mode}&v="))
+                response = self.olive.get(url)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.content, content)
+                self.assertEqual(
+                    set(response["Cache-Control"].split(", ")),
+                    {"private", "max-age=31536000", "immutable"},
+                )
         self.assertEqual(bytes(TenantLogo.objects.get(tenant=self.w.acme).content), brown)
         self.assertEqual(bytes(TenantLogo.objects.get(tenant=self.w.acme).dark_content), white)
         cleared = self._clear_slot("light")

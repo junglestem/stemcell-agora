@@ -65,27 +65,32 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http):
     ]))
     end = (state_cursor or {}).get("end", now.date().isoformat())
     error = (state_cursor or {}).get("error")
+    split_recovered = bool((state_cursor or {}).get("split_recovered"))
+    split_error = (state_cursor or {}).get("split_error")
     records = record_batch()
     while pending:
         task = pending[0]
         try:
             batch, children = _collect(http, token, secrets, page_tokens, task, end)
         except BudgetExhausted:
-            return Outcome(records, cursor={"pending": pending, "end": end, "error": error},
+            if error:
+                return Outcome(records, cursor={}, failed=True, error_class=error, secrets=secrets)
+            return Outcome(records, cursor={"pending": pending, "end": end, "error": error,
+                                            "split_recovered": split_recovered, "split_error": split_error},
                            partial=True, budget_limited=True, secrets=secrets)
         except PollError as exc:
+            if exc.retry_after is not None:
+                raise
             metrics = task["params"].get("metric", "").split(",")
             split_on_500 = isinstance(exc, _BareBatchServerError) and task["edge"] in METRIC_DATASETS
             if len(metrics) > 1 and (exc.error_class == "meta_invalid_metric" or split_on_500):
                 # Keep the failure policy with each task across budget pauses and paging.
-                split_task = {**task, "isolated_metric": True} if split_on_500 else task
+                split_task = {**task, "isolated_metric": True}
+                split_recovered = False
+                split_error = None
                 pending[:1] = [{**split_task, "params": {**task["params"], "metric": metric}}
                                for metric in metrics]
                 continue
-            if exc.retry_after is not None:
-                return Outcome(records, cursor={"pending": pending, "end": end, "error": error},
-                               partial=True, resume_after=exc.retry_after, rate_limit=exc.rate_limit,
-                               secrets=secrets)
             if exc.error_class not in METRIC_REFUSALS and not task.get("isolated_metric"):
                 error = exc.error_class
             account = task.get("account")
@@ -94,9 +99,18 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http):
             records.append(Record("insight_failure", f"{task['path']}:{identity}", state="failed", error_class=exc.error_class,
                                   scope={"account": account} if account else {}))
             pending.pop(0)
+            if task.get("isolated_metric"):
+                split_error = exc.error_class
         else:
             records.extend(batch)
             pending[:1] = children
+            if task.get("isolated_metric"):
+                split_recovered = True
+        if task.get("isolated_metric") and not (pending and pending[0].get("isolated_metric")):
+            if split_error and not split_recovered:
+                error = split_error
+            split_recovered = False
+            split_error = None
     return Outcome(records, cursor={}, failed=bool(error), error_class=error, secrets=secrets)
 
 

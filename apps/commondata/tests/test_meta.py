@@ -273,6 +273,21 @@ class MetaCollectorTests(TestCase):
                       "HTTP_500", {"account": account})] if failed_metric else [],
                 )
 
+    def test_split_that_recovers_no_metrics_fails_the_dataset(self):
+        task = {
+            "edge": "page_insight", "path": "111/insights", "asset": "111", "account": "111",
+            "params": {"metric": ",".join(meta.PAGE_METRICS), "period": "day"},
+        }
+        outcome = meta.poll(
+            {meta.TOKEN: "sample-system-credential"}, {}, now=datetime(2027, 1, 1, tzinfo=UTC),
+            timeout=30, state_cursor={"pending": [task]},
+            http=Http(transport=lambda *args, **kwargs: Response(500)),
+        )
+        self.assertTrue(outcome.failed)
+        self.assertEqual(outcome.error_class, "HTTP_500")
+        self.assertEqual(len(outcome.records), len(meta.PAGE_METRICS))
+        self.assertTrue(all(record.dataset == "insight_failure" for record in outcome.records))
+
     def test_graph_metric_refusal_keeps_the_existing_failure_marker(self):
         now = datetime(2027, 1, 1, tzinfo=UTC)
         task = {

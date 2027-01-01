@@ -17,9 +17,8 @@ from apps.commondata.capture_health import (
 )
 from apps.commondata.collector.compression import record_live_schedule
 from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, ElapsedClock, dispatch_due
-from apps.commondata.collector.errors import PollError
 from apps.commondata.collector.heartbeat import snap_down
-from apps.commondata.collector.pollers import github, quickbooks, square, unifi_home
+from apps.commondata.collector.pollers import github, homeassistant, meta, quickbooks, square, unifi_home
 from apps.commondata.collector import schedule as collector_schedule
 from apps.commondata.collector.schedule import cycle, rebase_ordinary_deadlines
 from apps.commondata.collector.stage import Outcome, Record, stage_records
@@ -637,7 +636,7 @@ class CaptureSignalTests(TestCase):
         self.assertEqual(self._skipped("proxmox")[0], 2)
 
     def test_a_settlement_after_the_close_does_not_govern_the_boundary(self):
-        """A 429 that settles after the close does not start a second clock.
+        """A poll that settles after the close does not start a second clock.
 
         The manual poll starts before B and settles after B+5. The next due is
         one pin later. Neither boundary is a skip, because the pin is shorter
@@ -656,15 +655,11 @@ class CaptureSignalTests(TestCase):
         self._wake(start + timedelta(seconds=60))
         self.assertEqual(self._skipped("square"), (0, start))
 
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "UPDATE collector_integration SET failure_backoff = false WHERE integration_key = 'square'",
-            )
         clock = ElapsedClock(began, source=lambda: 0.0)
 
         def poll(credentials, settings, **kwargs):
             clock.advance(70)
-            raise PollError("HTTP_429", retry_after=900)
+            return Outcome(rate_limit={"reset_seconds": 900})
 
         cycle(
             connection, now=began, environ={}, wall=clock,
@@ -698,7 +693,7 @@ class CaptureSignalTests(TestCase):
     def test_a_wait_written_after_the_close_does_not_govern_the_boundary(self):
         """Poll return and the schedule write sit on opposite sides of the close.
 
-        The manual poll returns a 429 just before B+5. Settlement then takes
+        The manual poll returns just before B+5. Settlement then takes
         the clock lock, and the revision is stamped at the write. The next due
         is one pin later. A pin shorter than the beat skips neither boundary.
         """
@@ -716,10 +711,6 @@ class CaptureSignalTests(TestCase):
         self._wake(start + timedelta(seconds=60))
         self.assertEqual(self._skipped("square"), (0, start))
 
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "UPDATE collector_integration SET failure_backoff = false WHERE integration_key = 'square'",
-            )
         clock = ElapsedClock(began, source=lambda: 0.0)
         state = {"settle": False}
         real_lock = collector_schedule._clock_lock
@@ -738,7 +729,7 @@ class CaptureSignalTests(TestCase):
             if lag > 0:
                 clock.advance(lag)
             state["settle"] = True
-            raise PollError("HTTP_429", retry_after=900)
+            return Outcome(rate_limit={"reset_seconds": 900})
 
         with patch.object(collector_schedule, "_clock_lock", locking):
             cycle(
@@ -1112,6 +1103,30 @@ class DatasetCoverageTests(TestCase):
 
     def _records(self, datasets):
         return [Record(dataset, "one", {"ok": True, **github_fixture_dates(self.now), "time": int(self.now.timestamp())}) for dataset in datasets]
+
+    def test_home_assistant_optional_absence_is_visible_as_unsupported(self):
+        payload = dict.fromkeys(("last_updated", "when", "start"), self.now.isoformat())
+        self._stage("homeassistant", [
+            Record(dataset, "one", payload) for dataset in homeassistant.DATASETS if dataset != "discovery_info"
+        ])
+        self._stage("homeassistant", [
+            Record("discovery_info", "/api/discovery_info", state="failed", error_class="HTTP_404"),
+        ])
+        row = next(row for row in list_capture_health() if row["key"] == "homeassistant")
+        self.assertEqual(row["dataset_status"], _badge("api", "API", "Connected", "positive"))
+        self.assertEqual(row["dataset_issues"], ["discovery_info (shape: optional endpoint unsupported)"])
+
+    def test_meta_singleton_diagnostic_is_visible_as_partial_coverage(self):
+        payload = {"end_time": self.now.isoformat(), "date_start": self.now.date().isoformat()}
+        self._stage("meta", [
+            Record(dataset, "one", payload) for dataset in meta.DATASETS if dataset != "insight_failure"
+        ], domain="sales_marketing")
+        self._stage("meta", [
+            Record("insight_failure", "asset:metric", state="failed", error_class="HTTP_500"),
+        ], domain="sales_marketing")
+        row = next(row for row in list_capture_health() if row["key"] == "meta")
+        self.assertEqual(row["dataset_status"], _badge("api", "API", "Partial", "warning"))
+        self.assertIn("page_insight (failed: HTTP_500)", row["dataset_issues"])
 
     def test_github_is_connected_when_all_configured_datasets_land(self):
         self._stage("github", self._records(github.DATASETS))

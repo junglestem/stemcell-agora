@@ -27,6 +27,9 @@ STATIC_READS = (
     ("component", "/api/components", list),
     ("discovery_info", "/api/discovery_info", dict),
 )
+OPTIONAL_DATASETS = {"discovery_info"}
+
+
 DATASETS = (
     CONFIG_DATASET, STATE_DATASET, HISTORY_DATASET, LOGBOOK_DATASET, CALENDAR_DATASET,
     CALENDAR_EVENT_DATASET, *(dataset for dataset, _, _ in STATIC_READS),
@@ -50,18 +53,6 @@ def _observations(dataset, items, *, context=None):
         yield Record(dataset, f"{digest}:{occurrences[digest]}", payload, snapshot=True)
 
 
-def _read_records(records, dataset, source, read):
-    try:
-        records.extend(read())
-    except PollError as exc:
-        propagate_throttle(exc)
-        # Optional integrations can be disabled and some versions don't have
-        # discovery info. Keep the settled reads and record what was unavailable.
-        records.append(Record(dataset, source, state="failed", error_class=exc.error_class))
-        return False
-    return True
-
-
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
     require_credentials(credentials, "HOMEASSISTANT_TOKEN")
     root = base_url(require_setting(settings, "HOMEASSISTANT_URL"))
@@ -78,6 +69,20 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     records = record_batch()
     records.append(Record(CONFIG_DATASET, "config", config, snapshot=True))
     complete = {CONFIG_DATASET}
+    error = None
+
+    def read_records(dataset, source, read):
+        nonlocal error
+        try:
+            records.extend(read())
+        except PollError as exc:
+            propagate_throttle(exc)
+            records.append(Record(dataset, source, state="failed", error_class=exc.error_class))
+            if dataset not in OPTIONAL_DATASETS or exc.error_class != "HTTP_404":
+                error = exc.error_class
+            return False
+        return True
+
     entity_ids = []
     for index, item in enumerate(states):
         entity_id = item.get("entity_id")
@@ -90,13 +95,13 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         complete.add(STATE_DATASET)
 
     for dataset, path, expected in STATIC_READS:
-        if _read_records(records, dataset, path, lambda: _static_records(dataset, get(path, expected))):
+        if read_records(dataset, path, lambda: _static_records(dataset, get(path, expected))):
             complete.add(dataset)
 
     now = now.astimezone(timezone.utc)
     start = quote((now - timedelta(days=1)).isoformat(), safe="")
     end = now.isoformat()
-    if _read_records(records, LOGBOOK_DATASET, "logbook", lambda: _observations(
+    if read_records(LOGBOOK_DATASET, "logbook", lambda: _observations(
         LOGBOOK_DATASET, _objects(get(f"/api/logbook/{start}", list, params={"end_time": end})),
     )):
         complete.add(LOGBOOK_DATASET)
@@ -105,7 +110,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     entity_ids = list(dict.fromkeys(entity_ids))
     for offset in range(0, len(entity_ids), HISTORY_BATCH_SIZE):
         batch = entity_ids[offset:offset + HISTORY_BATCH_SIZE]
-        if not _read_records(records, HISTORY_DATASET, f"history:{offset}", lambda: _history(
+        if not read_records(HISTORY_DATASET, f"history:{offset}", lambda: _history(
             get, start, end, batch,
         )):
             history_complete = False
@@ -113,12 +118,13 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         complete.add(HISTORY_DATASET)
 
     calendar_end = (now + timedelta(days=1)).isoformat()
-    if _read_records(records, CALENDAR_DATASET, "calendars", lambda: _calendars(
-        get, records, complete, end, calendar_end,
+    if read_records(CALENDAR_DATASET, "calendars", lambda: _calendars(
+        get, read_records, complete, end, calendar_end,
     )):
         complete.add(CALENDAR_DATASET)
 
-    return Outcome(records, complete_datasets=complete, partial=not states_complete)
+    return Outcome(records, complete_datasets=complete, partial=not states_complete,
+                   failed=error is not None, error_class=error)
 
 
 def _static_records(dataset, payload):
@@ -135,7 +141,7 @@ def _static_records(dataset, payload):
                 raise PollError("invalid_response")
 
 
-def _calendars(get, records, complete, start, end):
+def _calendars(get, read_records, complete, start, end):
     calendars = _objects(get("/api/calendars", list))
     events_complete = True
     for calendar in calendars:
@@ -144,7 +150,7 @@ def _calendars(get, records, complete, start, end):
             raise PollError("invalid_response")
         yield Record(CALENDAR_DATASET, entity_id, calendar, snapshot=True)
         path = f"/api/calendars/{quote(entity_id, safe='')}"
-        if not _read_records(records, CALENDAR_EVENT_DATASET, entity_id, lambda: _observations(
+        if not read_records(CALENDAR_EVENT_DATASET, entity_id, lambda: _observations(
             CALENDAR_EVENT_DATASET,
             _objects(get(path, list, params={"start": start, "end": end})),
             context={"calendar_entity_id": entity_id},

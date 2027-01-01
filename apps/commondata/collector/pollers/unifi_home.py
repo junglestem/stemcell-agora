@@ -37,7 +37,7 @@ from apps.commondata.collector.http import status_error
 from apps.commondata.collector.scope import scope_allows
 from apps.commondata.collector.stage import Outcome, Record, empty_dataset
 
-from .common import base_url, require_setting, segment, source_id, tls_verify
+from .common import base_url, require_setting, segment, source_id, tls_verify, unserved_dataset_error
 
 API_ROOT = "/proxy/network/integration"
 LOGIN_PATH = "/api/login"
@@ -186,12 +186,14 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
             propagate_throttle(exc)
             if not records:
                 raise api_error or exc
+            api_error = exc
         else:
             records.extend(classic_records)
             secrets.extend(classic_secrets)
     elif api_error is not None:
         raise api_error
-    return Outcome(records, secrets=secrets)
+    error = api_error.error_class if api_error else unserved_dataset_error(records)
+    return Outcome(records, secrets=secrets, failed=error is not None, error_class=error)
 
 
 def _api_key(http, root, api_key, verify):

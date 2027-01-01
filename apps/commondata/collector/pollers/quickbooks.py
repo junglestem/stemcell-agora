@@ -268,6 +268,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     records = record_batch()
     seen = set(open_ids)
     made = 0
+    error = None
     started = monotonic()
     position = 0
     elided = {}
@@ -304,6 +305,8 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                 # dropped on purpose, and their ids are already on the open list.
                 if not eliding:
                     records.extend(pending_same)
+                if error:
+                    return Outcome(records, cursor={}, failed=True, error_class=error, secrets=secrets)
                 return _stopped(
                     records, position, page_start, sweep, open_ids, secrets, trusted,
                     refreshed, refreshed_sources, rate_walk,
@@ -359,6 +362,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                         entity, realm,
                         "pagination offset exceeds the maximum allowed limit; LIST-10418",
                     ))
+                    error = "TruncatedExchangeRate"
                     break
                 if done:
                     if not eliding:
@@ -381,6 +385,8 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                 # the page it still owes. The next cycle continues there.
                 if not eliding:
                     records.extend(pending_same)
+                if error:
+                    return Outcome(records, cursor={}, failed=True, error_class=error, secrets=secrets)
                 return _stopped(
                     records, position, page_start, sweep, open_ids, secrets, trusted,
                     refreshed, refreshed_sources, rate_walk,
@@ -401,6 +407,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                     ))
                 else:
                     records.append(_refused(entity, realm, refused.error_class))
+                    error = refused.error_class
                 made += 1
                 # A fault is not an enumeration. Drop the pages already seen.
                 open_ids = []
@@ -410,7 +417,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     return _finished(
         records, secrets, trusted=trusted, sweep=sweep, prior_sweep=prior_sweep,
         prior_open=prior_open, resume_index=resume_index, resume_start=resume_start,
-        elided=elided, refreshed=refreshed, refreshed_sources=refreshed_sources,
+        elided=elided, refreshed=refreshed, refreshed_sources=refreshed_sources, error=error,
     )
 
 
@@ -491,7 +498,7 @@ def _stopped(records, index, start, sweep, open_ids, secrets, trusted, refreshed
     )
 
 
-def _finished(records, secrets, *, trusted, sweep, prior_sweep, prior_open, resume_index, resume_start, elided, refreshed, refreshed_sources):
+def _finished(records, secrets, *, trusted, sweep, prior_sweep, prior_open, resume_index, resume_start, elided, refreshed, refreshed_sources, error):
     """The sweep walked every type. Lists finished on an earlier poll still count as present.
 
     Rows left in the store because they were unchanged are not in ``records``.
@@ -504,7 +511,7 @@ def _finished(records, secrets, *, trusted, sweep, prior_sweep, prior_open, resu
         done["sweep_grace"] = True
     if not trusted:
         return Outcome(
-            records, cursor=done, secrets=secrets, partial=True,
+            records, cursor=done, secrets=secrets, partial=True, failed=bool(error), error_class=error,
             refreshed_datasets=refreshed, refreshed_sources=refreshed_sources,
         )
     present = {key: list(ids) for key, ids in prior_sweep.items()}
@@ -516,7 +523,7 @@ def _finished(records, secrets, *, trusted, sweep, prior_sweep, prior_open, resu
             have.update(sweep[dataset])
             present[dataset] = have
     return Outcome(
-        records, cursor=done, secrets=secrets,
+        records, cursor=done, secrets=secrets, failed=bool(error), error_class=error,
         complete_datasets=tuple(sweep), present_sources=present, refreshed_datasets=refreshed,
         refreshed_sources=refreshed_sources,
     )

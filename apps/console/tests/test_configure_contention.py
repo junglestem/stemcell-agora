@@ -84,27 +84,21 @@ class ConfigureContentionTests(RealCommitTestCase):
             cursor.execute("SELECT enabled FROM collector_integration WHERE integration_key = 'godaddy'")
             self.assertEqual(cursor.fetchone(), (True,))
 
-    def test_htmx_backoff_change_can_retry_after_state_unlocks(self):
-        with connection.cursor() as cursor:
-            cursor.execute("UPDATE collector_integration SET failure_backoff = true WHERE integration_key = 'godaddy'")
-            cursor.execute("""
-                INSERT INTO collector_state (integration_key, backoff_until)
-                VALUES ('godaddy', now() + interval '1 minute')
-            """)
+    def test_htmx_request_budget_change_can_retry_after_integration_unlocks(self):
         url = reverse("console:partner_integration_detail", args=["godaddy"])
-        data = {"action": "set_failure_backoff", "failure_backoff": "false"}
+        data = {"action": "set_request_budget", "request_budget": "12"}
         headers = {"HTTP_HX_REQUEST": "true", "HTTP_X_SHELL_DETAIL": "true"}
         self.post_while_locked(
-            "SELECT integration_key FROM collector_state WHERE integration_key = 'godaddy' FOR NO KEY UPDATE",
-            url, data, subject="GoDaddy failure backoff change", status=200, **headers,
+            "SELECT integration_key FROM collector_integration WHERE integration_key = 'godaddy' FOR NO KEY UPDATE",
+            url, data, subject="GoDaddy request budget change", status=200, **headers,
         )
         with connection.cursor() as cursor:
-            cursor.execute("SELECT failure_backoff FROM collector_integration WHERE integration_key = 'godaddy'")
-            self.assertEqual(cursor.fetchone(), (True,))
-        self.assertContains(self.client.post(url, data, **headers), 'id="failure-backoff-form-godaddy"')
+            cursor.execute("SELECT request_budget FROM collector_integration WHERE integration_key = 'godaddy'")
+            self.assertEqual(cursor.fetchone(), (60,))
+        self.assertContains(self.client.post(url, data, **headers), 'value="12"')
         with connection.cursor() as cursor:
-            cursor.execute("SELECT failure_backoff FROM collector_integration WHERE integration_key = 'godaddy'")
-            self.assertEqual(cursor.fetchone(), (False,))
+            cursor.execute("SELECT request_budget FROM collector_integration WHERE integration_key = 'godaddy'")
+            self.assertEqual(cursor.fetchone(), (12,))
 
     def test_model_removal_retries_after_shared_rows_unlock(self):
         with connection.cursor() as cursor:

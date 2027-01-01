@@ -328,6 +328,19 @@ class HomeAssistantTests(SimpleTestCase):
         self.assertEqual((unavailable.state, unavailable.error_class), ("failed", "HTTP_404"))
         self.assertEqual(outcome.complete_datasets, set(homeassistant.DATASETS) - {"discovery_info"})
 
+    def test_a_required_endpoint_returning_404_fails_the_poll(self):
+        def handler(method, url, kwargs):
+            if url.endswith(("/api/config", "/api/")):
+                return 200, {}, None
+            if url.endswith(("/api/services", "/api/discovery_info")):
+                return 404, {}, None
+            return 200, [], None
+
+        outcome, _ = run(homeassistant.poll, {"HOMEASSISTANT_TOKEN": "token"},
+                         {"HOMEASSISTANT_URL": "https://ha.example.test"}, handler)
+        self.assertTrue(outcome.failed)
+        self.assertEqual(outcome.error_class, "HTTP_404")
+
 
 class RenderTests(SimpleTestCase):
     def test_stages_the_service_and_its_deploy(self):
@@ -595,7 +608,7 @@ class SquareTests(SimpleTestCase):
             for record in outcome.records
         ))
         self.assertFalse(any("hidden" in record.error_class for record in outcome.records if record.error_class))
-        self.assertFalse(outcome.failed)
+        self.assertTrue(outcome.failed)
         self.assertFalse(any(
             record.empty and record.dataset in {square.CUSTOMERS_DATASET, square.ORDERS_DATASET, square.PAYMENTS_DATASET}
             for record in outcome.records
@@ -899,22 +912,32 @@ class PlaidTests(SimpleTestCase):
         self.assertEqual(raised.exception.error_class, "refused_environment")
 
     def test_a_product_refusal_is_a_failed_row_and_the_sync_still_stages(self):
-        def handler(method, url, kwargs):
-            if url.endswith("/accounts/balance/get"):
-                return 400, {"error_code": "ITEM_LOGIN_REQUIRED", "error_type": "ITEM_ERROR"}, None
-            if url.endswith("/liabilities/get"):
-                return 400, {"error_code": "PRODUCT_NOT_READY", "error_type": "ITEM_ERROR"}, None
-            return _plaid_surface(url, kwargs, host="https://sandbox.plaid.com", removed=[])
+        for balance_error, run_error in (
+            ("PRODUCT_NOT_READY", None),
+            ("ITEM_LOGIN_REQUIRED", "ITEM_LOGIN_REQUIRED"),
+        ):
+            with self.subTest(balance_error=balance_error):
+                def handler(method, url, kwargs):
+                    if url.endswith("/accounts/balance/get"):
+                        return 400, {"error_code": balance_error, "error_type": "ITEM_ERROR"}, None
+                    if url.endswith("/liabilities/get"):
+                        return 400, {"error_code": "PRODUCT_NOT_READY", "error_type": "ITEM_ERROR"}, None
+                    return _plaid_surface(url, kwargs, host="https://sandbox.plaid.com", removed=[])
 
-        outcome, calls = run(plaid.poll, {
-            "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret", "PLAID_ACCESS_TOKEN": "access",
-        }, {"PLAID_ENVIRONMENT": "sandbox"}, handler)
-        failed = {(record.dataset, record.error_class, record.state) for record in outcome.records if record.state == "failed"}
-        self.assertEqual(failed, {("balance", "ITEM_LOGIN_REQUIRED", "failed"), ("liability", "PRODUCT_NOT_READY", "failed")})
-        self.assertTrue(any(record.dataset == "transaction" and record.source_record == "tx-foreign" for record in outcome.records))
-        self.assertNotIn(plaid.BALANCE_DATASET, outcome.complete_datasets)
-        self.assertNotIn(plaid.LIABILITY_DATASET, outcome.complete_datasets)
-        self.assertIn(plaid.TRANSACTION_DATASET, outcome.complete_datasets)
+                outcome, _ = run(plaid.poll, {
+                    "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret", "PLAID_ACCESS_TOKEN": "access",
+                }, {"PLAID_ENVIRONMENT": "sandbox"}, handler)
+                failed = {(record.dataset, record.error_class) for record in outcome.records if record.state == "failed"}
+                self.assertEqual(failed, {("balance", balance_error), ("liability", "PRODUCT_NOT_READY")})
+                self.assertTrue(any(
+                    record.dataset == "transaction" and record.source_record == "tx-foreign"
+                    for record in outcome.records
+                ))
+                self.assertNotIn(plaid.BALANCE_DATASET, outcome.complete_datasets)
+                self.assertNotIn(plaid.LIABILITY_DATASET, outcome.complete_datasets)
+                self.assertIn(plaid.TRANSACTION_DATASET, outcome.complete_datasets)
+                self.assertEqual(outcome.failed, run_error is not None)
+                self.assertEqual(outcome.error_class, run_error)
 
     def test_a_balance_throttle_fails_the_poll(self):
         def handler(method, url, kwargs):
@@ -1713,6 +1736,7 @@ class QuickBooksTests(SimpleTestCase):
         self.assertNotIn("customer", first.cursor["sweep"])
         second, _paused = self._poll(handler, cursor=first.cursor)
         self.assertFalse(second.partial)
+        self.assertTrue(second.failed)
         self.assertEqual(second.cursor, {"index": 0, "start": 1, "sweep_grace": True})
         self.assertTrue(quickbooks.continuation_covers_aged_datasets(first.cursor))
         self.assertTrue(quickbooks.continuation_covers_aged_datasets(second.cursor))
@@ -1782,7 +1806,7 @@ class QuickBooksTests(SimpleTestCase):
             raise AssertionError(url)
 
         first, _paused = self._poll(handler)
-        self.assertFalse(first.failed)
+        self.assertTrue(first.failed)
         self.assertFalse(first.partial)
         shaped = {record.dataset: record for record in first.records if record.empty}
         self.assertEqual(set(shaped), {"changeorder", "fixedasset", "salesrep", "salesorder"})
@@ -1937,8 +1961,8 @@ class QuickBooksTests(SimpleTestCase):
         self._assert_only_recurring_failed(outcome)
 
     def _assert_only_recurring_failed(self, outcome):
-        self.assertFalse(outcome.failed)
-        self.assertIsNone(outcome.error_class)
+        self.assertTrue(outcome.failed)
+        self.assertEqual(outcome.error_class, "invalid_response")
         self.assertFalse(outcome.partial)
         self.assertEqual(outcome.cursor, {"index": 0, "start": 1})
         self.assertEqual(
@@ -1984,9 +2008,9 @@ class QuickBooksTests(SimpleTestCase):
                 entity = qbo_query_entity(query)
                 return 200, {"QueryResponse": {entity: [{"Id": entity}]}}, None
             if url.endswith("/preferences"):
-                return 200, {"Preferences": {}}, None
+                return 200, {"Preferences": {"Id": "preferences"}}, None
             if "/companyinfo/" in url:
-                return 200, {"CompanyInfo": {"CompanyName": "Fixture"}}, None
+                return 200, {"CompanyInfo": {"Id": "company", "CompanyName": "Fixture"}}, None
             raise AssertionError(url)
 
         outcome, _paused = self._poll(handler, cursor={"index": rate_at, "start": 1})
@@ -2011,7 +2035,7 @@ class QuickBooksTests(SimpleTestCase):
             return 200, {"QueryResponse": {entity: [{"Id": entity}]}}, None
 
         outcome, _paused = self._poll(missing_date, cursor={"index": rate_at, "start": 1})
-        self.assertFalse(outcome.failed)
+        self.assertTrue(outcome.failed)
         refused = [record for record in outcome.records if record.dataset == "exchangerate"]
         self.assertEqual(len(refused), 1)
         self.assertEqual(refused[0].state, "failed")
@@ -2208,7 +2232,7 @@ class QuickBooksTests(SimpleTestCase):
         self.assertIn("LIST-10418", refused[0].error_class)
         self.assertIn("pagination offset exceeds", refused[0].error_class)
         self.assertFalse(refused[0].empty)
-        self.assertFalse(outcome.failed)
+        self.assertTrue(outcome.failed)
         journal = next(record for record in outcome.records if record.dataset == "journalcode")
         self.assertEqual(journal.state, "settled")
 
@@ -2865,6 +2889,31 @@ class GoDaddyTests(SimpleTestCase):
 
 
 class PorkbunTests(SimpleTestCase):
+    def test_domain_read_failure_backs_off_only_when_the_dataset_is_unserved(self):
+        for second_status in (200, 500):
+            with self.subTest(second_status=second_status):
+                def handler(method, url, kwargs):
+                    path = url.removeprefix(porkbun.HOST)
+                    if path == "/domain/listAll":
+                        return 200, {"status": "SUCCESS", "domains": [
+                            {"domain": "a.test", "notLocal": 1}, {"domain": "b.test", "notLocal": 1},
+                        ]}, None
+                    if path == "/domain/getNs/a.test":
+                        return 500, {}, None
+                    if path == "/domain/getNs/b.test" and second_status == 500:
+                        return 500, {}, None
+                    return 200, {"status": "SUCCESS"}, None
+
+                outcome, _ = run(porkbun.poll, {
+                    "PORKBUN_API_KEY": "key", "PORKBUN_SECRET_API_KEY": "secret",
+                }, {}, handler)
+                nameservers = {
+                    record.source_record: record.state for record in outcome.records if record.dataset == "nameservers"
+                }
+                self.assertEqual(nameservers, {"a.test": "failed", "b.test": "failed" if second_status == 500 else "settled"})
+                self.assertEqual(outcome.failed, second_status == 500)
+                self.assertEqual(outcome.error_class, "HTTP_500" if second_status == 500 else None)
+
     def test_wide_poll_keeps_labels_zones_and_per_domain_reads(self):
         responses = {
             "/domain/getNs": {"ns": ["ns1.example.test"]},
@@ -2938,12 +2987,21 @@ class UniFiTests(SimpleTestCase):
                 if offline in url:
                     return 404, {"error": "unavailable"}, None
                 return 200, {"uptimeSec": 5 if DEVICE in url else 1}, None
+            if url.endswith(f"/devices/{offline}"):
+                return 404, {"error": "unavailable"}, None
             return 200, {"firmwareVersion": "1.2.3"}, None
 
         outcome, calls = run(
             unifi_home.poll, {"UNIFI_HOME_API_KEY": "key"}, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler,
             target_scope={"site": SITE},
         )
+        self.assertFalse(outcome.failed)
+        self.assertIsNone(outcome.error_class)
+        self.assertTrue(any(
+            record.dataset == "device_detail" and record.source_record == f"{SITE}:{offline}"
+            and record.state == "failed"
+            for record in outcome.records
+        ))
         statistic_urls = [url for url in urls(calls) if url.endswith("/statistics/latest")]
         self.assertEqual(sorted(statistic_urls), sorted(
             f"https://unifi.example.test/proxy/network/integration/v1/sites/{SITE}/devices/{device}/statistics/latest"
@@ -3028,6 +3086,8 @@ class UniFiTests(SimpleTestCase):
                 unifi_home.poll, {"UNIFI_HOME_API_KEY": "key"}, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler,
             )
         self.assertEqual(len([url for url in urls(calls) if url.endswith("/devices")]), 2)
+        self.assertTrue(outcome.failed)
+        self.assertEqual(outcome.error_class, "invalid_response")
         failed = next(record for record in outcome.records if record.dataset == "device")
         self.assertEqual(failed.state, "failed")
         self.assertEqual(failed.error_class, "invalid_response")
@@ -3055,7 +3115,7 @@ class UniFiTests(SimpleTestCase):
         outcome, calls = run(unifi_home.poll, {
             "UNIFI_HOME_USERNAME": "admin", "UNIFI_HOME_PASSWORD": "pw",
         }, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler, target_scope={"site": "default"})
-        self.assertFalse(outcome.failed)
+        self.assertTrue(outcome.failed)
         site = next(record for record in outcome.records if record.dataset == "site" and record.state == "settled")
         self.assertEqual(site.source_record, "default")
         self.assertEqual(site.scope, {"site": "default"})
@@ -3226,7 +3286,7 @@ class UniFiTests(SimpleTestCase):
         }, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler, target_scope={"site": ["default"]})
         self.assertTrue(any(record.dataset == "client" and record.payload["name"] == "Phone" for record in outcome.records))
         self.assertTrue(any(url.endswith("/api/login") for url in urls(calls)))
-        self.assertFalse(outcome.failed)
+        self.assertTrue(outcome.failed)
 
     def test_http_and_disabled_verification_are_refused(self):
         def handler(method, url, kwargs):

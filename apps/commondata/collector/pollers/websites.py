@@ -18,7 +18,7 @@ from datetime import timedelta
 from urllib.parse import urljoin, urlsplit
 
 from apps.commondata.collector.budget import outbound
-from apps.commondata.collector.errors import BudgetExhausted
+from apps.commondata.collector.errors import BudgetExhausted, PollError
 from apps.commondata.collector.stage import Outcome, Record, record_batch
 from apps.commondata.collector.website_sites import probe_targets, seed_targets
 
@@ -95,7 +95,8 @@ def _from_attempts(attempts, prune_before, *, budget_limited=False):
     # the last site leaves its current facts with no endpoint to age them.
     # A budget stop keeps the sites already read and does not age out the rest.
     if budget_limited:
-        return Outcome(records, budget_limited=True, prune_before=prune_before)
+        return Outcome(records, failed=failed, error_class=error_class,
+                       budget_limited=not failed, prune_before=prune_before)
     return Outcome(
         records, failed=failed, error_class=error_class,
         prune_before=prune_before, prune_datasets=DATASETS,
@@ -105,7 +106,7 @@ def _from_attempts(attempts, prune_before, *, budget_limited=False):
 def _read_site(probe, host, url):
     try:
         levels = _probe(probe, host, url)
-    except BudgetExhausted:
+    except (BudgetExhausted, PollError):
         raise
     except Exception as exc:
         return {"error": type(exc).__name__, "levels": None, "verdict": None}

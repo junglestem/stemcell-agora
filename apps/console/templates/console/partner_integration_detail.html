@@ -60,7 +60,6 @@
     <input type="hidden" name="action" value="set_cadence">
   </form>
   {% include "console/_request_budget_form.html" %}
-  {% include "console/_failure_backoff_form.html" with error="" %}
   {% if row.missing_credentials %}<p>{{ row.missing_credentials }}</p>{% endif %}
   {% for credential in row.credentials %}
     {% include "console/_partner_credential.html" %}

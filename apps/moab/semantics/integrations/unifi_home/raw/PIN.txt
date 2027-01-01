@@ -1,0 +1,5 @@
+UniFi Network console vocabulary and staged-payload sources
+API version: No vendor API reference used. Console vocabulary pinned to UniFi Network 9.3.45.
+Vocabulary source: Owner's UniFi Network console context on stemcell-agora #842.
+Shape sources: apps/commondata/collector/payload_shapes.json and the staged-read fixtures in
+apps/commondata/tests/unifi_typed_fixtures.py and apps/moab/tests/test_unifi_declarations.py.

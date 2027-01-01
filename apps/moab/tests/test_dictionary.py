@@ -375,6 +375,31 @@ class WikiTests(TestCase):
                 self.assertEqual(len(descriptions), 1)
                 self.assertIn(term, descriptions[0])
 
+    def test_dictionary_renders_unifi_pack_definitions(self):
+        integration = integrations.get("unifi_home")
+        expected = {
+            (entity["name"], field["name"]): field["description"]
+            for entity in integration.schema.describe()["entities"]
+            for field in entity["fields"]
+        }
+
+        self.client.force_login(self.owner)
+        response = self.client.get(self.pages["Data Dictionary"])
+        self.assertEqual(response.status_code, 200)
+        page = html.fromstring(response.content)
+        sections = page.xpath("//section[h3=$label]", label=integration.display_name)
+        self.assertEqual(len(sections), 1)
+        displayed = {
+            (table.get("aria-label").removesuffix(" fields"), row.findtext("th/code")):
+                row.findall("td")[-1].text_content()
+            for table in sections[0].xpath(".//table")
+            for row in table.xpath("./tbody/tr")
+        }
+        self.assertEqual(displayed, expected)
+        self.assertIn("Client Devices connection filter", displayed["client", "is_wired"])
+        self.assertIn("All Network Health", displayed["site_health", "status"])
+        self.assertIn("System Uptime", displayed["device_statistics", "uptime_seconds"])
+
     def test_projection_fixture_and_technical_dictionary_description(self):
         entity = integrations.Entity("fixture_projection", "Fixture projection", (
             integrations.Field("score", "integer", "Technical score description",

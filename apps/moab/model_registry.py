@@ -284,9 +284,10 @@ def model_surface(*, actor, node):
 def add_model(*, actor, node, model_id):
     """Register one catalog model and assign the next free palette pair."""
     from django.conf import settings
-    from django.db import IntegrityError, connections, transaction
+    from django.db import IntegrityError
 
     from apps.access import services as access
+    from apps.core.configure_writes import configure_write
     from apps.moab.composer_client import list_models
 
     _owner(actor, node)
@@ -300,7 +301,7 @@ def add_model(*, actor, node, model_id):
     if chosen is None:
         raise ModelRegistryError("Choose a model from the list.")
     alias = settings.AGORA_DB_ALIAS
-    with transaction.atomic(using=alias), connections[alias].cursor() as cursor:
+    with configure_write(alias) as cursor:
         cursor.execute("LOCK TABLE public.composer_model IN SHARE ROW EXCLUSIVE MODE")
         cursor.execute("SELECT light_fill, light_ink, dark_fill, dark_ink FROM public.composer_model")
         pair = assign_pair(cursor.fetchall())
@@ -324,14 +325,14 @@ def add_model(*, actor, node, model_id):
 def remove_model(*, actor, node, model_id):
     """Remove a registered model that no integration currently resolves to."""
     from django.conf import settings
-    from django.db import connections, transaction
 
     from apps.access import services as access
+    from apps.core.configure_writes import configure_write
 
     _owner(actor, node)
     model_id = model_id.strip() if isinstance(model_id, str) else ""
     alias = settings.AGORA_DB_ALIAS
-    with transaction.atomic(using=alias), connections[alias].cursor() as cursor:
+    with configure_write(alias) as cursor:
         # EXCLUSIVE blocks SELECT FOR UPDATE. SHARE ROW EXCLUSIVE does not:
         # a manual save takes ROW SHARE, and that lock must wait until this
         # count and delete commit, or it can select a model that just left.
@@ -356,14 +357,14 @@ def remove_model(*, actor, node, model_id):
 
 def restore_model(*, actor, node, registration):
     from django.conf import settings
-    from django.db import connections, transaction
 
     from apps.access import services as access
+    from apps.core.configure_writes import configure_write
 
     _owner(actor, node)
     model_id, label, *pair = registration
     alias = settings.AGORA_DB_ALIAS
-    with transaction.atomic(using=alias), connections[alias].cursor() as cursor:
+    with configure_write(alias) as cursor:
         cursor.execute("LOCK TABLE public.composer_model IN SHARE ROW EXCLUSIVE MODE")
         cursor.execute("SELECT light_fill, light_ink, dark_fill, dark_ink FROM public.composer_model")
         if tuple(pair) in cursor.fetchall():

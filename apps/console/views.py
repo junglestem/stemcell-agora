@@ -46,6 +46,7 @@ from apps.commondata.services import (
     system_beat_seconds,
     update_department,
 )
+from apps.core.configure_writes import ConfigureWriteBusy
 from apps.locations import services as locations
 from apps.logs import services as logs
 from apps.moab.services import (
@@ -1458,7 +1459,7 @@ def composer_models(request):
                 request.session.pop("composer_model_undo", None)
             else:
                 raise Http404("Not found.")
-        except ModelRegistryError as exc:
+        except (ModelRegistryError, ConfigureWriteBusy) as exc:
             error = str(exc)
         else:
             return redirect("console:composer_models")
@@ -1523,7 +1524,7 @@ def partner_integrations(request):
                 set_run_order(actor=request.user, tenant=request.tenant, keys=request.POST.getlist("run_order"))
             else:
                 raise Http404("Not found.")
-        except PartnerError as exc:
+        except (PartnerError, ConfigureWriteBusy) as exc:
             error = str(exc)
         if is_htmx(request):
             if action == "set_run_order":
@@ -1577,6 +1578,7 @@ def partner_integration_detail(request, key):
     sidecar = request.headers.get("X-Shell-Detail") == "true"
     cards = {}
     error = ""
+    busy = False
     action = request.POST.get("action") if request.method == "POST" else ""
     if request.method == "POST":
         try:
@@ -1587,7 +1589,8 @@ def partner_integration_detail(request, key):
                     raise PartnerError("This watched site removal can no longer be undone.")
                 data = saved["removed"]
             value = change_partner(actor=request.user, node=request.root, key=key, action=action, data=data)
-        except (PartnerError, VaultError) as exc:
+        except (PartnerError, VaultError, ConfigureWriteBusy) as exc:
+            busy = isinstance(exc, ConfigureWriteBusy)
             if action == "reveal":
                 return JsonResponse({"error": str(exc)}, status=400)
             error = str(exc)
@@ -1635,7 +1638,7 @@ def partner_integration_detail(request, key):
         )
         return render(request, "console/_partner_save_result.html", {
             **cards, "save_fragment": template, "row": row, "error": error,
-        }, status=400 if error else 200)
+        }, status=400 if error and not busy else 200)
     model_fragment = htmx and action == "set_model"
     row, departments = _partner_detail(request, key, selected=None if model_fragment else key)
     if htmx and action == "rotate":

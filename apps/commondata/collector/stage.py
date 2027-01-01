@@ -147,7 +147,7 @@ class Outcome:
 
 
 def stage_records(cursor, integration, records, now, *, complete=True, complete_datasets=(), present_sources=None,
-                  prune_before=None, prune_datasets=(), gate_counts=None):
+                  prune_before=None, prune_datasets=(), gate_counts=None, deferred_capture=None):
     """Insert admitted facts and point each touched endpoint at its newest settled fact.
 
     Visibility (org node, domain, public) is assigned here. A reader sees a fact only when
@@ -207,7 +207,9 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
     admitted = within_window
     capture = None
     if any(record.snapshot for record in admitted) or (complete and complete_datasets):
-        capture = Capture(cursor, integration, now, complete=complete)
+        capture = Capture(
+            cursor, integration, now, complete=complete, defer_write=deferred_capture is not None,
+        )
     prepared = []
     endpoints = {}
     for record in admitted:
@@ -261,7 +263,10 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
             cursor, integration, capture, prepared, complete_datasets, unique, present_sources,
         )
     if capture:
-        capture.finish()
+        if deferred_capture is None:
+            capture.finish()
+        else:
+            deferred_capture.append(capture)
     prune_datasets = tuple(prune_datasets) if prune_before is not None else ()
     prune_present = _prune_presence(records, prune_datasets) if prune_datasets else None
     _finish_endpoints(cursor, integration, touched, prune_present, prune_datasets, prune_before)

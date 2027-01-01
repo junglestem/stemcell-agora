@@ -34,7 +34,7 @@ def _payload(integration, record, secrets):
 
 def stage_spool(cursor, integration, spool, now, *, complete=True, complete_datasets=(),
                 present_sources=None, prune_before=None, prune_datasets=(), gate_counts=None,
-                empty_datasets=None, slice_size=None):
+                empty_datasets=None, slice_size=None, deferred_capture=None):
     slice_size = comparison.COMPARE_SLICE if slice_size is None else slice_size
     if slice_size < 1:
         raise ValueError("Settlement slice size must be positive")
@@ -115,7 +115,9 @@ def stage_spool(cursor, integration, spool, now, *, complete=True, complete_data
     decisions = {}
     learned_fields = {}
     if has_snapshot or (complete and complete_datasets):
-        capture = comparison.Capture(cursor, integration, now, complete=complete)
+        capture = comparison.Capture(
+            cursor, integration, now, complete=complete, defer_write=deferred_capture is not None,
+        )
         # Learning replaces the lists in evidence. Keep the pre-learning lists
         # to reconstruct a full fact's clock-field selection during replay.
         learned_fields = {dataset: state.get("fields", []) for dataset, state in capture.datasets.items()}
@@ -159,7 +161,10 @@ def stage_spool(cursor, integration, spool, now, *, complete=True, complete_data
     if capture and capture.can_retire and complete_datasets:
         retired = _retire_present(cursor, integration, capture, complete_datasets, present_sources, present, unsafe)
     if capture:
-        capture.finish()
+        if deferred_capture is None:
+            capture.finish()
+        else:
+            deferred_capture.append(capture)
     _finish_endpoints(cursor, integration, touched, prune_present, prune_datasets, prune_before)
     if complete and (staged or retired) and (not capture or capture.complete):
         integration["ditto_capture"] = bool(

@@ -40,16 +40,12 @@ def matching_clock_fields(payload, learned, observed):
 
 
 class Capture:
-    def __init__(self, cursor, integration, now, *, complete):
+    def __init__(self, cursor, integration, now, *, complete, defer_write=False):
         self.cursor = cursor
         self.key = integration["key"]
         self.now = now
-        cursor.execute("""
-            SELECT capture_evidence,
-                   org_node_id::text, rbac_domain, target_scope, settings
-            FROM public.collector_integration WHERE integration_key = %s FOR NO KEY UPDATE
-        """, (self.key,))
-        evidence, node, domain, scope, settings = cursor.fetchone()
+        self.snapshot = self._configuration(lock=not defer_write)
+        evidence, node, domain, scope, settings = self.snapshot
         scope = json.loads(scope) if isinstance(scope, str) else scope
         settings = json.loads(settings) if isinstance(settings, str) else settings
         binding = payload_hash([node, domain, scope, settings])
@@ -65,6 +61,16 @@ class Capture:
         self.binding = binding
         self.verified = set()
         self.dittos = 0
+
+    def _configuration(self, *, lock=False):
+        self.cursor.execute("""
+            SELECT capture_evidence::text, org_node_id::text, rbac_domain, target_scope, settings
+            FROM public.collector_integration WHERE integration_key = %s
+        """ + (" FOR NO KEY UPDATE" if lock else ""), (self.key,))
+        return self.cursor.fetchone()
+
+    def configuration_changed(self):
+        return self.snapshot != self._configuration()
 
     def prepare(self, observations, *, grouped=False, slice_size=None, retain_clock_fields=True):
         """Compare endpoint-ordered observations in slices, then learn once."""

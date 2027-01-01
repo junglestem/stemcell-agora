@@ -72,6 +72,9 @@ git switch --quiet -c "$branch"
 git add -- "$artifact" "$manifest"
 git commit -m "Regenerate Wiki Floorplan" >>"$scratch/build.log"
 git push origin "HEAD:refs/heads/$branch"
+checksum=$(sha256sum "$artifact")
 gh pr create --repo "$repo" --base main --head "$branch" \
     --title "Regenerate Wiki Floorplan" \
-    --body "Full Floorplan 0.11.0 rebuild of \`$target\` for the ABOS Wiki. Replaces the exported HTML and its provenance. Refs #848."
+    --body "Full Floorplan 0.11.0 rebuild of \`$target\` for the ABOS Wiki. Replaces the exported HTML and its provenance. Refs #848.
+
+Export SHA-256 is \`${checksum%% *}\`. Scratch checkout and build log are retained on herd box 1 under \`$scratch\`."

@@ -16,9 +16,10 @@
 {% endif %}
 {% if can_deactivate %}
 <h2>Account</h2>
-<div class="row">
-  {% url 'console:account_state' person.pk as state_url %}
-  {% include "console/_entity_state.html" with csrf_token=csrf_token state_url=state_url active=person.is_active object_name=person.name consequence="This user will be blocked from signing in and their sessions will end on their next request. Memberships and grants remain." only %}
-  <form method="post" class="row" action="{% url 'console:account_state' person.pk %}">{% csrf_token %}<input type="hidden" name="action" value="rename"><label>Display name {{ rename_form.name }}</label><button type="submit">Rename</button></form>
-</div>
+{% url 'console:account_state' person.pk as state_url %}
+<form id="user-edit" method="post" class="stack" action="{{ state_url }}">
+  {% csrf_token %}
+  <label>Display name {{ rename_form.name }}</label>
+</form>
+{% include "console/_entity_actions.html" with form_id="user-edit" primary_label="Save" submit_action="rename" csrf_token=csrf_token state_url=state_url active=person.is_active object_name=person.name consequence="This user will be blocked from signing in and their sessions will end on their next request. Memberships and grants remain." only %}
 {% endif %}

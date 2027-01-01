@@ -1,0 +1,8 @@
+<div class="entity-actions">
+  {% if state_url %}
+    {% include "console/_entity_state.html" with csrf_token=csrf_token state_url=state_url active=active object_name=object_name consequence=consequence only %}
+  {% endif %}
+  {% if primary_label %}
+    <button class="primary" type="submit" form="{{ form_id }}"{% if submit_action %} name="action" value="{{ submit_action }}"{% endif %}>{{ primary_label }}</button>
+  {% endif %}
+</div>

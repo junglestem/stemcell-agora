@@ -1,6 +1,6 @@
 <h1>Add User</h1>
-<form method="post" action="{% url 'console:user_create' %}" class="stack">
+<form method="post" action="{% url 'console:user_create' %}" id="user-create" class="stack">
   {% csrf_token %}
   {% include "console/_location_fields.html" %}
-  <button class="primary" type="submit">Create user</button>
 </form>
+{% include "console/_entity_actions.html" with form_id="user-create" primary_label="Create user" only %}

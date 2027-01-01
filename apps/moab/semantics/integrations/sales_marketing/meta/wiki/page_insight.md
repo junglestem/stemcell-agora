@@ -30,7 +30,7 @@ Synonyms: measured asset identifier
 
 ### metric
 
-Raw Page Insights measure name. Views uses page_media_view, which counts content plays or displays. The separate page_total_media_view_unique measure counts unique viewers. Engagement uses page_post_engagements and includes reactions, comments, shares and other post interactions. Total followers uses page_follows, and Unfollows uses page_daily_unfollows_unique.
+Raw Page Insights measure name. Views uses page_media_view, which counts content plays or displays. The separate page_total_media_view_unique measure counts unique viewers and has no matching dashboard label in this vocabulary. Engagement uses page_post_engagements and includes Reactions, Comments and Shares, which have no separate requested measures. Total followers uses page_follows, and Unfollows uses page_daily_unfollows_unique. The page_total_actions measure counts clicks on the Page's contact information and call-to-action button. Meta leaves page_daily_follows and page_daily_follows_unique undefined and marks page_daily_follows_unique as estimated. Neither has a confirmed dashboard label. Visits, Net follows, 3-second views, 1-minute views and Watch time have no requested measure. The separate Page profile view measure, page_views_total, is outside the request.
 
 Preferred label: Page Insights metric
 Synonyms: measure identifier, source metric name

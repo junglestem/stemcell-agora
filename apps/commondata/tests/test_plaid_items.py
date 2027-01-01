@@ -340,7 +340,8 @@ class PlaidPollSetTests(SimpleTestCase):
             {"item_id": "item-square", "credential": "PLAID_ACCESS_TOKEN:item-square"},
             {"item_id": "item-bank", "credential": "PLAID_ACCESS_TOKEN:item-bank"},
         ]}, handler)
-        self.assertFalse(outcome.failed)
+        self.assertTrue(outcome.failed)
+        self.assertEqual(outcome.error_class, "HTTP_400")
         self.assertEqual(outcome.complete_datasets, frozenset())
         failed = [(record.source_record, record.error_class, record.scope) for record in outcome.records if record.state == "failed"]
         self.assertEqual(failed, [("item-bank", "HTTP_400", {"account": "item-bank"})])
@@ -428,27 +429,24 @@ class PlaidPollSetTests(SimpleTestCase):
             [("item-square", "missing_credential"), ("item-bank", "missing_credential")],
         )
 
-    def test_a_throttle_on_one_item_still_returns_the_other(self):
+    def test_a_throttle_on_one_item_propagates_the_server_wait(self):
         def handler(method, url, kwargs):
             token = kwargs["json"]["access_token"]
             if token == "token-bank":
                 return 429, {"error_code": "RATE_LIMIT_EXCEEDED"}, {"headers": {"Retry-After": "9"}}
             return _unit_surface(url, kwargs, item="item-square", account="acc-square")
 
-        outcome, _calls = run(plaid.poll, {
-            "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret",
-            "PLAID_ACCESS_TOKEN:item-square": "token-square",
-            "PLAID_ACCESS_TOKEN:item-bank": "token-bank",
-        }, {"PLAID_ENVIRONMENT": "sandbox", "PLAID_ITEMS": [
-            {"item_id": "item-square", "credential": "PLAID_ACCESS_TOKEN:item-square"},
-            {"item_id": "item-bank", "credential": "PLAID_ACCESS_TOKEN:item-bank"},
-        ]}, handler)
-        self.assertFalse(outcome.failed)
-        self.assertTrue(any(record.dataset == "transaction" and record.scope == {"account": "item-square"} for record in outcome.records))
-        self.assertEqual(
-            [(record.source_record, record.error_class) for record in outcome.records if record.state == "failed"],
-            [("item-bank", "HTTP_429")],
-        )
+        with self.assertRaises(PollError) as raised:
+            run(plaid.poll, {
+                "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret",
+                "PLAID_ACCESS_TOKEN:item-square": "token-square",
+                "PLAID_ACCESS_TOKEN:item-bank": "token-bank",
+            }, {"PLAID_ENVIRONMENT": "sandbox", "PLAID_ITEMS": [
+                {"item_id": "item-square", "credential": "PLAID_ACCESS_TOKEN:item-square"},
+                {"item_id": "item-bank", "credential": "PLAID_ACCESS_TOKEN:item-bank"},
+            ]}, handler)
+        self.assertEqual(raised.exception.error_class, "HTTP_429")
+        self.assertEqual(raised.exception.retry_after, 9)
 
     def test_the_only_item_still_raises_on_a_throttle(self):
         def handler(method, url, kwargs):

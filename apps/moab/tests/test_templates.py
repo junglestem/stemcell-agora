@@ -1,5 +1,6 @@
 """Dashboard templates (#259): owner authoring, view grants, the viewer's own data cut, and generation precedence."""
 import json
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 from urllib.parse import urlsplit
 
@@ -11,6 +12,7 @@ from django.utils import timezone
 
 from apps.locations import services as locations
 from apps.moab import dashboard_templates as templates
+from apps.moab import integrations
 from apps.moab.boards.models import Pin
 from apps.moab.integrations import generation, prompt, query
 from apps.moab.query_views import SALT, _offer, shelf
@@ -330,6 +332,53 @@ class TemplateTests(TestCase):
             HTTP_HOST=HOST,
         )
         self.assertEqual(rejected.status_code, 400)
+
+    def test_imported_qbo_01_opens_with_the_quickbooks_schema(self):
+        raw = (Path(__file__).resolve().parents[1] / "qbo-01-template.json").read_bytes()
+        original = json.loads(raw)["spec"]
+        scope = Scope("owner", frozenset({"finance"}), integration_keys=frozenset({"quickbooks"}))
+        stored = templates.template_spec(original)
+        self.assertEqual(stored["keys"], ["quickbooks"])
+        self.assertEqual(stored["queries"], original["queries"])
+
+        quickbooks = integrations.get("quickbooks")
+        queries, _, problems = generation._check(stored, quickbooks, scope, compose=False)
+        self.assertEqual(problems, [])
+        self.assertEqual([q.id for q in queries], ["profit", "receivables", "payables"])
+
+        self.client.force_login(self.owner)
+        imported = self.client.post(
+            "/monitor/analytics/templates/import",
+            {"file": _file(raw), "audience": str(self.world.acme_root.pk)},
+            HTTP_HOST=HOST,
+        )
+        self.assertEqual(imported.status_code, 201, imported.content)
+        key = imported.json()["template"]["id"]
+        pin = templates.current(key)
+        self.assertEqual(pin.label, "QBO-01")
+        self.assertEqual(pin.spec["keys"], ["quickbooks"])
+        self.assertEqual(pin.spec["queries"], original["queries"])
+
+        with (
+            patch("apps.moab.template_views.scope_for", return_value=scope),
+            patch("apps.moab.read_models.staged.connections", {"moab_ro": MagicMock()}),
+            patch("apps.moab.read_models.staged._project", return_value=integrations.EntityRead([], {})) as read,
+        ):
+            opened = self.client.get(f"/monitor/analytics/templates/{key}", HTTP_HOST=HOST)
+        self.assertEqual(opened.status_code, 200, opened.content)
+        body = opened.json()
+        self.assertEqual(body["title"], "QuickBooks")
+        self.assertEqual(body["template"]["binding"], templates.EXACT)
+        self.assertEqual(body["lang"], original["lang"])
+        self.assertEqual(body["interpretation"]["integration"]["key"], "quickbooks")
+        self.assertEqual(
+            {name: dataset["entity"] for name, dataset in body["datasets"].items()},
+            {"profit": "profit_line", "receivables": "invoice", "payables": "bill"},
+        )
+        self.assertEqual(
+            [call.args[:2] for call in read.call_args_list],
+            [("quickbooks", "profit_line"), ("quickbooks", "invoice"), ("quickbooks", "bill")],
+        )
 
     def test_owner_pin_captures_the_integration_and_dataset_used_by_the_answer(self):
         self.client.force_login(self.owner)

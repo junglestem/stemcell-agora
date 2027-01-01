@@ -1,0 +1,93 @@
+{
+  "v": 1,
+  "kind": "dashboard-template",
+  "title": "QuickBooks",
+  "label": "QBO-01",
+  "binding": "exact",
+  "question": "What is net profit and what receivables and payables are outstanding by age?",
+  "spec": {
+    "keys": [
+      "quickbooks"
+    ],
+    "queries": [
+      {
+        "id": "profit",
+        "entity": "profit_line",
+        "select": [
+          "signed_amount",
+          "currency"
+        ],
+        "where": [
+          {
+            "field": "signed_amount",
+            "op": "not_null"
+          }
+        ],
+        "limit": 200
+      },
+      {
+        "id": "receivables",
+        "entity": "invoice",
+        "select": [
+          "id",
+          "customer",
+          "due_date",
+          "aging_bucket",
+          "balance",
+          "currency"
+        ],
+        "where": [
+          {
+            "field": "balance",
+            "op": "gt",
+            "value": 0
+          }
+        ],
+        "order_by": [
+          {
+            "field": "due_date",
+            "direction": "asc"
+          }
+        ],
+        "limit": 200
+      },
+      {
+        "id": "payables",
+        "entity": "bill",
+        "select": [
+          "id",
+          "due_date",
+          "aging_bucket",
+          "balance"
+        ],
+        "where": [
+          {
+            "field": "balance",
+            "op": "gt",
+            "value": 0
+          }
+        ],
+        "order_by": [
+          {
+            "field": "due_date",
+            "direction": "asc"
+          }
+        ],
+        "limit": 200
+      }
+    ],
+    "lang": "root = Dashboard([section])\nsection = Section(\"Profit and outstanding balances\", [profitStrip, row])\nprofitStrip = Kpis([profitTile])\nprofitTile = Kpi(\"Net profit\", \"profit\", \"sum\", \"signed_amount\")\nrow = Row([receivable, payable])\nreceivable = Card(\"Accounts receivable\", [arAging, arDetail], \"half\")\npayable = Card(\"Accounts payable\", [apAging, apDetail], \"half\")\narAging = Donut(\"receivables\", \"aging_bucket\", \"sum\", \"balance\", null, \"Open invoice balance\")\narDetail = Table(\"receivables\", [invoiceId, customer, arDue, arAge, arBalance])\ninvoiceId = Column(\"id\", \"Invoice ID\", \"primary\")\ncustomer = Column(\"customer\", \"Customer\")\napAging = Donut(\"payables\", \"aging_bucket\", \"sum\", \"balance\", null, \"Open bill balance\")\napDetail = Table(\"payables\", [billId, apDue, apAge, apBalance])\nbillId = Column(\"id\", \"Bill ID\", \"primary\")\narDue = Column(\"due_date\", \"Due date\")\narAge = Column(\"aging_bucket\", \"Aging bucket\")\narBalance = Column(\"balance\", \"Open balance\", \"number\")\napDue = Column(\"due_date\", \"Due date\")\napAge = Column(\"aging_bucket\", \"Aging bucket\")\napBalance = Column(\"balance\", \"Open balance\", \"number\")\n",
+    "summary": "Net profit from classified staged transaction lines, plus open invoice and bill balances by age. Choose an aging slice to see the matching invoices or bills.",
+    "components": [
+      "Dashboard",
+      "Section",
+      "Kpis",
+      "Kpi",
+      "Row",
+      "Card",
+      "Donut",
+      "Table",
+      "Column"
+    ]
+  }
+}

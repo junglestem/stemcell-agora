@@ -3,6 +3,7 @@ import hashlib
 import json
 from collections import defaultdict
 from datetime import timezone
+from itertools import groupby, islice
 
 from psycopg.types.json import Jsonb
 
@@ -29,6 +30,13 @@ def _clock(at):
 
 def _at(payload, fields, observed):
     return {**payload, **dict.fromkeys(fields, _clock(observed))} if fields else payload
+
+
+def matching_clock_fields(payload, learned, observed):
+    if not isinstance(payload, dict) or not learned:
+        return []
+    stamp = _clock(observed)
+    return [field for field in learned if payload.get(field) == stamp]
 
 
 class Capture:
@@ -58,19 +66,28 @@ class Capture:
         self.verified = set()
         self.dittos = 0
 
-    def prepare(self, observations):
-        """Compare each snapshot to its current anchor in bounded slices."""
-        grouped = defaultdict(list)
-        for observation in observations:
-            grouped[observation[0]].append(observation)
+    def prepare(self, observations, *, grouped=False, slice_size=None, retain_clock_fields=True):
+        """Compare endpoint-ordered observations in slices, then learn once."""
+        if not grouped:
+            by_endpoint = defaultdict(list)
+            for observation in observations:
+                by_endpoint[observation[0]].append(observation)
+            observations = (row for rows in by_endpoint.values() for row in rows)
+        slice_size = COMPARE_SLICE if slice_size is None else slice_size
         candidates = defaultdict(set)
         invalidated = defaultdict(set)
         decisions = {}
         datasets = set()
-        for endpoint, rows in grouped.items():
-            for start in range(0, len(rows), COMPARE_SLICE):
-                self._compare_slice(endpoint, rows[start:start + COMPARE_SLICE], candidates, invalidated, decisions)
-            datasets.update(row[2] for row in rows)
+        for endpoint, rows in groupby(observations, key=lambda row: row[0]):
+            while segment := list(islice(rows, slice_size)):
+                self._compare_slice(endpoint, segment, candidates, invalidated, decisions)
+                if not retain_clock_fields:
+                    for _, source, _, _, _ in segment:
+                        key = endpoint, source
+                        if key in decisions:
+                            marker, digest, _ = decisions[key]
+                            decisions[key] = marker, digest, None
+                datasets.update(row[2] for row in segment)
         if self.complete:
             for dataset, fields in invalidated.items():
                 state = self.datasets.setdefault(dataset, {})
@@ -91,9 +108,7 @@ class Capture:
                 if seen >= observed:
                     continue
                 learned = self.datasets.get(dataset, {}).get("fields", [])
-                clock_fields = [
-                    field for field in learned if isinstance(payload, dict) and payload.get(field) == _clock(observed)
-                ]
+                clock_fields = matching_clock_fields(payload, learned, observed)
                 digest_now = payload_hash(payload, clock_fields)
                 # An anchor records the precise reconstruction rule used for its dittos.
                 # Changing that rule requires a new full anchor.

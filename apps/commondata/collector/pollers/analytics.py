@@ -14,6 +14,7 @@ from time import monotonic
 
 import jwt
 
+from apps.commondata.collector.budget import note_secrets
 from apps.commondata.collector.errors import BudgetExhausted, PollError, propagate_throttle
 from apps.commondata.collector.http import status_error
 from apps.commondata.collector.stage import Outcome, Record
@@ -50,6 +51,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     except PollError as exc:
         propagate_throttle(exc)
         return Outcome(_failed(ids, exc.error_class), failed=True, error_class=exc.error_class, secrets=[private_key])
+    note_secrets(private_key, token, assertion)
     records = []
     floor = cutoff(now).date().isoformat()
     plan = dict(state_cursor) if isinstance(state_cursor, dict) else {}

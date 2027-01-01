@@ -1,6 +1,6 @@
 """Read-only Proxmox inventory and task collection."""
 from apps.commondata.collector.errors import PollError
-from apps.commondata.collector.stage import Outcome, Record
+from apps.commondata.collector.stage import Outcome, Record, record_batch
 
 from .common import base_url, request_json, require_credentials, require_setting, segment, tls_verify
 
@@ -51,7 +51,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
             raise PollError("invalid_response")
         return data
 
-    records = []
+    records = record_batch()
     cluster = get("/cluster/status")
     if not isinstance(cluster, list):
         raise PollError("invalid_response")

@@ -31,6 +31,7 @@ access-point, gateway, and site reports are typed POSTs to
 attrs are ``time``, ``bytes``, ``tx_bytes``, and ``rx_bytes``. Client reports and
 every other classic read stay a bare GET.
 """
+from apps.commondata.collector.budget import note_secrets
 from apps.commondata.collector.errors import BudgetExhausted, NotConfigured, PollError, propagate_throttle
 from apps.commondata.collector.http import status_error
 from apps.commondata.collector.scope import scope_allows
@@ -180,14 +181,14 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         username = str(credentials.get("UNIFI_HOME_USERNAME") or "").strip()
         password = str(credentials.get("UNIFI_HOME_PASSWORD") or "")
         try:
-            classic = _classic(http, root, username, password, verify, now)
+            classic_records, classic_secrets = _classic(http, root, username, password, verify, now)
         except PollError as exc:
             propagate_throttle(exc)
             if not records:
                 raise api_error or exc
         else:
-            records.extend(classic.records)
-            secrets.extend(classic.secrets)
+            records.extend(classic_records)
+            secrets.extend(classic_secrets)
     elif api_error is not None:
         raise api_error
     return Outcome(records, secrets=secrets)
@@ -266,6 +267,8 @@ def _classic(http, root, username, password, verify, now):
     if not response.cookies:
         raise PollError("invalid_response")
     cookies = response.cookies
+    secrets = _cookie_secrets(cookies)
+    note_secrets(*secrets)
     headers = {"Accept": "application/json"}
     try:
         records = []
@@ -288,7 +291,7 @@ def _classic(http, root, username, password, verify, now):
                 records.extend(_classic_records(
                     http, root, headers, cookies, verify, template, dataset, site=ref, now=now,
                 ))
-        return Outcome(records, secrets=_cookie_secrets(cookies))
+        return records, secrets
     finally:
         try:
             http.request("POST", root + LOGOUT_PATH, cookies=cookies, verify=verify, timeout=(5, 10))

@@ -3,9 +3,10 @@ import re
 from datetime import date, datetime, time, timedelta, timezone
 from urllib.parse import parse_qs, urlsplit
 
+from apps.commondata.collector.budget import note_secrets
 from apps.commondata.collector.errors import BudgetExhausted, PollError
 from apps.commondata.collector.http import status_error
-from apps.commondata.collector.stage import Outcome, Record
+from apps.commondata.collector.stage import Outcome, Record, record_batch
 
 from .common import require_credentials
 
@@ -60,7 +61,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http):
     ]))
     end = (state_cursor or {}).get("end", now.date().isoformat())
     error = (state_cursor or {}).get("error")
-    records = []
+    records = record_batch()
     while pending:
         task = pending[0]
         try:
@@ -225,6 +226,7 @@ def _collect(http, token, secrets, page_tokens, task, end):
             if not isinstance(page_token, str) or not page_token:
                 raise PollError("invalid_response")
             secrets.append(page_token)
+            note_secrets(page_token)
             page_tokens[page] = page_token
         token = page_tokens[page]
     edge = task["edge"]

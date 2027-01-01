@@ -222,7 +222,7 @@ def _assign_scope(records, repo, repository):
             raise PollError("conflicting_scope")
     scope = {"account": owner}
     for record in records:
-        record.scope = scope
+        record.set_scope(scope)
 
 
 def _get(http, headers, path, **params):

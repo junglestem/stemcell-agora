@@ -146,6 +146,8 @@ def relation_grants(table):
         give("agora_app", "INSERT")
     if table in {"collector_conformance_flag", "collector_conformance_pass"}:
         give("agora_collector", "SELECT", "INSERT", "UPDATE")
+    if table == "collector_settlement_spool":
+        give("agora_collector", *DML)
     if table in FACTS + COLLECTOR_STATE + ["registry_device_seen", "collector_secret.oauth_token"]:
         give("agora_collector", *DML)
     if table in REGISTRY + CREDENTIALS + ["control_endpoint", "control_command"]:

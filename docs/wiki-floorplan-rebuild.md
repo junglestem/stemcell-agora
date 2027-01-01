@@ -16,8 +16,9 @@ ssh -T -o BatchMode=yes \
 ```
 
 The script fetches current `main` into a scratch clone, runs the full #722
-rebuild and exports through `serve.mjs --export`. It exits silently on an exact
-byte match. A different export opens an unmerged PR to `main` on
+rebuild and exports through `serve.mjs --export`. It exits silently when the
+parsed graphs match after ignoring `meta.generatedAt`, `meta.scanAt`, and
+`meta.exported.at`. A graph difference opens an unmerged PR to `main` on
 `chore/floorplan-artifact-regen-YYYYMMDD` (UTC), changing the Wiki HTML and the
 `floorplan` provenance entry. Review an existing same-day replacement before
 another publication attempt. The scratch directory and its build log are
@@ -26,6 +27,6 @@ retained for diagnosis. ABOS serves the checked-in artifact read-only.
 For a read-only historical check, replace `--publish` with
 `--dry-run 5a9c32a4 acce426d` in the same command. In dry-run mode the script
 prints the SHA-256 of the reference artifact and of the fresh export, in that
-order, and returns nonzero on any byte difference. Floorplan 0.11.0 stamps
-the scan, build and export with wall-clock times, so a fresh export differs
-from a historical artifact even if the map content is otherwise identical.
+order, and uses the same graph comparison for its exit status. Floorplan
+0.11.0 stamps the scan, build and export with wall-clock times, so the HTML
+checksums can differ even when the graphs match.

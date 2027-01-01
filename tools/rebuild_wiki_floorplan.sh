@@ -36,12 +36,31 @@ test -z "$(git status --porcelain --untracked-files=all -- . ':(exclude)floorpla
 cmp "$plugin/assets/serve.mjs" floorplan/serve.mjs
 node floorplan/serve.mjs --export "$PWD/floorplan/wiki.html" --include flows,notes,recent,health >>"$scratch/build.log"
 git show "$reference:$artifact" >"$scratch/reference.html"
+graph_match=$(python3 - "$scratch/reference.html" floorplan/wiki.html <<'PY'
+import json
+import sys
+from pathlib import Path
+
+
+def read_graph(path):
+    payload = Path(path).read_text().split("<script>window.FLOORPLAN = ", 1)[1].split(";</script>", 1)[0]
+    graph = json.loads(payload)
+    meta = graph["meta"]
+    meta.pop("generatedAt", None)
+    meta.pop("scanAt", None)
+    meta.get("exported", {}).pop("at", None)
+    return graph
+
+
+print("yes" if read_graph(sys.argv[1]) == read_graph(sys.argv[2]) else "no")
+PY
+)
 if [[ "$mode" == --dry-run ]]; then
     sha256sum "$scratch/reference.html" floorplan/wiki.html
-    cmp -s "$scratch/reference.html" floorplan/wiki.html
+    [[ "$graph_match" == yes ]]
     exit
 fi
-if cmp -s "$scratch/reference.html" floorplan/wiki.html; then
+if [[ "$graph_match" == yes ]]; then
     exit 0
 fi
 

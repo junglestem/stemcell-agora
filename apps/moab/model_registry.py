@@ -273,7 +273,7 @@ def model_surface(*, actor, node):
                 "selected_by": _selected_phrase(counts.get(spec.id, 0)),
                 "removable": counts.get(spec.id, 0) == 0,
             }
-            for spec in specs
+            for spec in sorted(specs, key=lambda spec: counts.get(spec.id, 0) == 0)
         ],
         "available": available,
         "catalog_error": "" if catalog is not None else CATALOG_UNAVAILABLE,

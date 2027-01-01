@@ -169,7 +169,7 @@
   <h2 id="lists-heading">Lists and tables</h2>
   <p>Use rows for comparable records. Use the handle where rows can be reordered, mark the current page, and explain what belongs in an empty list.</p>
   <p>In the Wiki Index, use a list card with the Updated stamp to the left of each document link. Use a 25px gap between consecutive document rows. Set the links in Type 24 using the console font.</p>
-  <p>For entity lists, put the + glyph button in the top-right list actions and default to Active Only. Use the filter toggle to reach inactive records. Link each record name to its sidecar and put Deactivate and Reactivate in Edit mode. Retain deactivated records and their history.</p>
+  <p>Following the Plaid Templates reference, place the + New Entity action at the right end of the page title row. Use a 40px-high, fully rounded pill with a white surface in the default light theme, a 1px neutral border, 16px horizontal padding, and a 16px plus glyph 8px before the label. Use the singular entity name, as in + New User. The button opens the sidecar in Add mode. Put the state filter on the list card header and default to Active Only. Link each record name to its sidecar and put Deactivate and Reactivate in Edit mode. Retain deactivated records and their history.</p>
   <p>Integration rows are 56px at normal zoom. Switches and grips have 40px targets on desktop. Name links have a 24px minimum. All three targets have a 44px minimum on touch layouts.</p>
   {% include "console/_partner_integration_table.html" with enabled_rows=integration_examples.enabled_rows disabled_rows=integration_examples.disabled_rows guide_example=True %}
   <div class="list-card">
@@ -230,7 +230,7 @@
 
 <section id="tabs" aria-labelledby="tabs-heading">
   <h2 id="tabs-heading">Tabs</h2>
-  <p>Use tabs to move between views at the same level. For toggled filter views, use the segmented <code>.list-tabs</code> control. Put the options inside one rounded container and mark the current link with <code>aria-current="page"</code> so it displays as an outlined pill. Entity lists use Active Only and Show Inactive, which lists inactive records.</p>
+  <p>Use tabs to move between views at the same level. For toggled filter views, use the segmented <code>.list-tabs</code> control. Following the Plaid Templates reference, right-align the filter in the list card header opposite the title or record count. Use a light-gray rounded track with a 9px radius and 3px padding in the default light theme. Each segment is 32px high with 12px horizontal padding. Mark the current link with <code>aria-current="page"</code> and give it a white, fully rounded pill with a 1px outline, soft shadow, and semibold text. Unselected options display plain text on the track. Entity lists use Active Only and Show Inactive, which lists inactive records. Use a 44px minimum target height for both the segments and the add action on narrow or touch layouts.</p>
   {% include "canopy/device_catalog.html" with section="devices" only %}
 </section>
 

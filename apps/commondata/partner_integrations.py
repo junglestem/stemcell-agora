@@ -40,7 +40,7 @@ ONBOARDING_SCOPE_SETTINGS = {
     **SCOPE_SETTINGS, "unifi_home": ("site", "UNIFI_HOME_SITE_IDS"),
     "analytics": ("account", "GA_PROPERTY_IDS"),
 }
-OPTIONAL_SETTINGS = {"QBO_TIME_ZONE", "META_ENVIRONMENT"}
+OPTIONAL_SETTINGS = {"META_ENVIRONMENT"}
 NAMES = {"unifi_home": "UniFi", "quickbooks": "QuickBooks", "quickbooks_demo": "QuickBooks",
          "github": "GitHub", "godaddy": "GoDaddy", "grafana": "Grafana",
          "analytics": "Google Analytics", "plaid_demo": "Plaid", "homeassistant": "Home Assistant"}

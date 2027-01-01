@@ -50,6 +50,10 @@ METRIC_REFUSALS = {"meta_invalid_metric", "meta_story_viewer_threshold", "meta_m
 THROTTLES = {4, 17, 32, 613, 80000, 80001, 80002, 80003, 80004, 80005}
 
 
+class _BareBatchServerError(PollError):
+    """A batched metric request received a 500 without a Graph error."""
+
+
 def poll(credentials, settings, *, now, timeout, state_cursor, http):
     require_credentials(credentials, TOKEN)
     token = credentials[TOKEN]
@@ -71,16 +75,18 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http):
                            partial=True, budget_limited=True, secrets=secrets)
         except PollError as exc:
             metrics = task["params"].get("metric", "").split(",")
-            if exc.error_class == "meta_invalid_metric" and len(metrics) > 1:
-                # Asset-dependent metric support must not suppress the other measures.
-                pending[:1] = [{**task, "params": {**task["params"], "metric": metric}}
+            split_on_500 = isinstance(exc, _BareBatchServerError) and task["edge"] in METRIC_DATASETS
+            if len(metrics) > 1 and (exc.error_class == "meta_invalid_metric" or split_on_500):
+                # Keep the failure policy with each task across budget pauses and paging.
+                split_task = {**task, "isolated_metric": True} if split_on_500 else task
+                pending[:1] = [{**split_task, "params": {**task["params"], "metric": metric}}
                                for metric in metrics]
                 continue
             if exc.retry_after is not None:
                 return Outcome(records, cursor={"pending": pending, "end": end, "error": error},
                                partial=True, resume_after=exc.retry_after, rate_limit=exc.rate_limit,
                                secrets=secrets)
-            if exc.error_class not in METRIC_REFUSALS:
+            if exc.error_class not in METRIC_REFUSALS and not task.get("isolated_metric"):
                 error = exc.error_class
             account = task.get("account")
             params = task["params"]
@@ -117,6 +123,8 @@ def _read(http, token, path, params):
             # on an insights request are recorded against the requested asset.
             if response.status_code in (400, 403) and isinstance(code, int) and code not in (102, 190):
                 raise PollError("meta_metric_refused")
+            if response.status_code == 500 and not error and "," in params["metric"]:
+                raise _BareBatchServerError("HTTP_500")
         raise status_error(response)
     body = response.json()
     if not isinstance(body, dict):

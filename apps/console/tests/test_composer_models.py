@@ -140,6 +140,21 @@ class ComposerModelTests(TestCase):
         self.assertEqual(self.client.get(self.url).status_code, 404)
         self.assertEqual(self.client.post(self.url, {"action": "add", "model": NEW}).status_code, 404)
 
+    def test_used_models_render_first_in_registry_order(self):
+        self._add("vendor/a", "Model A")
+        self._add("vendor/b", "Model B")
+        _store("github", override=MUSE)
+        _store("homeassistant", override="vendor/b")
+        _store("plaid", override="vendor/b")
+
+        page = self.client.get(self.url)
+
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(
+            re.findall(r'data-model="([^"]+)"', page.content.decode()),
+            [MUSE, "vendor/b", SONNET, "vendor/a"],
+        )
+
     def test_a_failed_catalog_keeps_the_registry_and_refuses_the_add(self):
         _store("github", override=SONNET)
         self.catalog_error = requests.ConnectionError("catalog-boom")

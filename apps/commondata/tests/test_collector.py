@@ -2401,6 +2401,20 @@ def _settled_proxmox():
 
 
 class ConcurrentDispatchTests(RealCommitTestCase):
+    def test_migration_lock_is_released_between_ticks_on_a_reused_session(self):
+        result = subprocess.run(
+            [sys.executable, "-c", _HUEY_COLLECTOR_SETUP + _HUEY_MIGRATION_LOCK],
+            env=os.environ | {
+                "AGORA_PROCESS_ROLE": "collector", "REDIS_URL": "redis://127.0.0.1:9/0",
+            },
+            input=json.dumps({
+                key: value for key, value in connection.get_connection_params().items()
+                if key in {"dbname", "user", "password", "host", "port"}
+            }),
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_an_overrunning_poll_does_not_take_the_next_mark_from_its_peers(self):
         call_command("seed_collector_config", org_node_id=World().north.pk, stdout=StringIO())
         start = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
@@ -2767,17 +2781,20 @@ class CollectorTests(SimpleTestCase):
                 self.assertFalse(router.allow_migrate("agora_collector", "commondata"))
 
 
-_HUEY_COLLECTOR = """
+_HUEY_COLLECTOR_SETUP = """
 import os
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 import django
 django.setup()
 from django.conf import settings
-from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
+import apps.commondata.tasks as tasks
+"""
+
+_HUEY_COLLECTOR = _HUEY_COLLECTOR_SETUP + """
+from datetime import datetime, timezone
 from huey.api import PeriodicTask
 from huey.contrib import djhuey
-import apps.commondata.tasks as tasks
 from apps.commondata.collector.dispatch import DISPATCH_INTERVAL
 assert "huey.contrib.djhuey" in settings.INSTALLED_APPS
 assert type(djhuey.HUEY).__name__ == "RedisHuey"
@@ -2811,6 +2828,8 @@ with (
     tasks.dispatch_due_polls.func()
     dispatch.assert_not_called()
     assert connection.close.call_count == 2
+    cursor.execute.assert_called_with("SELECT pg_advisory_unlock_shared(118, 1)")
+    cursor.execute.reset_mock()
 
     applied.return_value = expected
     dispatch.side_effect = RuntimeError("dispatch failed")
@@ -2822,8 +2841,50 @@ with (
         raise AssertionError("dispatch error did not propagate")
     dispatch.assert_called_once()
     assert connection.close.call_count == 3
+    cursor.execute.assert_called_with("SELECT pg_advisory_unlock_shared(118, 1)")
 print("huey-ok")
 """
+
+_HUEY_MIGRATION_LOCK = """
+import json
+import sys
+
+import psycopg
+
+params = json.load(sys.stdin)
+connection = MagicMock()
+expected = dict.fromkeys(tasks.build_migrations())
+# Exercise two independent PostgreSQL sessions and simulate a close that
+# returns the collector session for reuse.
+with (
+    psycopg.connect(**params, autocommit=True) as collector,
+    psycopg.connect(**params, autocommit=True) as migrate,
+    patch.object(tasks, "MigrationRecorder") as recorder,
+    patch.object(tasks, "dispatch_due") as dispatch,
+    patch.object(tasks, "LOGGER") as logger,
+):
+    recorder.return_value.applied_migrations.return_value = expected
+    connection.cursor.side_effect = collector.cursor
+    with patch.object(tasks, "connections", {"agora_collector": connection}):
+        def check_shared_lock(*args, **kwargs):
+            assert not migrate.execute("SELECT pg_try_advisory_lock(118, 1)").fetchone()[0]
+
+        dispatch.side_effect = check_shared_lock
+        migrate.execute("SET lock_timeout = '1s'")
+        for tick in range(2):
+            tasks.dispatch_due_polls.func()
+            assert dispatch.call_count == tick + 1
+            migrate.execute("SELECT pg_advisory_lock(118, 1)")
+            try:
+                tasks.dispatch_due_polls.func()
+                assert dispatch.call_count == tick + 1
+                logger.info.assert_called_with(
+                    "collector wake deferred while database maintenance holds the migration lock"
+                )
+            finally:
+                assert migrate.execute("SELECT pg_advisory_unlock(118, 1)").fetchone()[0]
+"""
+
 
 _HUEY_WEB = """
 import os, sys

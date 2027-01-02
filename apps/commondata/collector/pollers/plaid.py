@@ -163,6 +163,8 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                 record.dataset in (BALANCE_DATASET, LIABILITY_DATASET)
                 and record.error_class in OPTIONAL_PRODUCT_REFUSALS
             )
+            # Liabilities requires separate product access.
+            and not (record.dataset == LIABILITY_DATASET and record.error_class == "INVALID_PRODUCT")
         ),
         None,
     )

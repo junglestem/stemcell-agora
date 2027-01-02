@@ -38,18 +38,22 @@ def build_migrations():
 def dispatch_due_polls():
     connection = connections["agora_collector"]
     try:
-        # migrate_agora takes the exclusive form of this session lock before
-        # changing schema or grants. Closing this session releases our share.
+        # Match migrate_agora's exclusive lock while allowing dispatch to
+        # commit its own transactions.
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_try_advisory_lock_shared(118, 1)")
             if not cursor.fetchone()[0]:
                 LOGGER.info("collector wake deferred while database maintenance holds the migration lock")
                 return
-        if MigrationRecorder(connection).applied_migrations().keys() != build_migrations():
-            LOGGER.info("collector wake deferred until the worker build matches applied migrations")
-            return
-        dispatch_due(
-            connection, now=datetime.now(timezone.utc), environ=os.environ, log=LOGGER.info, answers=ANSWERS,
-        )
+            try:
+                if MigrationRecorder(connection).applied_migrations().keys() != build_migrations():
+                    LOGGER.info("collector wake deferred until the worker build matches applied migrations")
+                    return
+                dispatch_due(
+                    connection, now=datetime.now(timezone.utc), environ=os.environ, log=LOGGER.info, answers=ANSWERS,
+                )
+            finally:
+                # The PostgreSQL session can survive connection.close().
+                cursor.execute("SELECT pg_advisory_unlock_shared(118, 1)")
     finally:
         connection.close()

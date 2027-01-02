@@ -136,7 +136,7 @@ class ConfigureContentionTests(RealCommitTestCase):
 
                 def wait_after_lock(execute, sql, params, many, context):
                     result = execute(sql, params, many, context)
-                    if isinstance(sql, str) and "SELECT capture_generation" in sql and "FOR UPDATE NOWAIT" in sql:
+                    if isinstance(sql, str) and "SELECT capture_generation" in sql and "FOR UPDATE" in sql:
                         locked.set()
                         if not release.wait(60):
                             raise AssertionError("Configure saves did not finish while the worker held the lock")

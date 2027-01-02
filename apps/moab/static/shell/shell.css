@@ -727,13 +727,40 @@ body.help-open { overflow:hidden; }
     box-shadow: none !important;
     text-shadow: none !important;
   }
-  /* Preserve the chart data marks in monochrome. */
-  #analytics-results svg { filter: grayscale(1); }
-  #analytics-results :is(.moab-dbar-fill, .moab-b-colbar, .moab-swatch, .moab-stack-seg) {
-    background: black !important;
+  /* Use a print palette independent of the display theme. Swatches share their series' ink. */
+  #analytics-results .moab-c0 { --c: black; }
+  #analytics-results .moab-c1 { --c: #666; }
+  #analytics-results .moab-c2 { --c: #333; }
+  #analytics-results .moab-c3 { --c: #999; }
+  #analytics-results .moab-c4 { --c: #4d4d4d; }
+  #analytics-results .moab-c5 { --c: #808080; }
+  #analytics-results .moab-c6 { --c: #1a1a1a; }
+  #analytics-results .moab-c7 { --c: #b3b3b3; }
+  #analytics-results :is(.moab-chart-text, .moab-gauge-text, .moab-b-donut-total,
+    .moab-spark-end, .moab-scatter-dot) {
+    fill: black;
+  }
+  #analytics-results :is(.moab-chart-line, .moab-chart-miss, .moab-spark-line,
+    .moab-gauge-value, .moab-gauge-target) {
+    stroke: var(--c, black);
+  }
+  #analytics-results .moab-chart-grid { stroke: #b3b3b3; }
+  #analytics-results .moab-gauge-track { stroke: #ccc; }
+  #analytics-results .moab-chart-area-stop { stop-color: black; }
+  #analytics-results :is(.moab-chart-dot, .moab-multi-dot, .moab-b-tsbar, .moab-b-tsfill) {
+    fill: var(--c, black);
+  }
+  #analytics-results :is(.moab-chart-dot, .moab-multi-dot, .moab-scatter-dot, .moab-slice) {
+    stroke: white;
+  }
+  #analytics-results .moab-slice { fill: var(--c, black); }
+  #analytics-results circle.moab-slice[style] { stroke: var(--c, black); }
+  #analytics-results :is(.moab-dbar-fill, .moab-b-colbar, .moab-swatch, .moab-stack-seg, .moab-bar > span) {
+    background: var(--c, black) !important;
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
   }
+  #analytics-results .moab-stack-seg { border-right-color: white !important; }
   #analytics-results :is(.thread > article, .moab-b-cell, .moab-b-kpi, .moab-b-section-head) {
     margin-block-end: 0.75rem;
   }

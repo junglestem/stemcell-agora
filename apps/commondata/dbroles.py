@@ -151,7 +151,7 @@ def relation_grants(table):
     if table == "quickbooks_source_request":
         give("agora_app", "SELECT", "INSERT", "DELETE")
         give("agora_collector", "SELECT", "UPDATE", "DELETE")
-    if table == "collector_settlement_spool":
+    if table in {"collector_settlement_spool", "collector_backoff_incident"}:
         give("agora_collector", *DML)
     if table in FACTS + COLLECTOR_STATE + ["registry_device_seen", "collector_secret.oauth_token"]:
         give("agora_collector", *DML)
@@ -331,7 +331,7 @@ def verify_catalog(connection):
             "django_migrations", "registry_device_seen", "collector_integration", "collector_capture_stat", "collector_capture_state",
             "collector_schedule_revision", "collector_compression_credit",
             "collector_conformance_flag", "collector_conformance_pass", "composer_model",
-            "quickbooks_source_request",
+            "quickbooks_source_request", "collector_backoff_incident",
             "collector_secret.oauth_token", "collector_credential",
             "telemetry_measurement", "control_endpoint", "control_command", "control_command_audit",
         }

@@ -45,17 +45,27 @@ class IssueSink:
         if self.existing is not None:
             return self.existing
         existing = {}
+        for issue in self.list_issues(state="all"):
+            first_line = (issue.get("body") or "").partition("\n")[0]
+            if first_line.startswith("<!-- agora-conformance:v1:"):
+                existing.setdefault(first_line, issue["number"])
+        self.existing = existing
+        return existing
+
+    def list_issues(self, *, state):
         page = 1
         while True:
-            batch = self._request("GET", params={"state": "all", "per_page": 100, "page": page})
-            for issue in batch:
-                first_line = (issue.get("body") or "").partition("\n")[0]
-                if first_line.startswith("<!-- agora-conformance:v1:") and "pull_request" not in issue:
-                    existing.setdefault(first_line, issue["number"])
+            batch = self._request("GET", params={"state": state, "per_page": 100, "page": page})
+            yield from (issue for issue in batch if "pull_request" not in issue)
             if len(batch) < 100:
-                self.existing = existing
-                return existing
+                return
             page += 1
+
+    def create(self, document):
+        return self._request("POST", ok=(201,), json=document)["number"]
+
+    def update(self, number, document):
+        self._request("PATCH", f"/{number}", json=document)
 
     def sync(self, integration, dataset, defect, classification, measurement, *, number, closed):
         marker = issue_marker(integration, dataset, defect)
@@ -66,9 +76,8 @@ class IssueSink:
             return None
         document = issue_document(integration, dataset, defect, classification, measurement)
         if number is None:
-            created = self._request("POST", ok=(201,), json=document)
-            number = created["number"]
+            number = self.create(document)
             self.existing[marker] = number
         else:
-            self._request("PATCH", f"/{number}", json={**document, "state": state})
+            self.update(number, {**document, "state": state})
         return number

@@ -2120,7 +2120,7 @@ def _grant_role(cursor, role):
             sql.Identifier(role),
         ))
     if role == "agora_collector":
-        cursor.execute(sql.SQL("GRANT UPDATE ({}) ON public.collector_integration TO agora_collector").format(
+        cursor.execute(sql.SQL("GRANT UPDATE ({}) ON public.collector_capture_state TO agora_collector").format(
             sql.SQL(", ").join(sql.Identifier(column) for column in sorted(CAPTURE_UPDATES)),
         ))
         cursor.execute("GRANT SELECT (id, tenant_id) ON public.tenancy_orgnode TO agora_collector")

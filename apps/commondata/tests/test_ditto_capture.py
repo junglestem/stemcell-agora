@@ -237,7 +237,7 @@ class QuickBooksDittoTests(TestCase):
         """)
         self.assertEqual(self.sql("""
             SELECT s.cursor, i.capture_evidence::text
-            FROM collector_integration i JOIN collector_state s USING (integration_key)
+            FROM collector_capture_state i JOIN collector_state s USING (integration_key)
             WHERE i.integration_key = 'quickbooks'
         """), [(None, "{}")])
         datasets = ["bill", "companyinfo", "customer", "invoice"]
@@ -278,7 +278,7 @@ class QuickBooksDittoTests(TestCase):
         with patch("apps.commondata.collector.vault.decrypt", return_value="fixture-secret"):
             self.sweep()
         self.assertEqual(self.sql("""
-            SELECT capture_evidence ? 'binding' FROM collector_integration
+            SELECT capture_evidence ? 'binding' FROM collector_capture_state
             WHERE integration_key = 'quickbooks'
         """), [(True,)])
         self.sql("""
@@ -287,7 +287,7 @@ class QuickBooksDittoTests(TestCase):
         """, (b"replacement",))
         self.assertEqual(self.sql("""
             SELECT s.cursor, i.capture_evidence::text
-            FROM collector_integration i JOIN collector_state s USING (integration_key)
+            FROM collector_capture_state i JOIN collector_state s USING (integration_key)
             WHERE i.integration_key = 'quickbooks'
         """), [(None, "{}")])
 

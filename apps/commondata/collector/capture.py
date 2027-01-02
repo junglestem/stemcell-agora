@@ -64,9 +64,10 @@ class Capture:
 
     def _configuration(self, *, lock=False):
         self.cursor.execute("""
-            SELECT capture_evidence::text, org_node_id::text, rbac_domain, target_scope, settings
-            FROM public.collector_integration WHERE integration_key = %s
-        """ + (" FOR NO KEY UPDATE" if lock else ""), (self.key,))
+            SELECT c.capture_evidence::text, i.org_node_id::text, i.rbac_domain, i.target_scope, i.settings
+            FROM public.collector_capture_state c JOIN public.collector_integration i USING (integration_key)
+            WHERE c.integration_key = %s
+        """ + (" FOR NO KEY UPDATE OF c" if lock else ""), (self.key,))
         return self.cursor.fetchone()
 
     def configuration_changed(self):
@@ -194,7 +195,7 @@ class Capture:
             return
         if self.complete:
             self.cursor.execute("""
-                UPDATE public.collector_integration SET capture_evidence = %s WHERE integration_key = %s
+                UPDATE public.collector_capture_state SET capture_evidence = %s WHERE integration_key = %s
             """, (Jsonb({"binding": self.binding, "datasets": self.datasets}), self.key))
         fields = sum(len(state.get("fields", [])) for state in self.datasets.values())
         self.cursor.execute("""

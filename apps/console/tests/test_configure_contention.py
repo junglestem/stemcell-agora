@@ -1,9 +1,12 @@
 """Configure POSTs remain retryable when a collector connection holds locks."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from datetime import timedelta
 from importlib.util import find_spec
 from io import StringIO
 from os import environ
 from shutil import which
+from threading import Event
 from time import monotonic, sleep
 from unittest import skipUnless
 from unittest.mock import patch
@@ -16,7 +19,11 @@ from django.db import connection
 from django.test import override_settings
 from django.urls import reverse
 
+from apps.commondata.collector import schedule
+from apps.commondata.collector.retention import purge_captures
+from apps.commondata.collector.stage import Outcome, Record, stage_records
 from apps.commondata.collector.vault import KEY_ENV
+from apps.core.services import utcnow
 from config.testkit import RealCommitTestCase, World
 
 
@@ -83,6 +90,85 @@ class ConfigureContentionTests(RealCommitTestCase):
         with connection.cursor() as cursor:
             cursor.execute("SELECT enabled FROM collector_integration WHERE integration_key = 'godaddy'")
             self.assertEqual(cursor.fetchone(), (True,))
+
+    @patch.dict(environ, {KEY_ENV: Fernet.generate_key().decode()})
+    def test_quickbooks_saves_while_settlement_and_retention_hold_capture_state(self):
+        key = "quickbooks"
+        url = reverse("console:partner_integration_detail", args=[key])
+        now = utcnow()
+        response = self.client.post(url, {
+            "action": "save", "department": "finance",
+            "QBO_REALM_ID": "123", "QBO_ENVIRONMENT": "sandbox",
+            "QBO_CLIENT_ID": "fixture-client", "QBO_CLIENT_SECRET": "fixture-client-secret",
+            "access_token": "fixture-access", "refresh_token": "fixture-refresh",
+            "access_expires_at": (now + timedelta(hours=1)).isoformat(),
+            "refresh_expires_at": (now + timedelta(days=1)).isoformat(),
+        })
+        self.assertEqual(response.status_code, 302)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO composer_model (model_id, label, light_fill, light_ink, dark_fill, dark_ink)
+                VALUES ('vendor/one', 'One', '#FFFFFF', '#000000', '#000000', '#FFFFFF'),
+                       ('vendor/two', 'Two', '#FFFFFF', '#000000', '#000000', '#FFFFFF')
+            """)
+            cursor.execute(schedule.LOAD_ONE, (key,))
+            row = schedule._integration(cursor.fetchone())
+            old = now - timedelta(days=400)
+            stage_records(cursor, row, [
+                Record("invoice", "old", {"TxnDate": old.date().isoformat()}, scope={"account": "123"}),
+            ], old)
+
+        run_id = schedule._insert_run(connection, key, now)
+        record = Record("invoice", "new", {"TxnDate": now.date().isoformat()},
+                        scope={"account": "123"}, snapshot=True)
+
+        def settle():
+            ctx = {"connection": connection, "row": row, "now": now, "log": None,
+                   "completed": None, "run_id": run_id}
+            return schedule._settle_with_binding(ctx, Outcome([record]), None, False, False, None, 1, now)
+
+        for work, model, expected in (
+            (settle, "vendor/one", 1),
+            (lambda: purge_captures(connection, now), "vendor/two", (1, 1)),
+        ):
+            with self.subTest(model=model), ThreadPoolExecutor(max_workers=1) as pool:
+                locked, release = Event(), Event()
+
+                def wait_after_lock(execute, sql, params, many, context):
+                    result = execute(sql, params, many, context)
+                    if isinstance(sql, str) and "SELECT capture_generation" in sql and "FOR UPDATE NOWAIT" in sql:
+                        locked.set()
+                        if not release.wait(60):
+                            raise AssertionError("Configure saves did not finish while the worker held the lock")
+                    return result
+
+                def run_worker():
+                    try:
+                        with connection.execute_wrapper(wait_after_lock):
+                            return work()
+                    finally:
+                        connection.close()
+
+                worker = pool.submit(run_worker)
+                try:
+                    if not locked.wait(30):
+                        if worker.done():
+                            worker.result()
+                        self.fail("Worker did not lock capture state")
+                    for data in ({"action": "set_model", "model": model},
+                                 {"action": "disable"}, {"action": "enable"}):
+                        response = self.client.post(
+                            url, data, HTTP_HX_REQUEST="true", HTTP_X_SHELL_DETAIL="true",
+                        )
+                        self.assertEqual(response.headers.get("X-Configure-Succeeded"), "true")
+                        self.assertNotContains(response, "data-configure-error")
+                finally:
+                    release.set()
+                self.assertEqual(worker.result(timeout=30), expected)
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT enabled, model_override FROM collector_integration WHERE integration_key = %s",
+                                   (key,))
+                    self.assertEqual(cursor.fetchone(), (True, model))
 
     def test_htmx_request_budget_change_can_retry_after_integration_unlocks(self):
         url = reverse("console:partner_integration_detail", args=["godaddy"])

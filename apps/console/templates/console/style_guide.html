@@ -72,6 +72,23 @@
       {% include "core/labeled_value_badge.html" with badge=badge only %}
     {% endfor %}
   </div>
+  <h3>Query provenance</h3>
+  <p>Put one response-info line on each query, including on pinned views. The order is fixed, and the layout does not shift between Cache, Local, and Remote. First, the read-only status pill (LUX E8a): the info palette for Cache, the success palette for Local (staged data), and the warning palette for Remote (a live source read). The pill stays as wide as the word Remote. Second, the composer model when a model served the answer. Leave that slot empty when no model served the answer, including a cache hit and a compiled-plan replay; the slot stays as wide as the longest model name. Third, the observed data time. On a cache hit that time is the underlying data's observed time. A compiled-plan replay re-reads current rows, so its badge stays Local or Remote and its model slot stays empty. The sentence “served in … from cache” may record that no model ran. It is not a Cache badge. Keep the source prose, and give each query its own line when a board uses several routes. The text identifies the route independently of color (LUX A2).</p>
+  <div class="query-response-examples">
+    {% for example in query_response_examples %}
+    <div class="query-response-info">
+      <span class="badge query-provenance--{{ example.route|lower }}">
+        <span class="query-response-copy">{{ example.route }}</span>
+        <span class="query-response-sizer" aria-hidden="true">Remote</span>
+      </span>
+      <span class="query-response-model">
+        {% if example.model %}<span class="query-response-copy">{{ example.model }}</span>{% endif %}
+        {% for name in model_sizers %}<span class="query-response-sizer" aria-hidden="true">{{ name }}</span>{% endfor %}
+      </span>
+      <span class="query-response-observed">{{ example.observed }}</span>
+    </div>
+    {% endfor %}
+  </div>
   <p>Table status chips use uppercase text. See the status column in <a href="#lists">Lists and tables</a>.</p>
 </section>
 

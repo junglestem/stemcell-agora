@@ -17,7 +17,8 @@
       canvas.after(slot);
     }
     const previous = merge ? readHeld(canvas) : null;
-    try { slot.textContent = JSON.stringify(previous ? { ...previous, ...payload } : payload); } catch { slot.remove(); }
+    if (merge) showInterpretation(canvas, payload);
+    try { slot.textContent = JSON.stringify(previous ? { ...previous, from_cache: false, ...payload } : payload); } catch { slot.remove(); }
   }
   function readHeld(canvas) {
     const slot = canvas?.nextElementSibling;
@@ -479,7 +480,53 @@
 
   // The interpretation of a generated dashboard (#204): which integration it read, which entities and fields it used, and how it narrowed them, in the schema's own names, so the
   // person can see what the dashboard is made of and correct it. The sentence is the model's reading; the list under it is built by the server from the validated queries.
-  function interpretation(info, datasets, asked) {
+  // Same age words as the widget provenance line.
+  function formatObservedAge(seconds) {
+    const s = Math.max(0, Math.round(seconds));
+    if (s < 5) return "just now";
+    if (s < 90) return s + "s ago";
+    if (s < 5400) return Math.round(s / 60) + "m ago";
+    if (s < 172800) return Math.round(s / 3600) + "h ago";
+    return Math.round(s / 86400) + "d ago";
+  }
+
+  function observedPhrase(source) {
+    const age = source && source.age_seconds;
+    if (typeof age !== "number" || !Number.isFinite(age)) return "";
+    return "observed " + formatObservedAge(age);
+  }
+
+  function responseModelSizers() {
+    const node = document.getElementById("query-response-model-sizers");
+    if (!node) return [];
+    try {
+      const parsed = JSON.parse(node.textContent || "");
+      return Array.isArray(parsed) ? parsed.filter((name) => typeof name === "string" && name) : [];
+    } catch { return []; }
+  }
+
+  // Badge, then the composer model when one served the answer, then the observed time.
+  // Hidden sizers keep those columns the same width for Cache, Local, and Remote.
+  function responseInfo(source, servedModel) {
+    const line = el("div", "query-response-info");
+    const label = source.mode === "source" ? "Remote" : "Local";
+    const badge = el("span", "badge query-provenance--" + label.toLowerCase());
+    badge.append(el("span", "query-response-copy", label));
+    const routeSizer = el("span", "query-response-sizer", "Remote");
+    routeSizer.setAttribute("aria-hidden", "true");
+    badge.append(routeSizer);
+    const model = el("span", "query-response-model");
+    if (servedModel) model.append(el("span", "query-response-copy", servedModel));
+    for (const name of responseModelSizers()) {
+      const sizer = el("span", "query-response-sizer", name);
+      sizer.setAttribute("aria-hidden", "true");
+      model.append(sizer);
+    }
+    line.append(badge, model, el("span", "query-response-observed", observedPhrase(source)));
+    return line;
+  }
+
+  function interpretation(info, datasets, servedModel) {
     const card = el("section", "interp");
     card.setAttribute("aria-label", "How this was interpreted");
     const head = el("div", "interp-head");
@@ -519,9 +566,40 @@
       const narrowed = q.where.map((c) => `${c.field} ${({ eq: "=", ne: "≠", gt: ">", gte: "≥", lt: "<", lte: "≤", in: "in", contains: "contains", is_null: "is empty", not_null: "is set" })[c.op] || c.op}${"value" in c ? " " + JSON.stringify(c.value) : ""}`);
       if (narrowed.length) item.append(document.createTextNode(" · where " + narrowed.join(" and ")));
       if (q.order_by.length) item.append(document.createTextNode(" · by " + q.order_by.map((o) => `${o.field} ${o.direction}`).join(", ")));
+      const source = datasets?.[q.id]?.source;
+      if (source && source.outcome !== "unavailable") {
+        // A compiled-plan replay still reads current rows, so the badge stays Local or Remote.
+        item.append(responseInfo(source, typeof servedModel === "string" ? servedModel.trim() : ""));
+      }
       list.append(item);
     }
     card.append(list);
+    return card;
+  }
+
+  function showInterpretation(canvas, payload, asked) {
+    const anchor = canvas.closest(".board-stage") || canvas;
+    const previous = anchor.previousElementSibling;
+    const current = previous?.matches(".interp") ? previous : null;
+    if (!payload.interpretation) {
+      current?.remove();
+      return;
+    }
+    const card = interpretation(payload.interpretation, payload.datasets, payload.served_model);
+    const existingForm = current?.querySelector(".interp-fix");
+    if (existingForm) {
+      for (const child of [...current.children]) {
+        if (child !== existingForm) child.remove();
+      }
+      existingForm.before(...card.children);
+    } else {
+      if (asked) card.append(correctionForm(payload.interpretation, asked));
+      if (current) current.replaceWith(card);
+      else anchor.before(card);
+    }
+  }
+
+  function correctionForm(info, asked) {
     const fix = el("form", "interp-fix");
     const input = el("input");
     input.type = "text"; input.maxLength = 500; input.placeholder = "Not what you meant? Say what to change"; input.setAttribute("aria-label", "Correct this interpretation");
@@ -530,8 +608,7 @@
     send.type = "submit";
     fix.append(input, send);
     bindCorrection(fix, info, asked);
-    card.append(fix);
-    return card;
+    return fix;
   }
 
   function board(canvas, b) {
@@ -575,7 +652,6 @@
       if (payload.provenance) answerActions(payload, a, asked);
       return;
     }
-    if (payload.interpretation) a.append(interpretation(payload.interpretation, payload.datasets, asked));
     a.append(canvas);
     const note = describe(payload);
     if (note) a.append(el("p", "meta", note));
@@ -601,7 +677,7 @@
       slot.replaceWith(a);
       if (payload.shape === "board" && !payload.board) mountStage(canvas);
       else activateStage(null);
-      draw(canvas, payload);
+      draw(canvas, payload, { asked });
     });
     answerActions(payload, a, asked);
   }
@@ -710,6 +786,7 @@
   // The view a payload is, drawn into a canvas element: a published board's embed, or the composed view mounted as an island with the controls' re-run (the conversation's answers and the board view
   // share this).
   function draw(canvas, payload, options) {
+    showInterpretation(canvas, payload, options?.asked);
     if (payload.board) board(canvas, payload.board);
     else {
       const binding = bindingFor(payload, options);

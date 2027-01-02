@@ -18,7 +18,7 @@ from apps.console import services as console
 from apps.core.badges import UPSTREAM_EMPTY_BADGE
 from apps.tenancy import services as tenancy
 
-from . import composer_client, dashboard_templates, document_views, feedback_export, integrations, query_history, query_views, rotation, selected_context, smart_board
+from . import composer_client, dashboard_templates, document_views, feedback_export, integrations, model_registry, query_history, query_views, rotation, selected_context, smart_board
 from .boards.models import UserPreference
 from .services import INTEGRATION_NAMES, entitled, integration_mark, integration_names
 
@@ -226,6 +226,7 @@ def _board(request, panel="board", source=None, *, refresh=False):
         "selected_context": shown or [query_history.BASELINE],
         "default_template": default,
         "composer": {"configured": composer_client.configured()},
+        "model_sizers": list(model_registry.response_model_sizers()),
     }
     return None, page
 

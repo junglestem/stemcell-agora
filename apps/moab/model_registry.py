@@ -110,6 +110,14 @@ def model_label_sizers():
     return tuple(spec.label for spec in registered_specs())
 
 
+def response_model_sizers():
+    """Names that reserve the query response-info model slot.
+
+    An empty registry still reserves the seed names, so an empty slot stays as wide as a named one.
+    """
+    return model_label_sizers() or tuple(spec.label for spec in CANDIDATES)
+
+
 def registered_specs():
     """The stored registry, or the seed when that table cannot be read."""
     loaded = _stored_specs()

@@ -96,13 +96,72 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             for asked, mode, outcome, statement, expected in cases:
                 with self.subTest(asked=asked):
                     rows = [] if outcome == "stated" else [{"name": "Sale"}]
+                    payload["served_model"] = "Claude Sonnet 4.6"
                     payload["datasets"] = {"sales": {
                         "fields": [{"name": "name", "type": "text"}], "rows": rows, "total": len(rows),
-                        "source": {"mode": mode, "state": "settled", "outcome": outcome, "statement": statement},
+                        "source": {
+                            "mode": mode, "state": "settled", "outcome": outcome, "statement": statement,
+                            "age_seconds": 3420,
+                        },
                     }}
                     question.fill(asked)
                     question.press("Enter")
-                    expect(page.locator("#thread article").last.locator(".interp-head .meta")).to_have_text(expected)
+                    answer = page.locator("#thread article").last
+                    expect(answer.locator(".interp-head .meta")).to_have_text(expected)
+                    line = answer.locator(".query-response-info")
+                    expect(line.locator(".badge .query-response-copy")).to_have_text("Remote" if mode == "source" else "Local")
+                    expect(line.locator(".query-response-model .query-response-copy")).to_have_text("Claude Sonnet 4.6")
+                    expect(line.locator(".query-response-observed")).to_have_text("observed 57m ago")
+                    expect(line.locator(":scope > *").nth(0)).to_have_class(re.compile(r"\bbadge\b"))
+                    expect(line.locator(":scope > *").nth(1)).to_have_class("query-response-model")
+                    expect(line.locator(":scope > *").nth(2)).to_have_class("query-response-observed")
+
+            payload["interpretation"]["queries"].append({
+                "id": "recent", "entity": "sale", "select": ["name"], "where": [], "order_by": [],
+            })
+            payload["datasets"]["recent"] = {
+                **payload["datasets"]["sales"],
+                "source": {"mode": "polled", "outcome": "matched", "age_seconds": 3420},
+                "rows": [{"name": "Recent sale"}], "total": 1,
+            }
+            question.fill("Older and recent sales")
+            question.press("Enter")
+            copies = page.locator("#thread article").last.locator(".query-response-info .badge .query-response-copy")
+            expect(copies).to_have_text(["Remote", "Local"])
+            expect(page.locator("#thread article").last.locator(".query-response-model .query-response-copy")).to_have_text(["Claude Sonnet 4.6", "Claude Sonnet 4.6"])
+
+            payload["from_cache"] = True
+            payload["served_model"] = None
+            payload["provenance"] = "served in 0.2s from cache"
+            answers = page.locator("#thread article")
+            answer_count = answers.count()
+            question.fill("Repeat sales")
+            question.press("Enter")
+            expect(answers).to_have_count(answer_count + 1)
+            replay = answers.last
+            expect(replay.locator(".query-response-info .badge .query-response-copy")).to_have_text(["Remote", "Local"])
+            expect(replay.locator(".query-response-model .query-response-copy")).to_have_count(0)
+            expect(replay.locator(".query-response-observed")).to_have_text(["observed 57m ago", "observed 57m ago"])
+            expect(replay.locator(".response-provenance")).to_have_text("served in 0.2s from cache")
+            served = page.locator("#thread article").first.locator(".query-response-info").first
+            replayed = replay.locator(".query-response-info").first
+
+            def edge(locator, key):
+                return round(locator.bounding_box()[key], 1)
+
+            self.assertEqual(edge(served.locator(".badge"), "width"), edge(replayed.locator(".badge"), "width"))
+            self.assertEqual(edge(served.locator(".query-response-model"), "width"), edge(replayed.locator(".query-response-model"), "width"))
+            self.assertEqual(edge(served.locator(".query-response-observed"), "x"), edge(replayed.locator(".query-response-observed"), "x"))
+
+            payload.pop("from_cache")
+            payload.pop("served_model")
+            payload.pop("provenance")
+            page.route("**/pinned-views/pins/889*", lambda route: route.fulfill(json={**payload, "source": "pin"}))
+            page.evaluate("window.MoabShell.openPin(889, 'Saved sales')")
+            pinned = page.locator("#pinned-result")
+            expect(pinned.locator(".query-response-info .badge .query-response-copy")).to_have_text(["Remote", "Local"])
+            expect(pinned.locator(".query-response-model .query-response-copy")).to_have_count(0)
+            expect(pinned.locator(".query-response-observed")).to_have_text(["observed 57m ago", "observed 57m ago"])
 
     def test_analytics_print_includes_all_table_rows_and_applied_filters(self):
         from playwright.sync_api import expect, sync_playwright

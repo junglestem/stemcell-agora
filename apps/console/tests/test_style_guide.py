@@ -60,6 +60,32 @@ class StyleGuideTests(TestCase):
         self.assertEqual(example[0].get("data-delete-consequence"), "This example represents a permanent deletion.")
         self.assertIsNone(example[0].get("hx-confirm"))
         self.assertNotContains(response, "hx-confirm")
+        self.assertContains(response, "The order is fixed, and the layout does not shift between Cache, Local, and Remote.")
+        self.assertContains(response, "It is not a Cache badge.")
+        self.assertNotContains(response, "beside each query in the Analytics provenance header")
+        page = html.fromstring(response.content)
+        lines = page.xpath('//div[@class="query-response-examples"]/div[@class="query-response-info"]')
+        self.assertEqual(len(lines), 3)
+        routes = []
+        for line in lines:
+            children = line.xpath('./*')
+            self.assertEqual(len(children), 3)
+            self.assertTrue(children[0].get("class", "").startswith("badge query-provenance--"))
+            self.assertEqual(children[1].get("class"), "query-response-model")
+            self.assertEqual(children[2].get("class"), "query-response-observed")
+            self.assertEqual(children[0].xpath('./span[@class="query-response-sizer"]/text()'), ["Remote"])
+            self.assertGreaterEqual(len(children[1].xpath('./span[@class="query-response-sizer"]')), 1)
+            routes.append(children[0].xpath('./span[@class="query-response-copy"]/text()')[0])
+        self.assertEqual(routes, ["Cache", "Local", "Remote"])
+        self.assertEqual(lines[0].xpath('./span[@class="query-response-model"]/span[@class="query-response-copy"]'), [])
+        local_model = lines[1].xpath('./span[@class="query-response-model"]/span[@class="query-response-copy"]/text()')
+        remote_model = lines[2].xpath('./span[@class="query-response-model"]/span[@class="query-response-copy"]/text()')
+        self.assertEqual(local_model, remote_model)
+        self.assertTrue(local_model and local_model[0].strip())
+        self.assertEqual(
+            [line.xpath('./span[@class="query-response-observed"]/text()')[0] for line in lines],
+            ["observed 2h ago", "observed 57m ago", "observed just now"],
+        )
 
     def test_vault_setup_example_cannot_implicitly_submit_on_enter(self):
         self.client.force_login(self.owner)

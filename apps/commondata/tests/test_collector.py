@@ -654,8 +654,8 @@ class QuickBooksSweepHealthTests(TestCase):
 
             quiet = third + timedelta(seconds=2 * beat + 1)
             badge, issues, _latest, _seconds = coverage(quiet)
-            self.assertIn("invoice (stale)", issues)
-            self.assertNotEqual(badge["value"], "Connected")
+            self.assertNotIn("invoice (stale)", issues)
+            self.assertEqual(badge["value"], "Connected")
 
             fail["entity"] = quickbooks.READS[3][0]
             failed_at = start + timedelta(seconds=4 * beat)
@@ -664,7 +664,7 @@ class QuickBooksSweepHealthTests(TestCase):
             badge, issues, _latest, _seconds = coverage(failed_at)
             self.assertEqual(badge["value"], "Partial")
             self.assertIn(f"{fail['entity'].lower()} (failed: invalid_response)", issues)
-            self.assertIn("invoice (stale)", issues)
+            self.assertNotIn("invoice (stale)", issues)
             due, retries, success, failures = state()
             self.assertEqual(failures, 1)
             self.assertEqual(retries, 0)
@@ -1391,8 +1391,8 @@ class SchedulerTests(TestCase):
             """)
             self.assertEqual(cursor.fetchall(), [("controller", "settled", '{"data": []}')])
         self.assertNotIn("site (never staged)", issues)
-        self.assertFalse(any(issue.startswith("site (") for issue in issues))
-        self.assertEqual(badge["value"], "Partial")
+        self.assertEqual(issues, [])
+        self.assertEqual(badge["value"], "Connected")
 
     def test_unifi_stages_the_missing_tranche_when_the_binding_says_default(self):
         """Binding stays the classic name. Integration rows use the site UUID. Classic rows use ``default``."""
@@ -2007,68 +2007,30 @@ class SchedulerTests(TestCase):
         self.assertEqual(payload["endpoint"], "https://pve.example.test/api")
         self.assertEqual(json.loads(stored[0][2]), {"next": ""})
 
-    def test_partial_coverage_records_the_missing_datasets_and_retries_until_the_bound(self):
+    def test_partial_coverage_keeps_the_ordinary_cadence_without_an_event(self):
         self._only("render", cadence=300)
         calls = []
 
         def poll(credentials, settings, **kwargs):
             calls.append(kwargs)
-            if len(calls) <= 4:
-                return Outcome([Record(render.SERVICE_DATASET, "srv", {"updatedAt": "2026-12-15T00:00:00Z", "id": "srv", "n": len(calls)})])
-            return Outcome([
-                Record(render.SERVICE_DATASET, "srv", {"updatedAt": "2026-12-15T00:00:00Z", "id": "srv", "n": len(calls)}),
-                Record(render.DEPLOY_DATASET, "dep", {"createdAt": "2026-12-15T00:00:00Z", "id": "dep", "n": len(calls)}),
-            ])
+            records = [Record(render.SERVICE_DATASET, "srv", {"id": "srv", "updatedAt": self.now.isoformat()})]
+            if len(calls) > 1:
+                records.append(Record(render.DEPLOY_DATASET, "dep", {"id": "dep", "createdAt": self.now.isoformat()}))
+            return Outcome(records)
 
         registry = {"render": SimpleNamespace(poll=poll)}
+        due = self.now + timedelta(seconds=300)
         with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
             cycle(connection, now=self.now, environ={}, registry=registry)
-            event = self._open_health("render")
-            self.assertEqual(event.title, "Render is Partial")
-            self.assertEqual(event.subtitle, "render")
-            self.assertEqual(event.detail_lines, [f"{render.DEPLOY_DATASET} (never staged)"])
-            self.assertEqual(event.raised_at, self.now)
-            self.assertIsNone(event.cleared_at)
-            due, retries, streak, error = self._health_state("render")
-            self.assertEqual((retries, streak, error), (1, 0, None))
-            self.assertEqual(due, self.now + timedelta(seconds=60))
-
-            moment = due
-            for expected in (2, 3):
-                cycle(connection, now=moment, environ={}, registry=registry)
-                due, retries, _, _ = self._health_state("render")
-                self.assertEqual(retries, expected)
-                self.assertEqual(due, moment + timedelta(seconds=60))
-                moment = due
-            kept = self._open_health("render")
-            self.assertEqual(kept.pk, event.pk)
-            self.assertEqual(kept.raised_at, event.raised_at)
-
-            cycle(connection, now=moment, environ={}, registry=registry)
-            due, retries, _, _ = self._health_state("render")
-            self.assertEqual(retries, 3)
-            self.assertEqual(due, self.now + timedelta(seconds=300))
-            self.assertEqual(len(calls), 4)
-            self.assertEqual(self._open_health("render").pk, event.pk)
-            cycle(connection, now=due - timedelta(seconds=6), environ={}, registry=registry)
-            self.assertEqual(len(calls), 4)
-            self.assertIsNone(self._open_health("render").cleared_at)
-            row = next(item for item in list_capture_health() if item["key"] == "render")
-            figure = next(item for item in row["figures"] if item["slug"] == "partial_retry")
-            self.assertEqual(figure["value"], "Stopped at 3")
-            self.assertTrue(figure["warn"])
-
-            recovery_at = due
-            cycle(connection, now=recovery_at, environ={}, registry=registry)
-            due, retries, _, _ = self._health_state("render")
-            self.assertEqual(retries, 0)
-            self.assertEqual(due, recovery_at + timedelta(seconds=300))
-        recovered = NotificationEvent.objects.get(pk=event.pk)
-        self.assertIsNotNone(recovered.cleared_at)
-        self.assertEqual(NotificationEvent.objects.filter(pk=event.pk).count(), 1)
-        self.assertEqual(recovered.title, "Render is Partial")
-        for kwargs in calls:
-            self.assertFalse({"datasets", "dataset", "only"} & set(kwargs))
+            self.assertEqual(self._health_state("render"), (due, 0, 0, None))
+            cycle(connection, now=self.now + timedelta(seconds=60), environ={}, registry=registry)
+            self.assertEqual(len(calls), 1)
+            cycle(connection, now=due, environ={}, registry=registry)
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(self._health_state("render"), (due + timedelta(seconds=300), 0, 0, None))
+        self.assertFalse(NotificationEvent.objects.filter(
+            event_type=NotificationEvent.INTEGRATION_HEALTH, subtitle="render",
+        ).exists())
 
     def test_a_failed_poll_backs_off_on_cadence_and_does_not_retry_early(self):
         self._only("render")
@@ -2117,7 +2079,6 @@ class SchedulerTests(TestCase):
             self.assertEqual(event.title, "Render is Broken")
             self.assertEqual(event.raised_at, self.now)
             self.assertEqual(event.detail_lines, [
-                f"{render.DEPLOY_DATASET} (never staged)",
                 f"{render.SERVICE_DATASET} (failed, never staged: HTTP_429)",
             ])
             stamp_diagnostic(self.now)
@@ -2129,7 +2090,6 @@ class SchedulerTests(TestCase):
             self.assertEqual(kept.raised_at, self.now)
             self.assertIsNone(kept.cleared_at)
             self.assertEqual(kept.detail_lines, [
-                f"{render.DEPLOY_DATASET} (never staged)",
                 f"{render.SERVICE_DATASET} (failed, never staged: HTTP_401)",
             ])
             self.assertEqual(NotificationEvent.objects.filter(
@@ -2158,7 +2118,7 @@ class SchedulerTests(TestCase):
         ).exists())
         self.assertEqual(LogEntry.objects.filter(summary__startswith="Cleared:").count(), 1)
 
-    def test_stale_coverage_records_broken_without_polling_again(self):
+    def test_old_settled_coverage_does_not_raise_an_event(self):
         self._only("render", cadence=300)
         calls = []
 
@@ -2188,13 +2148,9 @@ class SchedulerTests(TestCase):
                 connection, now=later, environ={}, registry={"render": SimpleNamespace(poll=poll)},
             ))
         self.assertEqual(len(calls), 1)
-        event = self._open_health("render")
-        self.assertEqual(event.title, "Render is Broken")
-        self.assertEqual(event.raised_at, later)
-        self.assertEqual(event.detail_lines, [
-            f"{render.DEPLOY_DATASET} (stale)",
-            f"{render.SERVICE_DATASET} (stale)",
-        ])
+        self.assertFalse(NotificationEvent.objects.filter(
+            event_type=NotificationEvent.INTEGRATION_HEALTH, subtitle="render", cleared_at__isnull=True,
+        ).exists())
         due, retries, _, _ = self._health_state("render")
         self.assertEqual(due, held)
         self.assertEqual(retries, 0)
@@ -2301,19 +2257,20 @@ class SchedulerTests(TestCase):
         finally:
             holder.close()
 
-        # On the next idle wake, the original retry policy still pulls forward
-        # the silent gap and leaves Square on its cadence.
+        # An idle wake leaves both integrations on their own cadence.
         wake = self.now + timedelta(seconds=60)
         self.assertFalse(cycle(connection, now=wake, environ={}, registry=registry))
         self.assertEqual(self._health_state("square")[:2], (self.now + timedelta(seconds=300), 0))
-        self.assertEqual(self._health_state("render")[:2], (wake + timedelta(seconds=60), 1))
-        self.assertEqual(self._open_health("render").detail_lines, [f"{render.DEPLOY_DATASET} (never staged)"])
+        self.assertEqual(self._health_state("render")[:2], (self.now + timedelta(seconds=300), 0))
+        self.assertFalse(NotificationEvent.objects.filter(
+            event_type=NotificationEvent.INTEGRATION_HEALTH, subtitle="render", cleared_at__isnull=True,
+        ).exists())
 
     def test_an_idle_wake_clears_health_when_the_last_integration_is_disabled(self):
         self._only("render")
 
         def poll(credentials, settings, **kwargs):
-            return Outcome([Record(render.SERVICE_DATASET, "srv", {"updatedAt": "2026-12-15T00:00:00Z", "id": "srv"})])
+            return Outcome([Record(render.SERVICE_DATASET, "poll", state="failed", error_class="HTTP_401")])
 
         registry = {"render": SimpleNamespace(poll=poll)}
         with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
@@ -2338,7 +2295,7 @@ class SchedulerTests(TestCase):
 
         def poll(credentials, settings, **kwargs):
             calls.append(kwargs)
-            return Outcome([Record(render.SERVICE_DATASET, "srv", {"updatedAt": "2026-12-15T00:00:00Z", "id": "srv"})])
+            return Outcome([Record(render.SERVICE_DATASET, "poll", state="failed", error_class="HTTP_401")])
 
         with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
             cycle(connection, now=self.now, environ={}, registry={"render": SimpleNamespace(poll=poll)})
@@ -2357,9 +2314,9 @@ class SchedulerTests(TestCase):
         self.assertEqual(event.cleared_at, self.now)
         self.assertEqual(NotificationEvent.objects.filter(pk=event.pk).count(), 1)
         _, retries, _, _ = self._health_state("render")
-        self.assertEqual(retries, 1)
+        self.assertEqual(retries, 0)
 
-    def test_a_throttle_wait_is_not_shortened_when_coverage_is_partial(self):
+    def test_a_throttle_wait_is_not_shortened_when_a_dataset_did_not_answer(self):
         self._only("render")
 
         def poll(credentials, settings, **kwargs):
@@ -2372,15 +2329,17 @@ class SchedulerTests(TestCase):
             with connection.cursor() as cursor:
                 cursor.execute("""
                     UPDATE collector_state
-                    SET due_at = %s, throttle_streak = 1, cadence_anchor = NULL, partial_retries = 0
+                    SET due_at = %s, backoff_until = %s, throttle_streak = 1, cadence_anchor = NULL, partial_retries = 0
                     WHERE integration_key = 'render'
-                """, [held])
+                """, [held, held])
             cycle(connection, now=self.now + timedelta(seconds=60), environ={}, registry=registry)
         due, retries, streak, _ = self._health_state("render")
         self.assertEqual(due, held)
         self.assertEqual(retries, 0)
         self.assertEqual(streak, 1)
-        self.assertEqual(self._open_health("render").title, "Render is Partial")
+        with patch("apps.commondata.capture_health.utcnow", return_value=self.now + timedelta(seconds=60)):
+            row = next(row for row in list_capture_health() if row["key"] == "render")
+        self.assertIn("Backing off", {badge["value"] for badge in row["badges"]})
 
     def _open_health(self, key):
         return NotificationEvent.objects.get(

@@ -48,14 +48,16 @@ class UpstreamEmptyTests(TestCase):
             """, (now, now))
             self.assertEqual(upstream_empty_sources(["analytics"], now=now), set())
 
-            headers = {"dimensionHeaders": [{"name": "date"}]}
-            total = page("metric_total", {"rows": [{"metricValues": [{"value": "0"}]}]})
-            stage_records(cursor, integration, [page("daily_traffic", headers), total], now)
-
             def badge():
                 row = next(row for row in list_capture_health(include_dataset_coverage=False)
                            if row["key"] == "analytics")
                 return row["badges"][0]["value"]
+
+            self.assertEqual(badge(), "Broken")
+
+            headers = {"dimensionHeaders": [{"name": "date"}]}
+            total = page("metric_total", {"rows": [{"metricValues": [{"value": "0"}]}]})
+            stage_records(cursor, integration, [page("daily_traffic", headers), total], now)
 
             self.assertEqual(badge(), "No data yet upstream")
             self.assertEqual(upstream_empty_sources(["analytics"], now=now + timedelta(days=1)), set())
@@ -1159,7 +1161,7 @@ class DatasetCoverageTests(TestCase):
     def _records(self, datasets):
         return [Record(dataset, "one", {"ok": True, **github_fixture_dates(self.now), "time": int(self.now.timestamp())}) for dataset in datasets]
 
-    def test_home_assistant_optional_absence_is_visible_as_unsupported(self):
+    def test_legacy_home_assistant_optional_absence_is_quiet(self):
         payload = dict.fromkeys(("last_updated", "when", "start"), self.now.isoformat())
         self._stage("homeassistant", [
             Record(dataset, "one", payload) for dataset in homeassistant.DATASETS
@@ -1171,10 +1173,7 @@ class DatasetCoverageTests(TestCase):
         ])
         row = next(row for row in list_capture_health() if row["key"] == "homeassistant")
         self.assertEqual(row["dataset_status"], _badge("api", "API", "Connected", "positive"))
-        self.assertCountEqual(row["dataset_issues"], [
-            "discovery_info (shape: optional endpoint unsupported)",
-            "calendar (shape: optional endpoint unsupported)",
-        ])
+        self.assertEqual(row["dataset_issues"], [])
 
     def test_meta_singleton_diagnostic_is_visible_as_partial_coverage(self):
         payload = {"end_time": self.now.isoformat(), "date_start": self.now.date().isoformat()}
@@ -1195,12 +1194,12 @@ class DatasetCoverageTests(TestCase):
         self.assertEqual(row["dataset_issues"], [])
         self.assertIsNotNone(row["latest_capture_at"])
 
-    def test_classic_unifi_names_client_and_device_when_they_never_stage(self):
+    def test_classic_unifi_is_connected_when_some_datasets_have_no_facts(self):
         expected = unifi_home.expected_datasets({}, {})
         self._stage("unifi_home", self._records(set(expected) - {"client", "device"}))
         row = next(row for row in list_capture_health() if row["key"] == "unifi_home")
-        self.assertEqual(row["dataset_status"], _badge("api", "API", "Partial", "warning"))
-        self.assertEqual(row["dataset_issues"], ["client (never staged)", "device (never staged)"])
+        self.assertEqual(row["dataset_status"], _badge("api", "API", "Connected", "positive"))
+        self.assertEqual(row["dataset_issues"], [])
 
     def test_unifi_alarm_health_tracks_the_latest_read_even_when_it_is_empty(self):
         expected = set(unifi_home.expected_datasets({}, {}))
@@ -1210,7 +1209,7 @@ class DatasetCoverageTests(TestCase):
         def issues():
             return next(row for row in list_capture_health() if row["key"] == "unifi_home")["dataset_issues"]
 
-        self.assertEqual(issues(), ["list_alarm (stale)"])
+        self.assertEqual(issues(), [])
         empty = Record("list_alarm", "default", {"data": []}, empty=True)
         self._stage("unifi_home", [empty], age=20)
         self.assertEqual(issues(), [])
@@ -1278,13 +1277,7 @@ class DatasetCoverageTests(TestCase):
         row = next(row for row in list_capture_health() if row["key"] == "unifi_home")
         self.assertEqual(row["dataset_issues"], ["list_alarm (failed: HTTP_500)"])
 
-    def test_a_fresh_empty_marker_counts_when_it_is_the_only_fresh_observation(self):
-        """A later failure stays latest, and the empty read still keeps the badge off Broken.
-
-        The other datasets are stale, so this marker is the only fresh observation.
-        """
-        expected = set(unifi_home.expected_datasets({}, {}))
-        self._stage("unifi_home", self._records(expected - {"list_alarm"}), age=601)
+    def test_settled_empty_marker_is_evidence_even_with_a_later_failure(self):
         self._stage("unifi_home", [
             Record("list_alarm", "default", {"data": []}, empty=True),
         ], age=30)
@@ -1293,13 +1286,7 @@ class DatasetCoverageTests(TestCase):
         ], age=10)
         row = next(row for row in list_capture_health() if row["key"] == "unifi_home")
         self.assertEqual(row["dataset_status"], _badge("api", "API", "Partial", "warning"))
-        stale = {
-            issue.removesuffix(" (stale)")
-            for issue in row["dataset_issues"]
-            if issue.endswith(" (stale)")
-        }
-        self.assertEqual(stale, expected - {"list_alarm"})
-        self.assertIn("list_alarm (failed: HTTP_500)", row["dataset_issues"])
+        self.assertEqual(row["dataset_issues"], ["list_alarm (failed: HTTP_500)"])
 
     def test_a_fresh_empty_marker_still_counts_when_the_failure_shares_its_timestamp(self):
         """A same-timestamp failure wins the latest state and does not erase empty freshness."""
@@ -1338,8 +1325,8 @@ class DatasetCoverageTests(TestCase):
         def square_row():
             return next(row for row in list_capture_health() if row["key"] == "square")
 
-        self.assertEqual(square_row()["dataset_status"], _badge("api", "API", "Partial", "warning"))
-        self.assertEqual(square_row()["dataset_issues"], [f"{dataset} (never staged)" for dataset in silent])
+        self.assertEqual(square_row()["dataset_status"], _badge("api", "API", "Connected", "positive"))
+        self.assertEqual(square_row()["dataset_issues"], [])
         self._stage("square", [
             Record(dataset, "poll", {"data": []}, empty=True) for dataset in silent
         ], domain="finance")
@@ -1397,12 +1384,11 @@ class DatasetCoverageTests(TestCase):
         self.assertEqual(row["dataset_status"], _badge("api", "API", "Partial", "warning"))
         self.assertEqual(row["dataset_issues"], ["repository (failed: HTTP_403)"])
 
-    def test_only_expired_observations_and_attempt_markers_are_broken(self):
-        self._stage("github", self._records(github.DATASETS), age=601)
+    def test_attempt_markers_without_settled_data_are_broken(self):
         self._stage("github", self._records(["_attempt"]))
         row = _github()
         self.assertEqual(row["dataset_status"], _badge("api", "API", "Broken", "negative"))
-        self.assertIn("repository (stale)", row["dataset_issues"])
+        self.assertEqual(row["dataset_issues"], [])
 
     def test_poll_failure_is_broken_even_with_fresh_data(self):
         self._stage("github", self._records(github.DATASETS), age=60)
@@ -1411,20 +1397,7 @@ class DatasetCoverageTests(TestCase):
             cursor.execute("INSERT INTO collector_state (integration_key, consecutive_failures) VALUES ('github', 1)")
         self.assertEqual(_github()["dataset_status"], _badge("api", "API", "Broken", "negative"))
 
-    def test_tuned_cadence_has_an_exact_two_interval_freshness_window(self):
-        self._stage("github", self._records(github.DATASETS))
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                UPDATE collector_integration
-                SET cadence_mode = 'manual', cadence_seconds = 1200
-                WHERE integration_key = 'github'
-            """)
-        with patch("apps.commondata.capture_health.utcnow", return_value=self.now + timedelta(seconds=2400)):
-            self.assertEqual(_github()["dataset_status"]["value"], "Connected")
-        with patch("apps.commondata.capture_health.utcnow", return_value=self.now + timedelta(seconds=2401)):
-            self.assertEqual(_github()["dataset_status"]["value"], "Broken")
-
-    def test_health_uses_the_keeper_interval_after_a_missed_beat(self):
+    def test_a_missed_beat_keeps_staged_api_evidence(self):
         start = snap_down(self.now, 300)
         missed = start + timedelta(seconds=300)
         following = start + timedelta(seconds=600)
@@ -1452,14 +1425,14 @@ class DatasetCoverageTests(TestCase):
             ):
                 self.assertEqual(_github()["dataset_status"]["value"], "Connected")
         with patch("apps.commondata.capture_health.utcnow", return_value=start + timedelta(seconds=661)):
-            self.assertEqual(_github()["dataset_status"]["value"], "Broken")
+            self.assertEqual(_github()["dataset_status"]["value"], "Connected")
 
-    def test_a_healthy_poll_stays_connected_across_the_minute_wake_and_breaks_when_a_cycle_is_missed(self):
+    def test_a_healthy_poll_stays_connected_across_the_minute_wake(self):
         """GitHub's first wake is 12:00:00, on the beat, and stages at 12:00:01.
 
         The 12:04:00 wake sleeps and invokes the 12:05:00 boundary. Staging follows
         that invocation by one second. A 12:06:02 wake does not start the next poll:
-        that boundary is 12:10:00. The last fact expires just after two cadences. ``staged_at`` is the database
+        that boundary is 12:10:00. ``staged_at`` is the database
         insert clock, which this test's dispatch clock is not.
         """
         start = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
@@ -1523,8 +1496,6 @@ class DatasetCoverageTests(TestCase):
             self.assertEqual(row["dataset_issues"], list(issues))
 
         connected = _badge("api", "API", "Connected", "positive")
-        broken = _badge("api", "API", "Broken", "negative")
-        stale = [f"{dataset} (stale)" for dataset in sorted(github.DATASETS)]
         with patch("apps.commondata.capture_health.utcnow", lambda: clock["now"]):
             dispatch_at(start)
             expect(start + completion, connected)
@@ -1548,7 +1519,7 @@ class DatasetCoverageTests(TestCase):
             second_staged = boundary + completion
             held = second_staged + timedelta(seconds=2 * cadence)
             expect(held, connected)
-            expect(held + timedelta(seconds=1), broken, stale)
+            expect(held + timedelta(seconds=1), connected)
 
 
 QUICKBOOKS_SCOPE = {"account": "1234"}

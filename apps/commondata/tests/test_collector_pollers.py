@@ -324,8 +324,7 @@ class HomeAssistantTests(SimpleTestCase):
         self.assertEqual([record.payload for record in outcome.records if record.dataset == "history"], states)
         logbook = [record for record in outcome.records if record.dataset == "logbook"]
         self.assertEqual(len({record.source_record for record in logbook}), 2)
-        unavailable = next(record for record in outcome.records if record.dataset == "discovery_info")
-        self.assertEqual((unavailable.state, unavailable.error_class), ("failed", "HTTP_404"))
+        self.assertNotIn("discovery_info", {record.dataset for record in outcome.records})
         self.assertEqual(outcome.complete_datasets, set(homeassistant.DATASETS) - {"discovery_info"})
 
     def test_calendar_list_absence_and_calendar_failures(self):
@@ -351,6 +350,11 @@ class HomeAssistantTests(SimpleTestCase):
                 self.assertEqual(outcome.failed, expected_error is not None)
                 self.assertEqual(outcome.error_class, expected_error)
                 records = {record.dataset: record for record in outcome.records}
+                if list_status == 404:
+                    self.assertNotIn("calendar", records)
+                    self.assertNotIn("calendar_event", records)
+                    self.assertNotIn("calendar", outcome.complete_datasets)
+                    continue
                 calendar = records["calendar"]
                 if list_status != 200:
                     self.assertEqual((calendar.source_record, calendar.error_class),
@@ -952,7 +956,7 @@ class PlaidTests(SimpleTestCase):
             }, {"PLAID_ENVIRONMENT": "development"}, handler)
         self.assertEqual(raised.exception.error_class, "refused_environment")
 
-    def test_a_product_refusal_is_a_failed_row_and_the_sync_still_stages(self):
+    def test_a_product_non_response_stages_nothing_and_the_sync_still_stages(self):
         for balance_error, run_error in (
             ("PRODUCT_NOT_READY", None),
             ("ITEM_LOGIN_REQUIRED", "ITEM_LOGIN_REQUIRED"),
@@ -969,7 +973,7 @@ class PlaidTests(SimpleTestCase):
                     "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret", "PLAID_ACCESS_TOKEN": "access",
                 }, {"PLAID_ENVIRONMENT": "sandbox"}, handler)
                 failed = {(record.dataset, record.error_class) for record in outcome.records if record.state == "failed"}
-                self.assertEqual(failed, {("balance", balance_error), ("liability", "PRODUCT_NOT_READY")})
+                self.assertEqual(failed, {("balance", balance_error)} if run_error else set())
                 self.assertTrue(any(
                     record.dataset == "transaction" and record.source_record == "tx-foreign"
                     for record in outcome.records
@@ -981,16 +985,18 @@ class PlaidTests(SimpleTestCase):
                 self.assertEqual(outcome.error_class, run_error)
 
     def test_a_balance_throttle_fails_the_poll(self):
-        def handler(method, url, kwargs):
-            if url.endswith("/accounts/balance/get"):
-                return 429, {"error_code": "RATE_LIMIT_EXCEEDED"}, {"headers": {"Retry-After": "9"}}
-            return _plaid_surface(url, kwargs, host="https://sandbox.plaid.com")
+        for status, code in ((429, "RATE_LIMIT_EXCEEDED"), (400, "PRODUCT_NOT_READY")):
+            with self.subTest(status=status):
+                def handler(method, url, kwargs):
+                    if url.endswith("/accounts/balance/get"):
+                        return status, {"error_code": code}, {"headers": {"Retry-After": "9"}}
+                    return _plaid_surface(url, kwargs, host="https://sandbox.plaid.com")
 
-        with self.assertRaises(PollError) as raised:
-            run(plaid.poll, {
-                "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret", "PLAID_ACCESS_TOKEN": "access",
-            }, {"PLAID_ENVIRONMENT": "sandbox"}, handler)
-        self.assertEqual(raised.exception.retry_after, 9)
+                with self.assertRaises(PollError) as raised:
+                    run(plaid.poll, {
+                        "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret", "PLAID_ACCESS_TOKEN": "access",
+                    }, {"PLAID_ENVIRONMENT": "sandbox"}, handler)
+                self.assertEqual(raised.exception.retry_after, 9)
 
     def _assert_read_surface(self, credit, mortgage, apr, balance):
         """The staged payloads project through the registered Plaid read catalog."""
@@ -2954,6 +2960,34 @@ class PorkbunTests(SimpleTestCase):
                 self.assertEqual(nameservers, {"a.test": "failed", "b.test": "failed" if second_status == 500 else "settled"})
                 self.assertEqual(outcome.failed, second_status == 500)
                 self.assertEqual(outcome.error_class, "HTTP_500" if second_status == 500 else None)
+
+    def test_ssl_bare_forbidden_is_reasked_and_retry_after_is_honored(self):
+        responses = iter([
+            (403, {}, None),
+            (200, {"status": "SUCCESS", "publickey": "public"}, None),
+            (403, {"code": "INVALID_API_KEY"}, None),
+            (403, {}, {"headers": {"Retry-After": "90"}}),
+        ])
+
+        def handler(method, url, kwargs):
+            if url.endswith("/domain/listAll"):
+                return 200, {"status": "SUCCESS", "domains": [{"domain": "a.test", "notLocal": 1}]}, None
+            if url.endswith("/ssl/retrieve/a.test"):
+                return next(responses)
+            return 200, {"status": "SUCCESS"}, None
+
+        credentials = {"PORKBUN_API_KEY": "key", "PORKBUN_SECRET_API_KEY": "secret"}
+        quiet, _ = run(porkbun.poll, credentials, {}, handler)
+        self.assertFalse(quiet.failed)
+        self.assertNotIn("ssl_bundle", {record.dataset for record in quiet.records})
+        recovered, _ = run(porkbun.poll, credentials, {}, handler)
+        self.assertIn("ssl_bundle", {record.dataset for record in recovered.records})
+        failed, _ = run(porkbun.poll, credentials, {}, handler)
+        self.assertTrue(failed.failed)
+        self.assertEqual(failed.error_class, "HTTP_403")
+        with self.assertRaises(PollError) as raised:
+            run(porkbun.poll, credentials, {}, handler)
+        self.assertEqual(raised.exception.retry_after, 90)
 
     def test_wide_poll_keeps_labels_zones_and_per_domain_reads(self):
         responses = {

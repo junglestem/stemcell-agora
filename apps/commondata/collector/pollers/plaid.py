@@ -156,17 +156,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         records.extend(item_records)
         completed.append(item_complete)
     error = failures[-1].error_class if failures else next(
-        (
-            record.error_class for record in records
-            if record.state == "failed"
-            and not (
-                record.dataset in (BALANCE_DATASET, LIABILITY_DATASET)
-                and record.error_class in OPTIONAL_PRODUCT_REFUSALS
-            )
-            # Liabilities requires separate product access.
-            and not (record.dataset == LIABILITY_DATASET and record.error_class == "INVALID_PRODUCT")
-        ),
-        None,
+        (record.error_class for record in records if record.state == "failed"), None,
     )
     if failures:
         return Outcome(records, failed=True, error_class=error)
@@ -285,7 +275,8 @@ def _stage_balance(records, http, host, headers, token, scope):
         found = _balance_records(page, scope)
     except PollError as exc:
         propagate_throttle(exc)
-        records.append(Record(BALANCE_DATASET, "poll", state="failed", error_class=exc.error_class, scope=scope))
+        if exc.error_class not in OPTIONAL_PRODUCT_REFUSALS:
+            records.append(Record(BALANCE_DATASET, "poll", state="failed", error_class=exc.error_class, scope=scope))
         return False
     records.extend(found)
     return True
@@ -309,7 +300,8 @@ def _stage_liabilities(records, http, host, headers, token, scope):
         found = _liability_records(page, scope)
     except PollError as exc:
         propagate_throttle(exc)
-        records.append(Record(LIABILITY_DATASET, "poll", state="failed", error_class=exc.error_class, scope=scope))
+        if exc.error_class not in OPTIONAL_PRODUCT_REFUSALS | {"INVALID_PRODUCT"}:
+            records.append(Record(LIABILITY_DATASET, "poll", state="failed", error_class=exc.error_class, scope=scope))
         return False
     records.extend(found)
     return True

@@ -46,7 +46,7 @@ DATASETS = frozenset((
     *INSIGHT_DATASETS, "insight_failure", "page_profile", "ad_account_profile", "instagram_profile",
 ))
 FAILURE_MARKERS = dict.fromkeys(INSIGHT_DATASETS, "insight_failure")
-METRIC_REFUSALS = {"meta_invalid_metric", "meta_story_viewer_threshold", "meta_metric_refused"}
+METRIC_NON_RESPONSES = {"meta_invalid_metric", "meta_story_viewer_threshold"}
 THROTTLES = {4, 17, 32, 613, 80000, 80001, 80002, 80003, 80004, 80005}
 
 
@@ -91,16 +91,19 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http):
                 pending[:1] = [{**split_task, "params": {**task["params"], "metric": metric}}
                                for metric in metrics]
                 continue
-            if exc.error_class not in METRIC_REFUSALS and not task.get("isolated_metric"):
-                error = exc.error_class
-            account = task.get("account")
-            params = task["params"]
-            identity = ":".join(str(params.get(name, "")) for name in ("level", "metric", "since"))
-            records.append(Record("insight_failure", f"{task['path']}:{identity}", state="failed", error_class=exc.error_class,
-                                  scope={"account": account} if account else {}))
             pending.pop(0)
-            if task.get("isolated_metric"):
-                split_error = exc.error_class
+            if exc.error_class not in METRIC_NON_RESPONSES:
+                if exc.error_class != "meta_metric_refused" and not task.get("isolated_metric"):
+                    error = exc.error_class
+                account = task.get("account")
+                params = task["params"]
+                identity = ":".join(str(params.get(name, "")) for name in ("level", "metric", "since"))
+                records.append(Record(
+                    "insight_failure", f"{task['path']}:{identity}", state="failed", error_class=exc.error_class,
+                    scope={"account": account} if account else {},
+                ))
+                if task.get("isolated_metric"):
+                    split_error = exc.error_class
         else:
             records.extend(batch)
             pending[:1] = children
@@ -120,6 +123,7 @@ def _read(http, token, path, params):
                             headers={"Authorization": f"Bearer {token}"}, allow_redirects=False)
 
     if response.status_code != 200:
+        http_error = status_error(response)
         try:
             body = response.json()
         except PollError:
@@ -128,6 +132,8 @@ def _read(http, token, path, params):
         code = error.get("code") if isinstance(error, dict) else None
         if code in THROTTLES:
             raise PollError("meta_throttled", retry_after=300)
+        if http_error.retry_after is not None:
+            raise http_error
         if "metric" in params:
             if code in (100, 3001):
                 raise PollError("meta_invalid_metric")
@@ -139,7 +145,7 @@ def _read(http, token, path, params):
                 raise PollError("meta_metric_refused")
             if response.status_code == 500 and not error and "," in params["metric"]:
                 raise _BareBatchServerError("HTTP_500")
-        raise status_error(response)
+        raise http_error
     body = response.json()
     if not isinstance(body, dict):
         raise PollError("invalid_response")

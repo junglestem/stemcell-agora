@@ -152,8 +152,7 @@ class MetaCollectorTests(TestCase):
             "since": int((now - timedelta(days=30)).timestamp()), "until": int(now.timestamp()) - 1,
         }])
         failures = [r for r in records if r.dataset == "insight_failure"]
-        self.assertEqual([(r.error_class, r.scope) for r in failures],
-                         [("meta_story_viewer_threshold", {"account": "333"})])
+        self.assertEqual(failures, [])
         self.assertEqual({r.scope["account"] for r in records if r.dataset == "page_insight"}, {"111", "222"})
         self.assertEqual({r.payload["level"] for r in records if r.dataset == "ads_insight"},
                          {"campaign", "adset", "ad"})
@@ -182,7 +181,7 @@ class MetaCollectorTests(TestCase):
             self.assertEqual(dict(cursor.fetchall()), {
                 "page_insight": ["111", "222"], "ads_insight": ["444"], "ads_conversion": ["444"],
                 "instagram_account_insight": ["333"], "instagram_media_insight": ["333"],
-                "insight_failure": [None], "page_profile": [None], "instagram_profile": [None],
+                "page_profile": [None], "instagram_profile": [None],
                 "ad_account_profile": ["444"],
             })
             stage_records(cursor, integration, profiles, now + timedelta(minutes=5))
@@ -224,8 +223,7 @@ class MetaCollectorTests(TestCase):
         self.assertFalse(outcome.failed)
         self.assertIsNone(outcome.error_class)
         self.assertEqual(metrics, ["reach,follower_count", "reach", "follower_count"])
-        self.assertEqual([(r.dataset, r.error_class, r.scope) for r in outcome.records],
-                         [("insight_failure", "meta_invalid_metric", {"account": "333"})])
+        self.assertEqual(outcome.records, [])
 
     def test_bare_batch_500_settles_successful_metrics_and_isolates_failures(self):
         now = datetime(2027, 1, 1, tzinfo=UTC)

@@ -32,8 +32,7 @@ CAPTURE_HEALTH_NOTE = (
     "retention, does not change that reading. It changes when a later settled run inserts data. "
     "No data yet upstream means recent GA4 report pages staged successfully without data rows. "
     "API status, consecutive failures, and last success come from the collector. "
-    "Partial retry is the early poll after a settled run staged only part of the configured "
-    "datasets. It stops at its bound. A 429 wait is a different clock. "
+    "A source backoff delays the next poll. "
     "The rate limit line is the last poll's RateLimit-Limit, RateLimit-Remaining, and RateLimit-Reset."
 )
 # The reading of capture_totals. Integration health does not render this banner.
@@ -41,7 +40,7 @@ CAPTURE_TOTALS_NOTE = (
     "Totals from the latest staged snapshot. Staged-read latency is the latest sample, not a sum. "
     "Staging nothing counts enabled integrations in that state. Consecutive failures are a sum. "
     "Last success is the latest time. Ditto counts measure stored markers. "
-    "Partial retries counts integrations the collector is re-polling early after partial coverage. "
+    "Partial retries counts legacy retry marks until the next poll settles. "
     "Compression is N:1, snapshots stored to the every-beat baseline. "
     "The baseline adds the Dittos retention kept and the beats cadence stood off. "
     "Both observation counts are the rows retention kept. A current pointer inside that set counts. "
@@ -52,6 +51,16 @@ _KEY = re.compile(r"[a-z][a-z0-9_]{0,63}")
 REFRESH_LOCK = 0x4361707475726553
 
 _KEPT = retained_observation_sql()
+
+# Only settled endpoint facts prove that the source supplied data or an envelope.
+_HAS_SETTLED_DATA = """
+    EXISTS (
+        SELECT FROM public.facts_endpoint AS e
+        WHERE e.integration_key = i.integration_key
+          AND e.org_node_id = i.org_node_id AND e.rbac_domain = i.rbac_domain
+          AND e.dataset <> '_attempt' AND e.latest_settled_fact_id IS NOT NULL
+    )
+"""
 
 # Keep the fact scan on the narrow covering index and reuse its result for
 # history, compression counts, and the snapshot span used by credits.
@@ -251,7 +260,7 @@ def list_capture_health(*, include_dataset_coverage=True):
     if alias not in connections:
         return []
     with connections[alias].cursor() as cursor:
-        cursor.execute("""
+        cursor.execute(f"""
             SELECT i.integration_key, i.enabled,
                    s.measured_at, s.captures, s.changes, s.records, s.history_rows,
                    s.staged_observations,
@@ -263,7 +272,7 @@ def list_capture_health(*, include_dataset_coverage=True):
                    i.cadence_seconds, i.cadence_mode, i.aligned_beat_seconds,
                    COALESCE(state.throttle_streak > 0 OR state.paced_continuation, false), state.due_at,
                    s.full_writes, s.stored_dittos, COALESCE(s.skipped_full_writes, 0),
-                   state.backoff_until
+                   state.backoff_until, {_HAS_SETTLED_DATA}
             FROM public.collector_integration AS i
             LEFT JOIN public.collector_capture_stat AS s ON s.integration_key = i.integration_key
             LEFT JOIN public.collector_state AS state ON state.integration_key = i.integration_key
@@ -306,46 +315,29 @@ def staged_dataset_names():
 
 
 def dataset_health(cursor, keys, *, now=None):
-    """Read staging coverage for dataset diagnostics and collector retries.
-
-    Facts from one staging transaction share a staging time. A failed record in
-    that transaction makes the dataset's latest cycle failed even if other records
-    in that cycle succeeded. Staging time also covers backdated source observations.
-
-    A dataset stays fresh for twice its configured cadence. Auto uses the
-    system heartbeat. Manual uses the saved seconds.
-
-    A QuickBooks slice does not revisit datasets it already read. While the
-    stored cursor still owes pages, or has just finished a sweep that resumed,
-    and the latest slice succeeded inside that same window, those datasets stay
-    covered. A failed dataset, one that has never staged, and a continuation
-    that itself falls outside the window still surface.
-    """
+    """Read staged API evidence. Missing datasets do not signal a fault."""
     from apps.commondata.collector.pollers import REGISTRY
 
     if not keys:
         return {}
-    cursor.execute("""
+    cursor.execute(f"""
         SELECT i.integration_key, i.settings, i.credential_env, i.cadence_seconds, i.cadence_mode,
                i.aligned_beat_seconds,
                ARRAY(SELECT name FROM public.collector_credential WHERE integration_key = i.integration_key),
-               s.resolved_credential_names, COALESCE(s.consecutive_failures, 0),
-               s.cursor, s.last_success_at
+               s.resolved_credential_names, COALESCE(s.consecutive_failures, 0), {_HAS_SETTLED_DATA}
         FROM public.collector_integration AS i
         LEFT JOIN public.collector_state AS s ON s.integration_key = i.integration_key
         WHERE i.enabled AND i.integration_key = ANY(%s)
     """, (list(keys),))
     configurations = cursor.fetchall()
     beat = read_beat(cursor)
-    now = now or utcnow()
     expected = {}
     failure_markers = {}
     empty_markers = {}
     shape_readers = {}
     requested = []
     cadences = {}
-    holds = {}
-    for key, document, declared, cadence, mode, aligned, stored, resolved, failures, state_cursor, last_success in configurations:
+    for key, document, declared, cadence, mode, aligned, stored, resolved, _, _ in configurations:
         poller = REGISTRY.get(key)
         catalog = getattr(poller, "expected_datasets", None)
         markers = getattr(poller, "FAILURE_MARKERS", {})
@@ -367,29 +359,17 @@ def dataset_health(cursor, keys, *, now=None):
         shape_readers[key] = getattr(poller, "shape_observation", None)
         seconds = effective_cadence(mode, cadence, aligned, beat)
         cadences[key] = seconds
-        holds[key] = _continuation_hold(poller, failures, last_success, state_cursor, now, seconds)
-        cutoff = now - timedelta(seconds=2 * seconds)
         reads = {*expected[key], *failure_markers[key].values(), *empty_markers[key].values(), "_attempt"}
-        requested.extend((key, dataset, cutoff) for dataset in reads)
+        requested.extend((key, dataset) for dataset in reads)
     if not requested:
         return {}
-    keys, datasets, cutoffs = zip(*requested)
+    keys, datasets = zip(*requested)
     cursor.execute("""
         SELECT wanted.integration_key, wanted.dataset, e.latest_settled_fact_id IS NOT NULL,
                latest.staged_at, latest.state, latest.error_class,
-               -- Probe only the requested endpoint. EXISTS can be planned as a
-               -- hashed scan across integrations.
-               COALESCE((
-                   SELECT true FROM public.facts_fact AS f
-                   WHERE e.id IS NOT NULL AND f.endpoint_id = e.id
-                     AND f.staged_at >= wanted.cutoff AND f.state = 'settled'
-                   LIMIT 1
-               ), false),
                latest.payload #>> '{shape,kind}',
-               latest.payload #>> '{shape,fault}',
-               wanted.cutoff
-        FROM unnest(%s::text[], %s::text[], %s::timestamptz[])
-            AS wanted(integration_key, dataset, cutoff)
+               latest.payload #>> '{shape,fault}'
+        FROM unnest(%s::text[], %s::text[]) AS wanted(integration_key, dataset)
         JOIN public.collector_integration AS i ON i.integration_key = wanted.integration_key
         LEFT JOIN public.facts_endpoint AS e ON e.integration_key = i.integration_key
             AND e.dataset = wanted.dataset AND e.org_node_id = i.org_node_id AND e.rbac_domain = i.rbac_domain
@@ -405,115 +385,60 @@ def dataset_health(cursor, keys, *, now=None):
             ORDER BY staged_at DESC, state ASC
             LIMIT 1
         ) AS latest ON true
-    """, (list(keys), list(datasets), list(cutoffs)))
+    """, (list(keys), list(datasets)))
     facts = {
-        (key, dataset): (ever, latest, state, fresh, error_class, shape_kind, shape_fault, cutoff)
-        for key, dataset, ever, latest, state, error_class, fresh, shape_kind, shape_fault, cutoff
-        in cursor.fetchall()
+        (key, dataset): (ever, latest, state, error_class, shape_kind, shape_fault)
+        for key, dataset, ever, latest, state, error_class, shape_kind, shape_fault in cursor.fetchall()
     }
     return {
         key: (*_dataset_status(
-            key, expected[key], facts, failures, failure_markers[key], empty_markers[key],
-            shape_readers[key], holds[key], getattr(REGISTRY.get(key), "OPTIONAL_DATASETS", ()),
+            key, expected[key], facts, failures, answered, failure_markers[key], empty_markers[key],
+            shape_readers[key], getattr(REGISTRY.get(key), "OPTIONAL_DATASETS", ()),
         ), cadences[key])
-        for key, _, _, _, _, _, _, _, failures, _cursor, _success in configurations
+        for key, _, _, _, _, _, _, _, failures, answered in configurations
     }
 
 
-def _continuation_hold(poller, failures, last_success, state_cursor, now, seconds):
-    """Whether a sliced sweep still covers datasets it has not revisited.
-
-    The poller names the cursor that is one sweep. The slice has to have
-    succeeded inside the same two-cadence window, and the row cannot be on a
-    failure streak. The dataset's own failed fact is judged separately.
-    """
-    if not poller or failures or last_success is None:
-        return False
-    covers = getattr(poller, "continuation_covers_aged_datasets", None)
-    if covers is None:
-        return False
-    if last_success < now - timedelta(seconds=2 * seconds):
-        return False
-    document = json.loads(state_cursor) if isinstance(state_cursor, str) else state_cursor
-    return bool(covers(document))
-
-
-def _dataset_status(key, datasets, facts, failures, markers, empty_markers, shape_reader, hold_aged=False, optional=()):
+def _dataset_status(key, datasets, facts, failures, answered, markers, empty_markers, shape_reader, optional=()):
     issues = []
     # Shape notes are dataset_issues. They are not failures, so they do not
     # choose Partial or Broken. A stored fault whose text is the API's "no
     # such data" evidence is shape even when that fact is still the latest
     # row, which is how a failure from before the empty marker can pin a badge.
     problem = False
-    fresh_count = 0
     latest_data = None
     for dataset in datasets:
-        if key == "homeassistant" and dataset == "calendar_event":
-            _, _, calendar_state, _, calendar_error, _, _, _ = facts[key, "calendar"]
-            if calendar_state == "failed" and calendar_error == "HTTP_404":
-                # An unsupported calendar list prevents event reads.
-                continue
-        ever, latest, state, fresh, error_class, shape_kind, shape_fault, cutoff = facts[key, dataset]
+        ever, latest, state, error_class, shape_kind, shape_fault = facts[key, dataset]
         if dataset in markers:
-            (
-                _, marked_at, marker_state, _, marker_error, marker_kind, marker_fault, _,
-            ) = facts[key, markers[dataset]]
+            _, marked_at, marker_state, marker_error, marker_kind, marker_fault = facts[key, markers[dataset]]
             if marker_state == "failed" and (latest is None or marked_at >= latest):
                 latest, state, error_class = marked_at, marker_state, marker_error
                 shape_kind, shape_fault = marker_kind, marker_fault
         if dataset in empty_markers:
-            (
-                empty_ever, empty_at, empty_state, empty_fresh, empty_error,
-                empty_kind, empty_fault, _,
-            ) = facts[key, empty_markers[dataset]]
-            # History and freshness combine across the dataset and its empty
-            # marker. Latest-state selection stays separate: a shared staging
-            # timestamp, or a later failure, keeps the failure visible.
+            empty_ever, empty_at, empty_state, empty_error, empty_kind, empty_fault = facts[key, empty_markers[dataset]]
             ever = ever or empty_ever
-            fresh = fresh or empty_fresh
             if empty_state == "settled" and (latest is None or empty_at > latest):
                 latest, state, error_class = empty_at, empty_state, empty_error
                 shape_kind, shape_fault = empty_kind, empty_fault
-        evidence = None
-        if dataset in optional and error_class == "HTTP_404":
-            evidence = "optional endpoint unsupported"
-        elif shape_reader is not None:
-            evidence = shape_reader(error_class, shape_kind, shape_fault)
-        if evidence is not None:
-            # A pre-fix failure is state=failed, so the settled freshness probe
-            # misses it. Its own staged_at is still the response's time.
-            recent = latest is not None and cutoff is not None and latest >= cutoff
-            if fresh or recent or (hold_aged and latest is not None):
-                fresh_count += 1
-            if latest is not None and (latest_data is None or latest > latest_data):
-                latest_data = latest
-            issues.append(_shape_issue(dataset, evidence))
-            continue
-        fresh_count += fresh
         if latest is not None and (latest_data is None or latest > latest_data):
             latest_data = latest
-        if state == "failed":
+        # Old Home Assistant facts carry the 404s the collector now drops.
+        if dataset in optional and error_class == "HTTP_404":
+            continue
+        evidence = shape_reader(error_class, shape_kind, shape_fault) if shape_reader else None
+        if evidence is not None:
+            issues.append(_shape_issue(dataset, evidence))
+        elif state == "failed":
             issues.append(_failed_issue(dataset, ever, error_class))
             problem = True
-        elif not ever:
-            issues.append(f"{dataset} (never staged)")
-            problem = True
-        elif not fresh:
-            if hold_aged:
-                fresh_count += 1
-            else:
-                issues.append(f"{dataset} (stale)")
-                problem = True
-    _, attempt, _, _, _, _, _, _ = facts[key, "_attempt"]
+    _, attempt, _, _, _, _ = facts[key, "_attempt"]
     unreachable = failures > 0 and attempt is not None and (latest_data is None or attempt >= latest_data)
-    if unreachable or not fresh_count:
+    if unreachable or not answered:
         verdict = _badge("api", "API", API_BROKEN, "negative")
     elif problem:
         verdict = _badge("api", "API", API_PARTIAL, "warning")
     else:
         verdict = _badge("api", "API", API_CONNECTED, "positive")
-    # ``latest_data`` is the newest staged_at this freshness pass already compared
-    # to the cadence window. Callers report it; they do not compute another one.
     return verdict, issues, latest_data
 
 
@@ -573,7 +498,7 @@ def _present(row, names, coverage, beat, upstream_empty=False):
      latency_ms, latency_at, dittos, volatile,
      has_state, failures, last_success, error_class, partial_retries, rate_limit, document,
      cadence_seconds, cadence_mode, aligned_beat, _server_wait, _due_at,
-     full_writes, stored_dittos, skipped_full_writes, backoff_until) = row
+     full_writes, stored_dittos, skipped_full_writes, backoff_until, has_staged) = row
     measured = measured_at is not None
     has_state = bool(has_state)
     enabled = bool(enabled)
@@ -615,7 +540,10 @@ def _present(row, names, coverage, beat, upstream_empty=False):
         "compression_baseline": baseline,
         "compression_actual": actual,
         "badges": _status_badges(
-            collector_api_badge(enabled, failures, last_success, backing_off=waiting, upstream_empty=upstream_empty)
+            collector_api_badge(
+                enabled, failures, last_success, backing_off=waiting,
+                upstream_empty=upstream_empty, has_staged=has_staged,
+            )
             if enabled else None,
             _compression_badge(compression),
             beat_badge(cadence_mode, seconds),
@@ -827,11 +755,11 @@ def backing_off(moment, now=None):
     return moment > now
 
 
-def collector_api_badge(enabled, failures, last_success, backing_off=False, *, upstream_empty=False):
+def collector_api_badge(enabled, failures, last_success, backing_off=False, *, upstream_empty=False, has_staged=True):
     """Present poll health, including verified upstream emptiness after settlement."""
     if enabled and backing_off:
         return _badge("api", "API", API_BACKING_OFF, "warning")
-    if enabled and failures:
+    if enabled and (failures or (last_success is not None and not has_staged)):
         return _badge("api", "API", API_BROKEN, "negative")
     if enabled and upstream_empty:
         return UPSTREAM_EMPTY_BADGE

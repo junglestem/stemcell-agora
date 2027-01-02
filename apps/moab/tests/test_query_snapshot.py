@@ -230,7 +230,8 @@ class QuerySnapshotTests(TestCase):
                     'amount = Column("amount", "Amount")'
                 ),
             }
-            return self._post(body, reply, clock=clock, calls=calls)
+            with patch.object(staged, "utcnow", return_value=clock):
+                return self._post(body, reply, clock=clock, calls=calls)
 
         trailing, calls = finances("Show finances", "2026-11-01", "2026-12-31")
         year, _ = finances(

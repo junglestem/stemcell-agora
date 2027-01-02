@@ -3516,6 +3516,53 @@ class WebsitesTests(SimpleTestCase):
                 self.assertEqual(records["verdict"].payload["state"], expected)
                 self.assertEqual(records["verdict"].payload["failing_level"], failing_level)
 
+    def test_shared_connect_timeouts_only_classify_with_a_healthy_other_address(self):
+        hosts = ("first.example", "second.example", "control.example")
+        sites = tuple((host, host, f"https://{host}") for host in hosts)
+        for scenario, expected in (
+            ("shared timeout", "egress_blocked"),
+            ("no healthy control", "unknown"),
+            ("peer answers", "unknown"),
+            ("peer recovers", "unknown"),
+            ("short timeout", "unknown"),
+        ):
+            with self.subTest(scenario=scenario):
+                clock = [0]
+                connections = []
+
+                def resolve(host, *args, **kwargs):
+                    address = "192.0.2.2" if host == hosts[2] else "192.0.2.1"
+                    return [(2, 1, 6, "", (address, 443))]
+
+                def open_host(host):
+                    connections.append(host)
+                    if (
+                        (host == hosts[2] and scenario != "no healthy control")
+                        or (host == hosts[1] and scenario == "peer answers")
+                        or (host == hosts[1] and scenario == "peer recovers" and connections.count(host) == 2)
+                    ):
+                        return _Conn(_Page(), self._cert())
+                    clock[0] += 1 if scenario == "short timeout" else websites.CONNECT_TIMEOUT
+                    raise TimeoutError("timed out")
+
+                with (
+                    patch.object(websites, "SITES", sites),
+                    patch.object(websites.socket, "getaddrinfo", side_effect=resolve),
+                    patch.object(websites, "_open", side_effect=open_host),
+                    patch.object(websites.time, "monotonic", side_effect=lambda: clock[0]),
+                ):
+                    outcome, _ = run(websites.poll, {}, {}, lambda *args: None)
+                records = {(record.source_record, record.dataset): record.payload for record in outcome.records}
+                verdict = records[hosts[0], "verdict"]
+                self.assertEqual(verdict["state"], expected)
+                self.assertEqual(verdict["initial_attempt"]["state"], "unknown")
+                self.assertEqual(verdict["levels"]["http"], "unknown")
+                self.assertEqual(records[hosts[0], "http"]["state"], "unknown")
+                if expected == "egress_blocked":
+                    self.assertIn("192.0.2.1", verdict["detail"])
+                    self.assertEqual(records[hosts[1], "verdict"]["state"], expected)
+                    self.assertEqual(records[hosts[2], "verdict"]["state"], "up")
+
     def test_a_reset_after_the_handshake_is_down_at_http_and_the_certificate_stands(self):
         page = _Page(fail="response")
         page.fail_error = ConnectionResetError("reset")

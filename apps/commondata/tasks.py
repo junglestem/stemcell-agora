@@ -37,26 +37,27 @@ def build_migrations():
 @periodic_task(crontab(minute="*"))
 def dispatch_due_polls():
     connection = connections["agora_collector"]
+    lock_connection = connection.copy()
     try:
-        # Match migrate_agora's exclusive lock while allowing dispatch to
-        # commit its own transactions.
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT pg_try_advisory_lock_shared(118, 1)")
+        lock_connection.ensure_connection()
+        # A transaction pool pins one backend until this transaction ends.
+        # Keep it separate so dispatch can commit its own work during the tick.
+        with lock_connection.connection.transaction(), lock_connection.cursor() as cursor:
+            cursor.execute("SELECT pg_try_advisory_xact_lock_shared(118, 1)")
             if not cursor.fetchone()[0]:
                 LOGGER.info("collector wake deferred while database maintenance holds the migration lock")
                 return
-            try:
-                if MigrationRecorder(connection).applied_migrations().keys() != build_migrations():
-                    LOGGER.info("collector wake deferred until the worker build matches applied migrations")
-                    return
-                dispatch_due(
-                    connection, now=datetime.now(timezone.utc), environ=os.environ, log=LOGGER.info, answers=ANSWERS,
-                )
-            finally:
-                # The PostgreSQL session can survive connection.close().
-                cursor.execute("SELECT pg_advisory_unlock_shared(118, 1)")
+            if MigrationRecorder(connection).applied_migrations().keys() != build_migrations():
+                LOGGER.info("collector wake deferred until the worker build matches applied migrations")
+                return
+            dispatch_due(
+                connection, now=datetime.now(timezone.utc), environ=os.environ, log=LOGGER.info, answers=ANSWERS,
+            )
     finally:
-        connection.close()
+        try:
+            lock_connection.close()
+        finally:
+            connection.close()
 
 
 @periodic_task(crontab(minute="17", hour="3"))

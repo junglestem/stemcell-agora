@@ -6,7 +6,6 @@ from django.test import SimpleTestCase
 
 from apps.moab import integrations
 from apps.moab.composer_client import Completion
-from apps.moab.integrations.query import MAX_LIMIT
 from apps.moab.read_models import staged
 from apps.moab.scope import Scope
 
@@ -79,7 +78,7 @@ class GitHubFreshnessTests(SimpleTestCase):
         self.assertTrue(answer.ok, answer.refusal)
         page.assert_called_once_with(
             integration="github", dataset=entity, domain="operations", grants=self.scope.fact_grants,
-            fields=[field], limit=MAX_LIMIT,
+            fields=[field], limit=None,
         )
         self.assertEqual(answer.datasets["prs"]["rows"], [{field: value}])
         source = answer.datasets["prs"]["source"]

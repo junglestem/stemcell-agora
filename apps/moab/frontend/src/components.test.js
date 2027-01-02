@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { runInThisContext } from "node:vm";
 import { build } from "esbuild";
 import React from "react";
+import { bars, grouped, totals } from "./datasets.js";
 import { renderToStaticMarkup } from "react-dom/server";
 
 const { outputFiles: [bundle] } = await build({
@@ -88,4 +89,25 @@ test("problem coverage wording follows the payload facts in precedence order", (
     assert.doesNotMatch(html, /not confirmed recently|>stale</);
   }
   assert.ok(renderProblems({ coverage: { disposition: "observed" } }).includes(">no problem history collected yet<"));
+});
+
+test("charts and table totals use prepared values alongside a page of detail", () => {
+  const dataset = {
+    fields: [{ name: "state", type: "string" }, { name: "amount", type: "integer" }],
+    rows: [{ state: "open", amount: 1 }],
+    groups: {
+      "group|state|count:": [{ state: "open", _values: ["250000000"] }],
+      "group|state|sum:amount|max:amount": [{ state: "open", _values: ["7000000", "5000000"] }],
+    },
+    column_totals: { "sum|amount": [{ currency: "", scaled: "7000000", value: "7" }] },
+  };
+  assert.equal(bars(dataset, "state", "count")[0].bars[0].value, "250");
+  const [panel] = grouped(dataset, "state", [
+    { name: "Total", aggregate: "sum", field: "amount" },
+    { name: "Largest", aggregate: "max", field: "amount" },
+  ]);
+  assert.deepEqual(panel.groups[0].bars.map((bar) => bar.value), ["7", "5"]);
+  assert.deepEqual(totals(dataset, [{ field: "amount", total: "sum" }]), {
+    amount: [{ currency: "", value: "7" }],
+  });
 });

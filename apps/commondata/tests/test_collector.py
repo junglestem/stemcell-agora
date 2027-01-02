@@ -2811,7 +2811,8 @@ noon = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
 assert DISPATCH_INTERVAL.total_seconds() == 60
 assert all(wake.validate_datetime(noon.replace(minute=minute)) for minute in range(60))
 connection = MagicMock()
-cursor = connection.cursor.return_value.__enter__.return_value
+lock_connection = connection.copy.return_value
+cursor = lock_connection.cursor.return_value.__enter__.return_value
 expected = dict.fromkeys(tasks.build_migrations())
 with (
     patch.object(tasks, "connections", {"agora_collector": connection}),
@@ -2820,7 +2821,7 @@ with (
 ):
     cursor.fetchone.return_value = (False,)
     tasks.dispatch_due_polls.func()
-    cursor.execute.assert_called_once_with("SELECT pg_try_advisory_lock_shared(118, 1)")
+    cursor.execute.assert_called_once_with("SELECT pg_try_advisory_xact_lock_shared(118, 1)")
     recorder.assert_not_called()
     dispatch.assert_not_called()
     connection.close.assert_called_once()
@@ -2831,8 +2832,7 @@ with (
     tasks.dispatch_due_polls.func()
     dispatch.assert_not_called()
     assert connection.close.call_count == 2
-    cursor.execute.assert_called_with("SELECT pg_advisory_unlock_shared(118, 1)")
-    cursor.execute.reset_mock()
+    assert lock_connection.close.call_count == 2
 
     applied.return_value = expected
     dispatch.side_effect = RuntimeError("dispatch failed")
@@ -2844,48 +2844,61 @@ with (
         raise AssertionError("dispatch error did not propagate")
     dispatch.assert_called_once()
     assert connection.close.call_count == 3
-    cursor.execute.assert_called_with("SELECT pg_advisory_unlock_shared(118, 1)")
+    assert lock_connection.close.call_count == 3
 print("huey-ok")
 """
 
 _HUEY_MIGRATION_LOCK = """
 import json
 import sys
+from itertools import cycle
 
 import psycopg
 
 params = json.load(sys.stdin)
 connection = MagicMock()
 expected = dict.fromkeys(tasks.build_migrations())
-# Exercise two independent PostgreSQL sessions and simulate a close that
-# returns the collector session for reuse.
+# Model a transaction pool with real PostgreSQL backends: autocommit
+# statements can rotate between backends, while a transaction stays pinned.
 with (
     psycopg.connect(**params, autocommit=True) as collector,
+    psycopg.connect(**params, autocommit=True) as another_backend,
     psycopg.connect(**params, autocommit=True) as migrate,
+    patch.object(tasks, "connections", {"agora_collector": connection}),
     patch.object(tasks, "MigrationRecorder") as recorder,
     patch.object(tasks, "dispatch_due") as dispatch,
     patch.object(tasks, "LOGGER") as logger,
 ):
     recorder.return_value.applied_migrations.return_value = expected
-    connection.cursor.side_effect = collector.cursor
-    with patch.object(tasks, "connections", {"agora_collector": connection}):
-        def check_shared_lock(*args, **kwargs):
-            assert not migrate.execute("SELECT pg_try_advisory_lock(118, 1)").fetchone()[0]
+    connection.copy.return_value.connection = collector
+    connection.copy.return_value.cursor.side_effect = collector.cursor
+    cursor = connection.cursor.return_value.__enter__.return_value
+    backends = cycle((collector, another_backend))
 
-        dispatch.side_effect = check_shared_lock
-        migrate.execute("SET lock_timeout = '1s'")
-        for tick in range(2):
-            tasks.dispatch_due_polls.func()
+    def execute_autocommit(sql):
+        with next(backends).cursor() as backend_cursor:
+            backend_cursor.execute(sql)
+            cursor.fetchone.return_value = backend_cursor.fetchone()
+
+    cursor.execute.side_effect = execute_autocommit
+
+    def check_shared_lock(*args, **kwargs):
+        assert not migrate.execute("SELECT pg_try_advisory_lock(118, 1)").fetchone()[0]
+
+    dispatch.side_effect = check_shared_lock
+    migrate.execute("SET lock_timeout = '1s'")
+    for tick in range(2):
+        tasks.dispatch_due_polls.s().execute()
+        assert dispatch.call_count == tick + 1
+        migrate.execute("SELECT pg_advisory_lock(118, 1)")
+        try:
+            tasks.dispatch_due_polls.s().execute()
             assert dispatch.call_count == tick + 1
-            migrate.execute("SELECT pg_advisory_lock(118, 1)")
-            try:
-                tasks.dispatch_due_polls.func()
-                assert dispatch.call_count == tick + 1
-                logger.info.assert_called_with(
-                    "collector wake deferred while database maintenance holds the migration lock"
-                )
-            finally:
-                assert migrate.execute("SELECT pg_advisory_unlock(118, 1)").fetchone()[0]
+            logger.info.assert_called_with(
+                "collector wake deferred while database maintenance holds the migration lock"
+            )
+        finally:
+            assert migrate.execute("SELECT pg_advisory_unlock(118, 1)").fetchone()[0]
 """
 
 

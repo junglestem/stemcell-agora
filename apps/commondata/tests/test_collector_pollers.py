@@ -1172,16 +1172,14 @@ def qbo_expected_query(entity, start=1):
     """
     if entity == "ExchangeRate":
         raise AssertionError("ExchangeRate pages are date windows")
-    if entity == "Account":
-        clause = " WHERE Active IN (true, false) ORDERBY Name"
-    elif entity in {
-        "Class", "CompanyCurrency", "Customer", "CustomerType", "Department",
+    if entity in {
+        "Account", "Class", "CompanyCurrency", "Customer", "CustomerType", "Department",
         "Employee", "Item", "PaymentMethod", "TaxAgency", "TaxCode", "Term",
         "Vendor", "VendorType",
     }:
-        clause = " WHERE Active IN (true, false) ORDERBY Id"
+        clause = " WHERE Active IN (true, false)"
     else:
-        clause = " ORDERBY Id"
+        clause = ""
     return f"SELECT * FROM {entity}{clause} STARTPOSITION {start} MAXRESULTS {quickbooks.PAGE_SIZE}"
 
 
@@ -1342,12 +1340,8 @@ class QuickBooksTests(SimpleTestCase):
             {name for name, kind in quickbooks.READS if kind == "query"},
             set(INTUIT_OBJECTS) - {"CompanyInfo", "Preferences"},
         )
-        self.assertEqual(quickbooks.SORT_FIELD, {"Account": "Name"})
         self.assertEqual(quickbooks.UNPAGED_ENTITIES, frozenset({"TaxClassification"}))
-        self.assertEqual(quickbooks.UNORDERED_ENTITIES, frozenset({"ExchangeRate"}))
         self.assertTrue(quickbooks.UNPAGED_ENTITIES <= set(INTUIT_OBJECTS))
-        self.assertTrue(quickbooks.UNORDERED_ENTITIES <= set(INTUIT_OBJECTS))
-        self.assertTrue(quickbooks.UNORDERED_ENTITIES.isdisjoint(quickbooks.ALL_STATUS_ENTITIES))
         self.assertTrue(quickbooks.ALL_STATUS_ENTITIES <= set(INTUIT_OBJECTS))
         self.assertIn("Account", quickbooks.ALL_STATUS_ENTITIES)
         self.assertNotIn("ExchangeRate", quickbooks.ALL_STATUS_ENTITIES)
@@ -1442,8 +1436,7 @@ class QuickBooksTests(SimpleTestCase):
                 self.assertEqual(query, qbo_expected_query("Account", int(
                     query.split("STARTPOSITION ", 1)[1].split(" ", 1)[0],
                 )))
-                self.assertIn("ORDERBY Name", query)
-                self.assertNotIn("ORDERBY Id", query)
+                self.assertNotIn("ORDERBY", query)
                 self.assertNotIn("TxnDate", query)
                 start = int(query.split("STARTPOSITION ", 1)[1].split(" ", 1)[0])
                 starts.append(start)
@@ -2430,23 +2423,26 @@ class QuickBooksTests(SimpleTestCase):
             "sku",
         )
 
-    def test_an_ordered_entity_fails_the_cycle_when_a_later_page_repeats_an_id(self):
+    def test_unordered_pages_continue_past_a_fully_repeated_page_after_resume(self):
+        invoice_index = next(index for index, (name, _) in enumerate(quickbooks.READS) if name == "Invoice")
+        starts = []
+
         def handler(method, url, kwargs):
-            query = kwargs["params"].get("query")
-            if not query:
-                raise AssertionError(url)
-            entity = qbo_query_entity(query)
+            query = kwargs["params"]["query"]
             start = int(query.split("STARTPOSITION ", 1)[1].split(" ", 1)[0])
-            self.assertEqual(query, qbo_expected_query(entity, start))
-            self.assertIn("ORDERBY", query)
-            if entity == "Customer":
-                rows = [{"Id": "1"}, {"Id": "2"}] if start == 1 else [{"Id": "3"}, {"Id": "2"}]
-                return 200, {"QueryResponse": {"Customer": rows, "startPosition": start}}, None
-            return 200, {"QueryResponse": {entity: [{"Id": entity}], "startPosition": start}}, None
+            self.assertEqual(query, qbo_expected_query("Invoice", start))
+            starts.append(start)
+            rows = [{"Id": "2"}, {"Id": "1"}] if start in (1, 3) else [{"Id": "3"}]
+            return 200, {"QueryResponse": {"Invoice": rows, "startPosition": start}}, None
 
         with patch.object(quickbooks, "PAGE_SIZE", 2):
-            with self.assertRaisesRegex(PollError, "invalid_response"):
-                self._poll(handler)
+            with patch.object(quickbooks, "REQUEST_BUDGET", 1):
+                first, _ = self._poll(handler, cursor={"index": invoice_index, "start": 1})
+            with patch.object(quickbooks, "REQUEST_BUDGET", 2):
+                second, _ = self._poll(handler, cursor=first.cursor)
+        self.assertEqual(starts, [1, 3, 5])
+        self.assertEqual([record.source_record for record in first.records], ["2", "1"])
+        self.assertEqual([record.source_record for record in second.records], ["3"])
 
 
 ORIGINAL_SIX = (
@@ -4329,6 +4325,14 @@ def _report(*rows):
 
 class AnalyticsTests(SimpleTestCase):
     def test_stages_each_report_for_the_bound_property_and_keeps_the_token(self):
+        metadata = {
+            "dimensions": [{"apiName": name} for name in (
+                "country", "cohort", "cohortNthDay", "cohortNthWeek", "cohortNthMonth",
+            )],
+            "metrics": [{"apiName": name} for name in (
+                "engagementRate", "cohortActiveUsers", "cohortTotalUsers",
+            )],
+        }
         with tempfile.TemporaryDirectory() as directory:
             path, private_key = _service_account(directory)
 
@@ -4339,15 +4343,21 @@ class AnalyticsTests(SimpleTestCase):
                 self.assertEqual(kwargs["headers"]["Authorization"], "Bearer issued-token")
                 if url.endswith("/metadata"):
                     self.assertEqual(method, "GET")
-                    return 200, {"dimensions": [{"apiName": "country"}],
-                                 "metrics": [{"apiName": "engagementRate"}]}, None
+                    return 200, metadata, None
                 self.assertEqual(method, "POST")
                 body = kwargs["json"]
                 if url.endswith(":checkCompatibility"):
                     self.assertEqual(body["dimensions"], [{"name": "country"}])
-                    return 200, {"metricCompatibilities": [{"metricMetadata": {"apiName": "totalUsers"}}]}, None
+                    return 200, {"metricCompatibilities": [
+                        {"metricMetadata": {"apiName": "cohortActiveUsers"}},
+                        {"metricMetadata": {"apiName": "totalUsers"}},
+                    ]}, None
                 self.assertEqual(body["dateRanges"], [{"startDate": "2025-12-16", "endDate": "today"}])
                 names = tuple(item["name"] for item in body["dimensions"])
+                if not names:
+                    self.assertEqual(body["metrics"], [{"name": "engagementRate"}])
+                if names == ("country",) and body["metrics"] != [{"name": "eventCount"}]:
+                    self.assertEqual(body["metrics"], [{"name": "totalUsers"}])
                 sample = {
                     ("hostName",): (["www.example.test"], [9]),
                     ("date",): (["20200101"], [4, 3]),
@@ -4375,6 +4385,7 @@ class AnalyticsTests(SimpleTestCase):
                     analytics.poll, {"GOOGLE_APPLICATION_CREDENTIALS": path}, {"GA_PROPERTY_IDS": "111"}, handler,
                 )
         self.assertFalse(outcome.failed)
+        self.assertEqual([r.payload for r in outcome.records if r.dataset == "report_metadata"], [metadata])
         self.assertIn("issued-token", outcome.secrets)
         self.assertIn(private_key, outcome.secrets)
         stored = json.dumps([record.payload for record in outcome.records])

@@ -1,6 +1,6 @@
 # Google Analytics
 
-The collector pages through Google Analytics 4 reports for each configured property across its available history. It stages named dimensions and integer metrics for host, daily traffic, page, acquisition, and event rows. Property metadata drives additional metric totals and dimension breakdowns. The account scope is the property ID.
+The collector pages through Google Analytics 4 reports for each configured property across its available history. It stages named dimensions and integer metrics for host, daily traffic, page, acquisition, and event rows. Property metadata drives additional non-cohort metric totals and dimension breakdowns. Cohort fields are retained in the metadata snapshot. The account scope is the property ID.
 
 Preferred label: Google Analytics 4
 Synonyms: GA4, website traffic analytics

@@ -1,9 +1,8 @@
 """Read-only QuickBooks Online poll for the configured company.
 
 Every Intuit object type is read. Queryable types use ``SELECT *`` with no date
-window and are paged, except ExchangeRate. Account stays ordered by Name. Other
-Id-bearing types are ordered by Id. List entities that Intuit returns as
-active-only also ask for inactive rows. ExchangeRate has no Id; a row is the
+window and page in source response order. Identities repeated on later pages
+are skipped. List queries include inactive rows. ExchangeRate has no Id; a row is the
 currency pair and AsOfDate. Its pages are date windows, the same walk Square
 uses for payments, so the offset never grows into Intuit's cap.
 A wrapper row also has no top-level Id. Its identity is the Id of the one nested
@@ -20,7 +19,8 @@ company; fault 9347 (the SKU does not include the type); fault 610 or HTTP 404
 for a missing singleton. Any other rejection of a type that did answer — a
 parser or property fault, a row with no identity — is a failed row, and the
 cycle continues. Authentication, throttle, and transport failures still fail
-the cycle, as do a duplicate id on an ordered type and a conflicting realm.
+the cycle, as do a duplicate id within an ordinary query page and a conflicting
+realm.
 
 A large unchanged set is not copied again. The first pages are held, and once
 an entity has more unchanged rows than ``ELIDE_UNCHANGED_AFTER`` those rows stay
@@ -175,9 +175,6 @@ _SHAPE_4001 = (
     "invalid context declaration",
     "not in this company",
 )
-# Account.Name is sortable. Account.Id is filterable only, and #318 ordered Account by Name.
-# Ordering Account by Id is a query Intuit can reject, which would settle as a failed fact.
-SORT_FIELD = {"Account": "Name"}
 # A bare SELECT of these list entities returns active rows. The query guide's all-status
 # predicate is the only WHERE this poller adds. Transactions stay unwindowed.
 # https://static.developer.intuit.com/output_html/qbo/docs/learn/explore-the-quickbooks-online-api/data-queries.html
@@ -206,11 +203,6 @@ ALL_STATUS_ENTITIES = frozenset({
 # MAXRESULTS stays on the statement. Without it, a type that honors the clause
 # returns Intuit's default of 100.
 UNPAGED_ENTITIES = frozenset({"TaxClassification"})
-# ExchangeRate has no sortable field. A later page of one unordered query repeats
-# rows already staged, and the offset itself is refused once the set is about
-# 380k rows (LIST-10418). Windows replace that walk. A repeated identity is still
-# the same row. Every ordered type still fails the cycle on a repeated id.
-UNORDERED_ENTITIES = frozenset({"ExchangeRate"})
 # Same page span as square.WINDOW_DAYS. Read newest first and split full pages.
 # STARTPOSITION stays at 1 unless a single day fills the page, and even then the
 # next offset stays under RATE_OFFSET_CAP, well below the cap Intuit refuses.
@@ -331,6 +323,8 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                         http, host, headers, entity, realm, page_start, seen,
                     )
                     made += 1
+                    if entity not in ALL_STATUS_ENTITIES:
+                        open_ids.extend(record.source_record for record in page)
                 in_window = []
                 for record in page:
                     if _in_window(record, threshold):
@@ -422,7 +416,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
 
 
 def _resume(state_cursor):
-    """Page to continue, lists already finished, the open page's ids, and whether they are complete.
+    """Page to continue, lists already finished, ids seen for the open entity, and whether they are complete.
 
     A cursor from before this bookkeeping, or one that disagrees with itself, still
     resumes the page. It cannot retire: the ids from the pages it did not record are gone.
@@ -450,7 +444,7 @@ def _resume(state_cursor):
     open_ids = state_cursor.get("open", [])
     if (start == 1 and open_ids) or (start > 1 and not open_ids):
         return index, start, {}, [], False, rates
-    if open_ids and not _list_entity(index):
+    if open_ids and (READS[index][1] != "query" or READS[index][0] == "ExchangeRate"):
         return index, start, {}, [], False, rates
     return (
         index, start,
@@ -515,7 +509,7 @@ def _finished(records, secrets, *, trusted, sweep, prior_sweep, prior_open, resu
             refreshed_datasets=refreshed, refreshed_sources=refreshed_sources,
         )
     present = {key: list(ids) for key, ids in prior_sweep.items()}
-    if prior_open:
+    if prior_open and _list_entity(resume_index):
         present[READS[resume_index][0].lower()] = list(prior_open)
     for dataset in elided:
         if dataset in sweep:
@@ -686,14 +680,13 @@ def _offset_capped(error_class):
 def _statement(entity, start):
     """One page. No date window. List entities ask for inactive rows.
 
-    ``UNORDERED_ENTITIES`` omit ORDERBY. ExchangeRate does not use this
-    statement; its pages are ``rate_statement`` windows. ``UNPAGED_ENTITIES``
+    Capture uses source identities to deduplicate across pages. ExchangeRate
+    uses ``rate_statement`` windows. ``UNPAGED_ENTITIES``
     ignore the page clauses. The clauses stay so a type that honors MAXRESULTS
     does not fall through to the 100-row default.
     """
     where = " WHERE Active IN (true, false)" if entity in ALL_STATUS_ENTITIES else ""
-    order = "" if entity in UNORDERED_ENTITIES else f" ORDERBY {SORT_FIELD.get(entity, 'Id')}"
-    return f"SELECT * FROM {entity}{where}{order} STARTPOSITION {start} MAXRESULTS {PAGE_SIZE}"
+    return f"SELECT * FROM {entity}{where} STARTPOSITION {start} MAXRESULTS {PAGE_SIZE}"
 
 
 def _date_column(entity):
@@ -736,9 +729,8 @@ def _bounded_statement(entity, start, end, position):
     pred = " AND ".join(parts)
     if entity in ALL_STATUS_ENTITIES:
         pred = f"{pred} AND Active IN (true, false)"
-    order = "" if entity in UNORDERED_ENTITIES else f" ORDERBY {SORT_FIELD.get(entity, 'Id')}"
     return (
-        f"SELECT * FROM {entity} WHERE {pred}{order} "
+        f"SELECT * FROM {entity} WHERE {pred} "
         f"STARTPOSITION {position} MAXRESULTS {PAGE_SIZE}"
     )
 
@@ -845,21 +837,18 @@ def _query_statement(http, host, headers, entity, realm, statement, start, seen)
     if rows and page.get("startPosition", start) != start:
         raise PollError("invalid_response")
     records = []
-    added = 0
+    page_ids = set()
     for row in rows:
-        # A misshapen row fails this type. It must not end the cycle.
         if not isinstance(row, dict):
             raise _EntityRefused("invalid_response")
         record_id = _record_id(entity, row)
+        if record_id in page_ids:
+            raise PollError("invalid_response")
+        page_ids.add(record_id)
         if record_id in seen:
-            # The same id on an ordered type is a broken page and fails the cycle.
-            # ExchangeRate has no stable order, so this is the row from an earlier page.
-            if entity not in UNORDERED_ENTITIES:
-                raise PollError("invalid_response")
             _realm_scope(row, realm)
             continue
         seen.add(record_id)
-        added += 1
         records.append(Record(
             entity.lower(), record_id, row, scope=_realm_scope(row, realm),
             snapshot=True,
@@ -867,12 +856,8 @@ def _query_statement(http, host, headers, entity, realm, statement, start, seen)
     # A short page ends a paged type. A longer page is the catalog: the endpoint
     # ignored MAXRESULTS, and the next request would repeat these ids. A known
     # unpaged type is finished even when that catalog is exactly one page long.
-    # An unordered page that adds no identity is the end of that set.
-    done = (
-        len(rows) != PAGE_SIZE
-        or entity in UNPAGED_ENTITIES
-        or (entity in UNORDERED_ENTITIES and added == 0)
-    )
+    # Advance by the source row count even when every identity was seen earlier.
+    done = len(rows) != PAGE_SIZE or entity in UNPAGED_ENTITIES
     return records, 1 if done else start + len(rows), done
 
 

@@ -30,7 +30,7 @@ class StyleGuideTests(TestCase):
         response = self.client.get(url)
         for tone in ("info", "positive", "warning", "negative", "neutral", "prominent"):
             self.assertContains(response, f"callout--{tone}")
-        self.assertContains(response, "The Analytics composer row follows this guide.")
+        self.assertContains(response, "The Analytics composer row and template star follow this guide.")
         self.assertContains(response, 'id="analytics-print-guide"')
         self.assertContains(response, "Include every table row, the selected period, date range, and applied filters.")
         self.assertContains(response, "API | Connected")

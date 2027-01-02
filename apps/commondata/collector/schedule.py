@@ -47,9 +47,8 @@ from apps.commondata.collector.stage import Outcome, Record, stage_records
 
 LOGGER = logging.getLogger("collector")
 
-# Planning and deadline writes use short transactions. The row lock protects
-# schedule changes, while a per-integration session lock protects the read and
-# settlement after the mark commits.
+# The clock lock serializes deadline writes. A per-integration session lock
+# protects the read and settlement after the mark commits.
 DISPATCH_LOCK = 118102
 CLOCK_LOCK = 118103
 POLL_LOCK_NAMESPACE = 118104
@@ -63,9 +62,10 @@ LOAD = """
            i.cadence_mode, i.aligned_beat_seconds,
            coalesce(s.partial_retries, 0), i.xmin::text,
            s.last_fire_mark, s.integration_key IS NOT NULL,
-           i.request_budget, i.capture_generation, i.capture_credential_digest
+           i.request_budget, c.capture_generation, c.capture_credential_digest
     FROM public.collector_integration i
     LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
+    JOIN public.collector_capture_state c ON c.integration_key = i.integration_key
 """
 LOAD_ONE = LOAD + " WHERE i.integration_key = %s"
 
@@ -121,15 +121,6 @@ def _take_read_slot(connection, key, limit):
 def _clock_lock(cursor):
     """Hold through the deadline write. Released when the transaction ends."""
     cursor.execute("SELECT pg_advisory_xact_lock(%s)", (CLOCK_LOCK,))
-
-
-def _lock_row(cursor, key, *, nowait=False):
-    """The integration row, before the clock lock. The sidecar already holds this lock."""
-    cursor.execute(
-        "SELECT cadence_seconds FROM public.collector_integration WHERE integration_key = %s FOR UPDATE"
-        + (" NOWAIT" if nowait else ""),
-        (key,),
-    )
 
 
 def _reload_clock(cursor, row):
@@ -271,7 +262,6 @@ def defer_missed_auto(connection, moment, only_keys=None):
             with connection.cursor() as cursor:
                 if key in running_integrations(cursor):
                     continue
-                _lock_row(cursor, key)
                 _clock_lock(cursor)
                 beat = read_beat(cursor)
                 nxt = snap_up(moment, beat)
@@ -332,7 +322,6 @@ def normalize_legacy_deadlines(connection, moment=None):
             continue
         with transaction.atomic(using=connection.alias):
             with connection.cursor() as cursor:
-                _lock_row(cursor, key)
                 _clock_lock(cursor)
                 beat = read_beat(cursor)
                 cursor.execute("""
@@ -842,7 +831,6 @@ def _open_prepared(connection, row, *, now, environ, registry, transport, sleep,
             cred_error = (kind, payload)
     with _planning_lock(connection), transaction.atomic(using=connection.alias):
         with connection.cursor() as cursor:
-            _lock_row(cursor, key)
             _clock_lock(cursor)
             cursor.execute(LOAD_ONE, (key,))
             raw = cursor.fetchone()
@@ -913,7 +901,7 @@ def _same_row(current, row):
 
 
 def _record_mark(connection, row, key, mark):
-    """Spend this yes. The caller holds the row lock and the clock lock."""
+    """Spend this yes under the clock lock."""
     arm = row["due_at"] is None and _on_auto_mark(row, mark)
     with connection.cursor() as cursor:
         cursor.execute("""
@@ -979,8 +967,6 @@ def _claim_entry(ctx, mark):
     wall = ctx["wall"]
     try:
         with transaction.atomic(using=connection.alias), connection.cursor() as cursor:
-            # Take the row before the clock, matching owner changes.
-            _lock_row(cursor, key, nowait=True)
             _clock_lock(cursor)
             cursor.execute(LOAD_ONE, (key,))
             raw = cursor.fetchone()
@@ -989,7 +975,7 @@ def _claim_entry(ctx, mark):
             current = _integration(raw)
             current["beat"] = read_beat(cursor)
             current["partial"] = _row_partial(current)
-            if not _same_row(current, row):
+            if not _same_row(current, row) or not _capture_matches(cursor, row, nowait=True):
                 return None
 
             run_id = _insert_run(connection, key, ctx["started"])
@@ -1010,7 +996,7 @@ def _claim_entry(ctx, mark):
                 ).hexdigest()
                 if digest != current["capture_credential_digest"]:
                     cursor.execute("""
-                        UPDATE public.collector_integration SET capture_credential_digest = %s
+                        UPDATE public.collector_capture_state SET capture_credential_digest = %s
                         WHERE integration_key = %s RETURNING capture_generation
                     """, (digest, key))
                     generation = cursor.fetchone()[0]
@@ -1037,9 +1023,7 @@ def _claim_entry(ctx, mark):
                     )
                 return "ran"
             transaction.set_rollback(True, using=connection.alias)
-    except OperationalError as exc:
-        if getattr(exc.__cause__, "sqlstate", None) != "55P03":
-            raise
+    except _CaptureLockBusy:
         return None
     if _on_auto_mark(current, mark) and moment > mark + timedelta(seconds=TOLERANCE):
         _arm_refused(connection, row, moment)
@@ -1134,7 +1118,6 @@ def _arm_refused(connection, row, moment):
     key = row["key"]
     with transaction.atomic(using=connection.alias):
         with connection.cursor() as cursor:
-            _lock_row(cursor, key)
             _clock_lock(cursor)
             cursor.execute("""
                 INSERT INTO public.collector_state (integration_key, due_at)
@@ -1263,7 +1246,7 @@ class _RetrySettlement(Exception):
 
 
 class _CaptureLockBusy(Exception):
-    """An integration lock would wait while settlement holds staged facts."""
+    """A capture state lock would wait while settlement holds staged facts."""
 
 
 def _capture_matches(cursor, row, *, nowait=False):
@@ -1275,7 +1258,7 @@ def _capture_matches(cursor, row, *, nowait=False):
         cursor.execute("SET LOCAL lock_timeout = '1ms'")
     try:
         cursor.execute("""
-            SELECT capture_generation FROM public.collector_integration
+            SELECT capture_generation FROM public.collector_capture_state
             WHERE integration_key = %s FOR UPDATE
         """ + (" NOWAIT" if nowait else ""), (row["key"],))
     except OperationalError as exc:
@@ -1294,8 +1277,16 @@ def _settle_with_binding(ctx, outcome, spool, failed, budget_limited, error_clas
     while True:
         try:
             with transaction.atomic(using=connection.alias), connection.cursor() as cursor:
-                return _settle_poll(cursor, ctx, row.copy(), outcome, spool, failed, budget_limited,
-                                    error_class, record_count, finished)
+                staged, lock_started = _settle_poll(
+                    cursor, ctx, row.copy(), outcome, spool, failed, budget_limited,
+                    error_class, record_count, finished,
+                )
+            if ctx["log"]:
+                ctx["log"](
+                    f'collector {row["key"]} run={ctx["run_id"]} '
+                    f"settlement_capture_lock_seconds={monotonic() - lock_started:.3f}"
+                )
+            return staged
         except _RetrySettlement:
             # Capture settings changed without invalidating the poll's generation.
             continue
@@ -1303,8 +1294,8 @@ def _settle_with_binding(ctx, outcome, spool, failed, budget_limited, error_clas
             deadlock = isinstance(exc, OperationalError) and isinstance(exc.__cause__, DeadlockDetected)
             if not deadlock and not isinstance(exc, _CaptureLockBusy):
                 raise
-            # The reset trigger locks integration, then state and facts.
-            # Settlement stages facts first. It can take the integration lock
+            # The reset trigger locks capture state before touching facts.
+            # Settlement stages facts first. It can take the capture lock
             # only without waiting, or it must release its fact locks before
             # waiting for the reset and deciding whether a retry is valid.
             with transaction.atomic(using=connection.alias), connection.cursor() as cursor:
@@ -1409,6 +1400,8 @@ def _settle_poll(cursor, ctx, row, outcome, spool, failed, budget_limited, error
     )
     if spool:
         spool.clear_rows(cursor)
+    _clock_lock(cursor)
+    lock_started = monotonic()
     if not _capture_matches(cursor, row, nowait=True):
         raise _CaptureReset
     for capture in deferred_capture:
@@ -1434,9 +1427,9 @@ def _settle_poll(cursor, ctx, row, outcome, spool, failed, budget_limited, error
         finished=finished,
         wall=ctx.get("wall"),
         log=ctx["log"],
-        integration_locked=True,
+        clock_locked=True,
     )
-    return staged
+    return staged, lock_started
 
 
 def _fail(connection, row, run_id, now, exc, log, *, completed=None, finished=None, wall=None):
@@ -1464,12 +1457,9 @@ def _finish(connection, row, run_id, now, *, completed=None, finished=None, wall
             )
 
 
-def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, resume_after=None, rate_limit=None, budget_limited=False, retry_after=None, completed=None, finished=None, wall=None, log=None, integration_locked=False):
-    # Row lock first, then the clock lock: the sidecar holds the integration row
-    # before it rebases. The reload replaces the clock this poll started with.
-    if not integration_locked:
-        _lock_row(cursor, row["key"])
-    _clock_lock(cursor)
+def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, resume_after=None, rate_limit=None, budget_limited=False, retry_after=None, completed=None, finished=None, wall=None, log=None, clock_locked=False):
+    if not clock_locked:
+        _clock_lock(cursor)
     _reload_clock(cursor, row)
     secrets = row.get("secrets") or []
     beat = int(row["beat"])
@@ -1550,7 +1540,7 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
             if log:
                 log(f"collector {row['key']} retry clear failed {type(exc).__name__}")
     # The run's finished_at is the return. The schedule takes effect at this write,
-    # after the row lock and the clock lock, not at the return captured above.
+    # under the clock lock, not at the return captured above.
     _record_schedule(cursor, [row["key"]], _schedule_in_effect(now, wall, completed))
 
 

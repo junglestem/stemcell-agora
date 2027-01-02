@@ -2777,6 +2777,7 @@ import django
 django.setup()
 from django.conf import settings
 from datetime import datetime, timezone
+from unittest.mock import MagicMock, patch
 from huey.api import PeriodicTask
 from huey.contrib import djhuey
 import apps.commondata.tasks as tasks
@@ -2792,6 +2793,38 @@ wake = next(task for task in djhuey.HUEY._registry.periodic_tasks if type(task).
 noon = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
 assert DISPATCH_INTERVAL.total_seconds() == 60
 assert all(wake.validate_datetime(noon.replace(minute=minute)) for minute in range(60))
+connection = MagicMock()
+cursor = connection.cursor.return_value.__enter__.return_value
+expected = dict.fromkeys(tasks.build_migrations())
+with (
+    patch.object(tasks, "connections", {"agora_collector": connection}),
+    patch.object(tasks, "MigrationRecorder") as recorder,
+    patch.object(tasks, "dispatch_due") as dispatch,
+):
+    cursor.fetchone.return_value = (False,)
+    tasks.dispatch_due_polls.func()
+    cursor.execute.assert_called_once_with("SELECT pg_try_advisory_lock_shared(118, 1)")
+    recorder.assert_not_called()
+    dispatch.assert_not_called()
+    connection.close.assert_called_once()
+
+    cursor.fetchone.return_value = (True,)
+    applied = recorder.return_value.applied_migrations
+    applied.return_value = expected | {("commondata", "future_migration"): None}
+    tasks.dispatch_due_polls.func()
+    dispatch.assert_not_called()
+    assert connection.close.call_count == 2
+
+    applied.return_value = expected
+    dispatch.side_effect = RuntimeError("dispatch failed")
+    try:
+        tasks.dispatch_due_polls.func()
+    except RuntimeError as exc:
+        assert str(exc) == "dispatch failed"
+    else:
+        raise AssertionError("dispatch error did not propagate")
+    dispatch.assert_called_once()
+    assert connection.close.call_count == 3
 print("huey-ok")
 """
 

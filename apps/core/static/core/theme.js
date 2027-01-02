@@ -2,7 +2,7 @@
 // This file runs in <head>, before first paint, so the mode is settled before anything is drawn. It sets <html data-theme>.
 // System follows prefers-color-scheme and re-resolves live when the OS setting changes; an explicit light or dark ignores the OS.
 // The tenant theme is data-palette on <html>, written by the server (tenant → theme → mode). This file does not change it.
-// data-theme-lock="default" is the anonymous path (login and public intake). Ignore a stored choice and do not write one. System still follows the OS.
+// data-theme-lock="default" is the anonymous path (sign-in, password setup and recovery, and public intake). Ignore a stored choice and do not write one. System still follows the OS.
 (function () {
   const KEY = "agora-theme";
   const CHOICES = ["system", "light", "dark"];

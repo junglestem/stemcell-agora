@@ -35,6 +35,7 @@ class StyleGuideTests(TestCase):
         self.assertContains(response, "Include every table row, the selected period, date range, and applied filters.")
         self.assertContains(response, "API | Connected")
         self.assertContains(response, "API | Broken")
+        self.assertContains(response, 'aria-label="Payload | No data yet upstream"')
         self.assertContains(response, "Example API interruption")
         self.assertContains(response, "Email is read-only in this example.")
         self.assertContains(response, "commits on change through HTMX")

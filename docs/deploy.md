@@ -175,7 +175,23 @@ Deploy the release artifact to `agora-migration-base` and run the one-off job as
 test "$(cat .migration-build-sha)" = '<release sha>' && python manage.py migrate_agora
 ```
 
+The migration job limits each PostgreSQL lock wait to 10 seconds. On a lock timeout it retries up to five times, pausing two seconds between attempts. If contention persists through the final attempt, the job fails and the release stays at the migration step.
+
 Deploy that same commit to `agora-web` after the migration succeeds. Web pre-deploy runs `migrate --check`.
+
+### Collector during schema rollout
+
+Install the guarded `agora-collector` build before relying on this protection for a
+schema change. If replacing an older, unguarded collector in a schema-changing
+release, suspend it and verify it has stopped before running the migration job.
+
+Run schema changes through `migrate_agora`. Its exclusive PostgreSQL advisory
+lock waits for active guarded collector wakes to finish. New wakes skip polling
+while the migration holds the lock or while the applied migration set differs
+from the worker build. Deferred wakes create no integration failure records.
+After the migration job succeeds, deploy the same commit to `agora-collector`
+and confirm polling resumes with the new revision. The Blueprint leaves the
+collector deploy manual.
 
 ## jungleSTEM collector reconciliation
 

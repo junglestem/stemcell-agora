@@ -176,13 +176,14 @@ class IntakeThemeLockTests(SimpleTestCase):
         request.resolver_match = SimpleNamespace(app_name=app_name, url_name=url_name)
         return theme_lock(request)["theme_locked_default"]
 
-    def test_public_intake_and_login_lock(self):
+    def test_public_intake_and_account_entry_lock(self):
         for name in ("landing", "form", "save", "upload_document", "julia"):
             self.assertTrue(self.lock("intake", name), name)
         for name in ("admin_list", "admin_detail", "admin_document", "admin_export"):
             self.assertFalse(self.lock("intake", name), name)
-        self.assertTrue(self.lock("accounts", "login"))
-        self.assertFalse(self.lock("accounts", "reset_request"))
+        for name in ("login", "reset_request", "set_password"):
+            self.assertTrue(self.lock("accounts", name), name)
+        self.assertFalse(self.lock("accounts", "account_profile_view"))
         self.assertFalse(self.lock("", ""))
 
 

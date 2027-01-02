@@ -1091,7 +1091,9 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 .list-heading { margin-block: 12px; }
 .list-heading :is(h1, h2) { margin: 0; }
 .list-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
-.entity-list-actions { flex-direction: column; align-items: flex-end; }
+/* The filter is its own row. 25px of air before the add action; the list card follows in flow. */
+.entity-list-actions { flex-direction: column; align-items: flex-end; gap: 25px; }
+.entity-list-actions form { display: flex; margin: 0; }
 .page .list-add {
   display: inline-flex;
   align-items: center;
@@ -1540,6 +1542,33 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 .capture-figures dd.capture-quiet { color: var(--muted); font-size: var(--type-14); line-height: var(--leading-14); font-weight: 600; }
 .capture-figures dd.capture-warn { color: var(--danger); }
 .capture-coverage { margin: 0 0 8px; color: var(--muted); }
+/* E9 source-picker row and its optional E8c status. */
+button.src.source-picker-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: var(--radius-row);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--type-12);
+  line-height: var(--leading-12);
+  text-align: start;
+  cursor: pointer;
+}
+.source-picker-row > img { flex: none; object-fit: contain; }
+.source-picker-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.source-picker-copy [data-upstream-status] { line-height: 1; }
+button.src.source-picker-row[aria-pressed="false"]:has([data-upstream-status]:not([hidden])) { opacity: 1; }
+.source-picker-row[aria-pressed="false"]:has([data-upstream-status]:not([hidden])) :is(img, .mono) {
+  opacity: .55;
+}
+.source-picker-row[aria-pressed="false"] .src-label { color: var(--muted); }
+
 /* E8c labeled-value badges. Existing pastel pairs only; display, not a control. */
 .capture-badges { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
 .lv-badge {
@@ -1562,7 +1591,7 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 .lv-badge-label,
 .lv-badge-value { padding: 2px 8px; }
 .lv-badge-value { background: var(--lv-surface); font-variant-numeric: tabular-nums; }
-.lv-badge-label { background: color-mix(in srgb, var(--lv-ink) 20%, var(--lv-surface)); }
+.lv-badge-label { background: color-mix(in srgb, var(--lv-ink) var(--lv-label-tint, 20%), var(--lv-surface)); }
 /* The hidden samples are every value the segment can show. The cell stays as wide as the widest. */
 .lv-badge-value:has(> .lv-badge-sizer),
 .lv-badge-model:has(> .lv-badge-sizer) { display: inline-grid; }
@@ -1595,7 +1624,8 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 }
 .lv-badge--positive { --lv-ink: var(--ok); --lv-surface: var(--success-surface); }
 .lv-badge--negative { --lv-ink: var(--danger); --lv-surface: var(--danger-surface); }
-.lv-badge--warning { --lv-ink: var(--warn); --lv-surface: var(--warning-surface); }
+/* Keep the shared warning label above the A2 text contrast floor. */
+.lv-badge--warning { --lv-ink: var(--warn); --lv-surface: var(--warning-surface); --lv-label-tint: 12%; }
 .lv-badge--info { --lv-ink: var(--info-text); --lv-surface: var(--info-surface); }
 .lv-badge--neutral { --lv-ink: var(--muted); --lv-surface: var(--bubble); }
 /* Cadence ink. The segment background stays the health tone. Auto uses the standard text color. */

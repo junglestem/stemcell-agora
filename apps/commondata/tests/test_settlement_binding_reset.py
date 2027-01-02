@@ -47,7 +47,7 @@ class SettlementBindingResetTests(RealCommitTestCase):
                     backend.put(cursor.fetchone()[0])
                 # Exercise the same reset trigger as credential replacement.
                 cursor.execute("""
-                    UPDATE collector_integration SET capture_generation = capture_generation + 1
+                    UPDATE collector_capture_state SET capture_generation = capture_generation + 1
                     WHERE integration_key = 'godaddy'
                 """)
         finally:
@@ -65,7 +65,7 @@ class SettlementBindingResetTests(RealCommitTestCase):
             self.assertEqual(cursor.fetchone(), (0,))
             cursor.execute("""
                 SELECT s.cursor, s.last_success_at, i.capture_generation, i.capture_evidence::text
-                FROM collector_state s JOIN collector_integration i USING (integration_key)
+                FROM collector_state s JOIN collector_capture_state i USING (integration_key)
                 WHERE s.integration_key = 'godaddy'
             """)
             self.assertEqual(cursor.fetchone(), (None, None, self.integration["capture_generation"] + 1, "{}"))

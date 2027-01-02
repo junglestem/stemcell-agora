@@ -86,7 +86,8 @@ SCHEMA = integrations.Schema(
             "verdict", "One row per watched website: the overall health of its whole stack (DNS, TLS, HTTP, application) as the adapter judges it from the most recent probe.",
             (
                 integrations.Field("site", "string", "The website's public name (its hostname), for example junglestem.com.", origin=_SITE_ORIGIN),
-                integrations.Field("state", "enum", "Overall health: up, responding (degraded), down, or unknown when the probe could not confirm health.", values=LEVEL_STATES),
+                integrations.Field("state", "enum", "Overall health: up, responding (degraded), down, unknown, or egress_blocked when the cycle suggests collector egress filtering.", values=(*LEVEL_STATES, "egress_blocked")),
+                integrations.Field("detail", "string", "Cross-site evidence for suspected collector egress filtering, when detected."),
                 *ATTEMPT_FIELDS,
                 integrations.Field("failing_level", "enum", "The lowest level in the stack (dns, tls, http, app) that is down, else the first that is only responding; empty when no level is down or responding.", values=LEVELS),
                 integrations.Field("latency_ms", "integer", "How long the HTTP probe took, in milliseconds: the answer time, or for a site that did not answer the time the probe waited before it failed; empty only when the HTTP probe was not reached (for example DNS is down)."),
@@ -166,7 +167,7 @@ def _status_row(entity: str, site: site_table.Site, value: dict) -> dict:
     if entity == "verdict":
         levels = value.get("levels") or {}
         return {
-            "site": name, "state": value.get("state"), "failing_level": value.get("failing_level"), "latency_ms": value.get("latency_ms"),
+            "site": name, "state": value.get("state"), "detail": value.get("detail"), "failing_level": value.get("failing_level"), "latency_ms": value.get("latency_ms"),
             "disagreement": bool(value.get("disagreement")), **{f"{level}_state": levels.get(level) for level in LEVELS},
         }
     return {"site": name, "latency_ms": value.get("number")}

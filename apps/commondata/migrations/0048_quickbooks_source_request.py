@@ -2,7 +2,7 @@ from django.db import migrations
 
 
 class Migration(migrations.Migration):
-    dependencies = [("commondata", "0046_retire_failure_backoff")]
+    dependencies = [("commondata", "0047_capture_runtime_state")]
 
     operations = [
         migrations.RunSQL(

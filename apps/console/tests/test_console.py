@@ -116,6 +116,30 @@ class ChromeTests(ConsoleBase):
             self.assertIn(path, listed)
             self.assertEqual(viewer.get(path).status_code, 200)
 
+    def test_owner_of_another_tenant_only_has_their_local_access(self):
+        _, foreign_owner, _ = self.w.second_tenant()
+        access.invite_member(self.w.olive, self.w.acme, foreign_owner.email, foreign_owner.name)
+        access.grant_role(self.w.olive, foreign_owner, self.w.north, "agora.site_manager")
+        viewer = signed_in(foreign_owner.email)
+
+        self.assertTrue(access.has_tenant_owner_tier(self.w.olive))
+        self.assertFalse(access.has_tenant_owner_tier(foreign_owner))
+        for role in ("agora.site_manager", "agora.tenant_admin"):
+            with self.subTest(local_role=role):
+                home = viewer.get("/")
+                listed = {item["url"] for item in home.context["shell_search"]}
+                for name in ("partner_integrations", "composer_models"):
+                    path = reverse(f"console:{name}")
+                    self.assertNotIn(path, listed)
+                    self.assertEqual(viewer.get(path).status_code, 404)
+                path = reverse("console:workflows")
+                is_admin = role == "agora.tenant_admin"
+                self.assertEqual(path in listed, is_admin)
+                self.assertEqual(viewer.get(path).status_code, 200 if is_admin else 404)
+            if role == "agora.site_manager":
+                access.revoke_role(self.w.olive, foreign_owner, self.w.north, role)
+                access.grant_role(self.w.olive, foreign_owner, self.w.acme_root, "agora.tenant_admin")
+
     def test_legacy_shell_links_keep_queries_and_pin_methods(self):
         bookmarks = {
             "/orient/boards/": "/monitor/analytics/",

@@ -19,6 +19,11 @@
 <p>Measure ABOS components against these live examples in the default theme, in light and dark.</p>
 <p>The Analytics composer row follows this guide. Other Analytics components use a separate library.</p>
 
+<section id="account-entry" aria-labelledby="account-entry-heading">
+  <h2 id="account-entry-heading">Sign-in and password recovery</h2>
+  <p>Use the shared sign-in layout with the default jungleSTEM palette and follow the device’s light or dark setting. Apply this treatment to sign-in, reset requests, and the shared password setup page, including confirmation and invalid-link states.</p>
+</section>
+
 <section id="composer" aria-labelledby="composer-heading">
   <h2 id="composer-heading">Analytics composer</h2>
   <ul>
@@ -163,6 +168,7 @@
   <p>Put the guide in the Help menu. Show available references as underlined links with a 24 px minimum target and a 44 px minimum on touch. Show planned references as muted, disabled labels.</p>
   <p>Group the dictionary by model or dataset. Keep the column headings in the list card when no fields are listed. Set field identifiers and type syntax in monospace.</p>
   <p>Group schema maps by product area or integration using definition lists. Show declared links in source-to-target order.</p>
+  <p>In the Component Library, use headings to group Stack, assisted Stack, and Dashboard rules. Set generated guidance in the text face and Lang examples in monospace.</p>
   <p>Group projections by integration and projection. Show the origin of each exposed field.</p>
   <ul class="help-reference-links">
     <li><a href="{% url 'core:schema_dictionary' %}">Data dictionary</a></li>
@@ -176,10 +182,12 @@
   <h2 id="lists-heading">Lists and tables</h2>
   <p>Use rows for comparable records. Use the handle where rows can be reordered, mark the current page, and explain what belongs in an empty list.</p>
   <p>In the Wiki Index, use a list card with the Updated stamp to the left of each document link. Use a 25px gap between consecutive document rows. Set the links in Type 24 using the console font.</p>
-  <p>On entity lists, stack the state filter above the + New Entity action in the right-aligned page header, above the list card. Use a 40px-high rectangular button with the standard control radius <code>--radius-button</code> (6px in the default theme, per LUX register E2, Secondary / ghost button), a white surface in the default light theme, a 1px neutral border, 16px horizontal padding, and a 16px plus glyph 8px before the label. Use the singular entity name, as in + New User. The button opens the sidecar in Add mode. Keep the record count in the list card header and default the filter to Active Only. Link each record name to its sidecar and put Deactivate and Reactivate in Edit mode. Retain deactivated records and their history.</p>
+  <p>On entity lists, stack the state filter above the + New Entity action in the right-aligned page header, above the list card. Leave 25px between the filter row and the add action. The list card moves down with that action. Use a 40px-high rectangular button with the standard control radius <code>--radius-button</code> (6px in the default theme, per LUX register E2, Secondary / ghost button), a white surface in the default light theme, a 1px neutral border, 16px horizontal padding, and a 16px plus glyph 8px before the label. Use the singular entity name, as in + New User. The button opens the sidecar in Add mode. Keep the record count in the list card header and default the filter to Active Only. Link each record name to its sidecar and put Deactivate and Reactivate in Edit mode. Retain deactivated records and their history.</p>
   <p>Integration rows are 56px at normal zoom. Switches and grips have 40px targets on desktop. Name links have a 24px minimum. All three targets have a 44px minimum on touch layouts.</p>
   <p>Use the row toggle to enable or disable an already configured integration. For an incomplete integration, show a Configure button in place of the toggle. Open the sidecar, indicate the missing configuration, and enable from there. Update the list in place after either action.</p>
   {% include "console/_partner_integration_table.html" with enabled_rows=integration_examples.enabled_rows disabled_rows=integration_examples.disabled_rows guide_example=True %}
+  <p>In the Analytics source picker, keep the icon and label in the selectable row. When reports have no upstream data, show the Capture Health badge beside the label.</p>
+  {% include "shell/_source_picker_row.html" with i=guide_source_picker_row upstream_empty_badge=upstream_empty_badge only %}
   <div class="list-card">
     {% include "canopy/_registry_toolbar.html" with title="Example events" list_url="#lists" page_sizes=page_sizes query=guide_query per_page=guide_per_page only %}
   </div>
@@ -207,6 +215,7 @@
   <h2 id="shell-heading">Shell</h2>
   <p>In light mode, every theme uses a white sidebar. The main area uses the active theme’s page background. In dark mode the sidebar retains its dark surface.</p>
   <p>The sidebar on this page shows the current destination under Configure. Open or close groups and collapse the sidebar to see its navigation states.</p>
+  <p>Show owner-only destinations in the sidebar and shell search only to the active owner of the deployment tenant. Apply the same tenant scope to direct requests.</p>
   <p>A beat chip shows the cadence and its source. Auto follows the system heartbeat. Manual shows a cadence a person set.</p>
   <div class="row">
     {% for badge in beat_badges %}

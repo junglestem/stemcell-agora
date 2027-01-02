@@ -128,6 +128,8 @@ def relation_grants(table):
         give("agora_collector", "SELECT", "INSERT", "DELETE")
     if table == "collector_snapshot_schedule":
         give("agora_app", "SELECT", "UPDATE")
+    if table == "collector_capture_state":
+        give("agora_collector", "SELECT")
     if table == "collector_capture_stat":
         give("agora_app", "SELECT", "INSERT", "UPDATE")
         give("agora_collector", *DML)
@@ -253,7 +255,7 @@ def apply_grants(connection):
                 f"GRANT UPDATE ({', '.join(sorted(columns))}) ON public.collector_state TO {role}"
             )
         cursor.execute(
-            f"GRANT UPDATE ({', '.join(sorted(CAPTURE_UPDATES))}) ON public.collector_integration TO agora_collector"
+            f"GRANT UPDATE ({', '.join(sorted(CAPTURE_UPDATES))}) ON public.collector_capture_state TO agora_collector"
         )
         cursor.execute("GRANT SELECT (integration_key) ON collector_secret.oauth_token TO agora_app")
         # The worker reads the integration's node only to attach the health event. Not the rest of the org row.
@@ -326,7 +328,7 @@ def verify_catalog(connection):
         names = {table_key(schema, table) for _, schema, table, _, _, _, _, _ in relations}
         required = {
             *KERNEL, *AUDIT, *REGISTRY, *CREDENTIALS, *CONTACTS, *FACTS, *COLLECTOR_STATE, *VIEWS,
-            "django_migrations", "registry_device_seen", "collector_integration", "collector_capture_stat",
+            "django_migrations", "registry_device_seen", "collector_integration", "collector_capture_stat", "collector_capture_state",
             "collector_schedule_revision", "collector_compression_credit",
             "collector_conformance_flag", "collector_conformance_pass", "composer_model",
             "quickbooks_source_request",
@@ -388,7 +390,7 @@ def verify_columns(cursor, role, oid, key, table_privileges):
         expected.update({(column, "UPDATE") for column in DEADLINE_UPDATES.get(role, ())})
     if key == "collector_secret.oauth_token" and role == "agora_app":
         expected.add(("integration_key", "SELECT"))
-    if key == "collector_integration" and role == "agora_collector":
+    if key == "collector_capture_state" and role == "agora_collector":
         expected.update((column, "UPDATE") for column in CAPTURE_UPDATES)
     if key == "tenancy_orgnode" and role == "agora_collector":
         expected.update({("id", "SELECT"), ("tenant_id", "SELECT")})

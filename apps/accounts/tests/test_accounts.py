@@ -165,23 +165,32 @@ class LoginScreenTests(TestCase):
         self.assertEqual(self.html.count("<a "), 2)  # the logo's home link and "Forgot password?"
         self.assertIn('<a href="/password/reset/">Forgot password?</a>', self.html)
 
-    def test_login_uses_the_default_theme_for_every_deployment_theme(self):
+    def test_account_entry_uses_the_default_theme_for_every_deployment_theme(self):
         world = testkit.World()
         logo = Path(finders.find("core/img/junglestem-logo.png")).read_bytes()
         colors = core.derive("#226622")
         core.save_generated_logo(world.acme, "#226622", colors["light"], colors["dark"], png=logo)
+        user = accounts.create_user("recover@example.com", "Recover", testkit.PASSWORD)
+        accounts.send_reset_email(user)
+        outbox.drain()
+        confirm_path = re.search(r"https?://[^/\s]+(/password/set/\S+)", mail.outbox[-1].body).group(1)
         for choice in core.theme_choices(world.acme):
             theme = choice["id"]
-            with self.subTest(theme=theme):
-                core.set_tenant_theme(world.acme, theme)
-                response = self.client.get("/login/")
-                self.assertContains(response, '<html lang="en" data-palette="junglestem" data-theme-lock="default">')
-                self.assertNotContains(response, 'id="logo-theme"')
-
-        core.set_tenant_theme(world.acme, "kind")
-        reset = self.client.get("/password/reset/")
-        self.assertContains(reset, 'data-palette="kind"')
-        self.assertNotContains(reset, "data-theme-lock")
+            core.set_tenant_theme(world.acme, theme)
+            for path, status in (
+                ("/login/", 200),
+                ("/password/reset/", 200),
+                (confirm_path, 200),
+                ("/password/set/invalid/invalid/", 400),
+            ):
+                with self.subTest(theme=theme, path=path):
+                    response = self.client.get(path)
+                    self.assertContains(
+                        response,
+                        '<html lang="en" data-palette="junglestem" data-theme-lock="default">',
+                        status_code=status,
+                    )
+                    self.assertNotContains(response, 'id="logo-theme"', status_code=status)
 
     def test_a_failed_sign_in_never_says_which_field_failed(self):
         testkit.user("ann@acme.example")

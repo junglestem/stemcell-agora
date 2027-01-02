@@ -534,6 +534,10 @@ def _cadence_plan(data, beat, mode):
 def _store_cadence(cursor, key, plan):
     if plan is None:
         return
+    from apps.commondata.collector.schedule import _clock_lock
+
+    # Keep the cadence change and settlement's deadline update ordered.
+    _clock_lock(cursor)
     if plan[0] == "auto":
         _, seconds, aligned = plan
         cursor.execute("""

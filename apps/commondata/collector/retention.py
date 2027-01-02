@@ -2,8 +2,10 @@
 
 import json
 import logging
+from time import monotonic
 
-from django.db import transaction
+from django.db import OperationalError, transaction
+from psycopg.errors import LockNotAvailable
 
 from apps.commondata.collector.catalog import RECORD_DATES, record_date_expired
 from apps.commondata.collector.compression import retain_compression_window
@@ -28,7 +30,7 @@ EXPIRED_FACTS = """
 
 
 def purge_captures(connection, now):
-    from apps.commondata.collector.schedule import POLL_LOCK_NAMESPACE
+    from apps.commondata.collector.schedule import _poll_lock
 
     threshold = cutoff(now)
     with connection.cursor() as cursor:
@@ -38,37 +40,50 @@ def purge_captures(connection, now):
         """)
         keys = [key for key, in cursor.fetchall()]
     deleted = retired = 0
+    longest_lock_window = 0.0
     for key in keys:
-        with transaction.atomic(using=connection.alias), connection.cursor() as cursor:
-            # Exclude in-flight reads, including QuickBooks' comparison against
-            # stored payloads. Binding resets also lock the integration row.
-            cursor.execute("SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (POLL_LOCK_NAMESPACE, key))
-            if not cursor.fetchone()[0]:
-                continue
-            cursor.execute("""
-                SELECT capture_generation FROM public.collector_integration
-                WHERE integration_key = %s
-            """, (key,))
-            generation = cursor.fetchone()
-            record_expired_ids = _record_expired_ids(cursor, key, threshold)
-            cursor.execute("""
-                SELECT capture_generation FROM public.collector_integration
-                WHERE integration_key = %s FOR UPDATE
-            """, (key,))
-            if cursor.fetchone() != generation:
-                # A binding reset raced the scan. Recompute on the next pass.
-                transaction.set_rollback(True, using=connection.alias)
-                continue
-            removed, tombstones = _purge_integration(cursor, key, threshold, now, record_expired_ids)
-            if not removed and not tombstones:
-                # Release locks acquired by this check even if housekeeping
-                # runs inside a caller's transaction.
-                transaction.set_rollback(True, using=connection.alias)
+        # Exclude polls across the autocommit generation read and purge.
+        # Commit that read before starting the history scan.
+        if not _poll_lock(connection, key):
+            continue
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    SELECT capture_generation FROM public.collector_capture_state
+                    WHERE integration_key = %s
+                """, (key,))
+                generation = cursor.fetchone()
+            with transaction.atomic(using=connection.alias), connection.cursor() as cursor:
+                record_expired_ids = _record_expired_ids(cursor, key, threshold)
+                removed, tombstones = _purge_integration(cursor, key, threshold, now, record_expired_ids)
+                if not removed and not tombstones:
+                    transaction.set_rollback(True, using=connection.alias)
+                    continue
+                # Validate after fact writes. Give way to queued DDL or a
+                # binding reset that may itself be waiting for those writes.
+                lock_started = monotonic()
+                cursor.execute("LOCK TABLE public.collector_capture_state IN ROW SHARE MODE NOWAIT")
+                cursor.execute("""
+                    SELECT capture_generation FROM public.collector_capture_state
+                    WHERE integration_key = %s FOR UPDATE NOWAIT
+                """, (key,))
+                if cursor.fetchone() != generation:
+                    transaction.set_rollback(True, using=connection.alias)
+                    continue
+            longest_lock_window = max(longest_lock_window, monotonic() - lock_started)
             deleted += removed
             retired += tombstones
+        except OperationalError as exc:
+            if not isinstance(exc.__cause__, LockNotAvailable):
+                raise
+            LOGGER.info("Capture purge deferred for %s due to lock contention", key)
+        finally:
+            _poll_lock(connection, key, release=True)
     if deleted or retired:
-        LOGGER.info("Capture purge (cutoff %s): facts deleted=%d, records retired=%d",
-                    threshold.isoformat(), deleted, retired)
+        LOGGER.info(
+            "Capture purge (cutoff %s): facts deleted=%d, records retired=%d, longest commit lock window=%.3fs",
+            threshold.isoformat(), deleted, retired, longest_lock_window,
+        )
     return deleted, retired
 
 

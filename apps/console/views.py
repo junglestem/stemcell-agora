@@ -46,6 +46,7 @@ from apps.commondata.services import (
     system_beat_seconds,
     update_department,
 )
+from apps.core.badges import UPSTREAM_EMPTY_BADGE
 from apps.core.configure_writes import ConfigureWriteBusy, configure_action, configure_error
 from apps.locations import services as locations
 from apps.logs import services as logs
@@ -564,6 +565,10 @@ def style_guide(request):
             collector_api_badge(enabled=True, failures=0, last_success=raised_at),
             collector_api_badge(enabled=True, failures=1, last_success=None),
         ],
+        upstream_empty_badge=UPSTREAM_EMPTY_BADGE,
+        guide_source_picker_row={
+            **integration_mark("analytics"), "state": "ready", "upstream_empty": True,
+        },
         updated_stamp_example={"generated_at": raised_at.isoformat(), "commit": "abcdef0"},
         provenance_examples=[
             {"kind": "renamed", "detail": "MetaData.LastUpdatedTime"},
@@ -1377,8 +1382,7 @@ def runbooks(request):
 
 def _health_operator(request):
     """Same gate the Health & Events placeholders used: tenant owner or tenant admin."""
-    tier, _ = access.access_resolver().access_for(request.user.pk)
-    if tier not in {"tenant_owner", "tenant_admin"}:
+    if not access.deployment_operator_tier(request.user, tenancy.deployment_tenant()):
         raise Http404("Not found.")
 
 
@@ -1709,9 +1713,8 @@ def placeholder(request, title, visibility=None):
         raise Http404("Not found.")
     if visibility == "people" and not (open_tenant(request) and base_context(request)["can_see_people"]):
         raise Http404("Not found.")
-    if visibility in {"operator", "owner"}:
-        tier, _ = access.access_resolver().access_for(request.user.pk)
-        allowed_tiers = {"tenant_owner", "tenant_admin"} if visibility == "operator" else {"tenant_owner"}
-        if tier not in allowed_tiers:
-            raise Http404("Not found.")
+    if visibility == "operator":
+        _health_operator(request)
+    if visibility == "owner" and not _is_tenant_owner(request):
+        raise Http404("Not found.")
     return render(request, "console/placeholder.html", {"title": title})

@@ -61,11 +61,13 @@ def logo_theme_for(tenant):
 
 
 def uses_default_theme(request):
-    """The main login and public intake use the default palette and mode."""
+    """Sign-in, password setup and recovery, and public intake use the default theme."""
     match = getattr(request, "resolver_match", None)
     name = getattr(match, "url_name", "") or ""
     app = getattr(match, "app_name", "")
-    return (app, name) == ("accounts", "login") or (app == "intake" and not name.startswith("admin"))
+    if app == "accounts":
+        return name in {"login", "reset_request", "set_password"}
+    return app == "intake" and not name.startswith("admin")
 
 
 def resolve_tenant_theme(tenant):

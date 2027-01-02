@@ -15,9 +15,12 @@ from django.db import connections, transaction
 from apps.commondata.collector.health import PARTIAL_RETRY_BOUND
 from apps.commondata.collector.heartbeat import beat_badge, effective_cadence, read_beat
 from apps.commondata.collector.pollers import DEFAULT_RUN_ORDER
+from apps.commondata.collector.pollers.analytics import REPORTS as ANALYTICS_REPORTS
 from apps.commondata.collector.stage import retained_observation_sql
 from apps.commondata.integration_labels import connection_label
-from apps.core.badges import API_BACKING_OFF, API_BROKEN, API_CONNECTED, API_PARTIAL, API_UNKNOWN
+from apps.core.badges import (
+    API_BACKING_OFF, API_BROKEN, API_CONNECTED, API_PARTIAL, API_UNKNOWN, UPSTREAM_EMPTY_BADGE,
+)
 from apps.core.services import utcnow
 
 logger = logging.getLogger(__name__)
@@ -27,6 +30,7 @@ CAPTURE_HEALTH_NOTE = (
     "An enabled integration reads as staging nothing when its latest settled run inserted no data "
     "observations. Poll-attempt rows are not data. History appended by a failed poll, or removed by "
     "retention, does not change that reading. It changes when a later settled run inserts data. "
+    "No data yet upstream means recent GA4 report pages staged successfully without data rows. "
     "API status, consecutive failures, and last success come from the collector. "
     "Partial retry is the early poll after a settled run staged only part of the configured "
     "datasets. It stops at its bound. A 429 wait is a different clock. "
@@ -177,6 +181,68 @@ def note_staged_read(integration, latency_ms, when=None):
         logger.warning("capture stat latency was not recorded: %s", type(exc).__name__)
 
 
+def upstream_empty_sources(keys, *, now=None):
+    """Report envelopes with recent settled pages and no substantive current rows."""
+    if "analytics" not in keys or settings.AGORA_DB_ALIAS not in connections:
+        return set()
+    now = now or utcnow()
+    with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+        beat = read_beat(cursor)
+        cursor.execute("""
+            SELECT i.cadence_mode, i.cadence_seconds, i.aligned_beat_seconds
+            FROM public.collector_integration AS i
+            WHERE i.integration_key = 'analytics' AND i.enabled
+        """)
+        cadence = cursor.fetchone()
+        if cadence is None:
+            return set()
+        cutoff = now - timedelta(seconds=2 * effective_cadence(*cadence, beat))
+        # Current pointers keep the full payload through Dittos. GA4 can return
+        # a zero-valued metric_total even when every breakdown is empty.
+        # Direct date-bounded reads can stage typed rows without a report page.
+        cursor.execute("""
+            SELECT COALESCE(bool_or(
+                       current.last_staged_at >= %s
+                       AND jsonb_typeof(fact.payload -> 'response') = 'object'
+                       AND fact.payload ->> 'report' IS DISTINCT FROM 'metric_total'
+                   ), false)
+                   AND NOT COALESCE(bool_or(
+                       jsonb_typeof(fact.payload #> '{response,rows}') = 'array'
+                       AND fact.payload #> '{response,rows}' <> '[]'::jsonb
+                       AND (
+                           fact.payload ->> 'report' IS DISTINCT FROM 'metric_total'
+                           OR jsonb_path_exists(fact.payload,
+                               '$.response.rows[*].metricValues[*].value ? (
+                                   @ like_regex "^[+-]?[0-9.]*[1-9][0-9.]*([eE][+-]?[0-9]+)?$"
+                               )'
+                           )
+                       )
+                   ), false)
+            FROM public.collector_integration AS i
+            JOIN public.collector_state AS state USING (integration_key)
+            JOIN public.facts_endpoint AS endpoint
+              ON endpoint.integration_key = i.integration_key
+             AND endpoint.org_node_id = i.org_node_id AND endpoint.rbac_domain = i.rbac_domain
+            JOIN public.facts_record_current AS current ON current.endpoint_id = endpoint.id
+            JOIN public.facts_fact AS fact ON fact.id = current.fact_id AND fact.endpoint_id = endpoint.id
+            WHERE i.integration_key = 'analytics' AND i.enabled
+              AND state.consecutive_failures = 0
+              AND (state.backoff_until IS NULL OR state.backoff_until <= %s)
+              AND state.last_success_at >= %s
+              AND endpoint.dataset = 'report_page'
+              AND NOT EXISTS (
+                  SELECT FROM public.facts_endpoint AS typed_endpoint
+                  JOIN public.facts_record_current AS typed
+                    ON typed.endpoint_id = typed_endpoint.id
+                  WHERE typed_endpoint.integration_key = i.integration_key
+                    AND typed_endpoint.org_node_id = i.org_node_id
+                    AND typed_endpoint.rbac_domain = i.rbac_domain
+                    AND typed_endpoint.dataset = ANY(%s)
+              )
+        """, (cutoff, now, cutoff, [kind for kind, *_ in ANALYTICS_REPORTS]))
+        return {"analytics"} if cursor.fetchone()[0] else set()
+
+
 def list_capture_health(*, include_dataset_coverage=True):
     """Read live state and committed counts, with optional staging diagnostics."""
     from apps.moab.services import INTEGRATION_NAMES
@@ -208,7 +274,8 @@ def list_capture_health(*, include_dataset_coverage=True):
         coverage = {}
         if include_dataset_coverage:
             coverage = dataset_health(cursor, [row[0] for row in stored if row[1]])
-    return [_present(row, INTEGRATION_NAMES, coverage.get(row[0]), beat) for row in stored]
+    empty = upstream_empty_sources(row[0] for row in stored if row[1])
+    return [_present(row, INTEGRATION_NAMES, coverage.get(row[0]), beat, row[0] in empty) for row in stored]
 
 
 def staged_dataset_names():
@@ -495,7 +562,7 @@ def capture_totals(rows):
     }
 
 
-def _present(row, names, coverage, beat):
+def _present(row, names, coverage, beat, upstream_empty=False):
     (key, enabled,
      measured_at, captures, changes, records, history, staged_observations,
      latency_ms, latency_at, dittos, volatile,
@@ -543,7 +610,8 @@ def _present(row, names, coverage, beat):
         "compression_baseline": baseline,
         "compression_actual": actual,
         "badges": _status_badges(
-            collector_api_badge(enabled, failures, last_success, backing_off=waiting) if enabled else None,
+            collector_api_badge(enabled, failures, last_success, backing_off=waiting, upstream_empty=upstream_empty)
+            if enabled else None,
             _compression_badge(compression),
             beat_badge(cadence_mode, seconds),
         ),
@@ -754,12 +822,14 @@ def backing_off(moment, now=None):
     return moment > now
 
 
-def collector_api_badge(enabled, failures, last_success, backing_off=False):
-    """Present the recorded poll outcome, independent of dataset settlement."""
+def collector_api_badge(enabled, failures, last_success, backing_off=False, *, upstream_empty=False):
+    """Present poll health, including verified upstream emptiness after settlement."""
     if enabled and backing_off:
         return _badge("api", "API", API_BACKING_OFF, "warning")
     if enabled and failures:
         return _badge("api", "API", API_BROKEN, "negative")
+    if enabled and upstream_empty:
+        return UPSTREAM_EMPTY_BADGE
     if enabled and last_success is not None:
         return _badge("api", "API", API_CONNECTED, "positive")
     return _badge("api", "API", API_UNKNOWN, "neutral")

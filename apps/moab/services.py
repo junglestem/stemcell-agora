@@ -28,7 +28,7 @@ from .model_registry import (
 
 STARRED_TEMPLATES = "starred_templates"
 PREFERENCES = {
-    STARRED_TEMPLATES: dict,  # Integration key → template label.
+    STARRED_TEMPLATES: dict,  # Integration key → template label. "" is an explicit clear.
 }
 
 

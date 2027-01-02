@@ -112,6 +112,36 @@ def _title(raw) -> str:
     return title
 
 
+def _slug(title: str) -> str:
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", title).strip("-").lower()[:MAX_TITLE].strip("-")
+    return slug if _LABEL.fullmatch(slug or "") else "template"
+
+
+def _label_taken(label: str) -> bool:
+    return Pin.objects.filter(kind=Pin.TEMPLATE, label=label, version=1, retired=False).exists()
+
+
+def _fresh_label(title: str) -> str:
+    """A unique label for a template the shelf saved without one. The star stores that label."""
+    base = _slug(title)
+    candidate = base
+    for number in range(2, 50):
+        if not _label_taken(candidate):
+            return candidate
+        suffix = f"-{number}"
+        candidate = f"{base[:MAX_TITLE - len(suffix)].strip('-')}{suffix}"
+    raise TemplateError("That template label is already in use.", status=409)
+
+
+def _check_label(label: str) -> None:
+    if label != "" and (not isinstance(label, str) or not _LABEL.fullmatch(label)):
+        raise TemplateError("Use up to 120 ASCII letters, digits, hyphens, or underscores for the label.")
+
+
+def _label_conflict(exc: IntegrityError) -> bool:
+    return getattr(getattr(exc.__cause__, "diag", None), "constraint_name", None) == "one_active_template_per_label"
+
+
 def _binding(raw) -> str:
     if raw not in BINDINGS:
         raise TemplateError("Choose an exact dataset or an open binding.")
@@ -322,7 +352,30 @@ def _star_context(pin):
     return None
 
 
+# A missing entry means this viewer has not chosen. QuickBooks then opens QBO-01.
+# An empty string is an explicit clear, and that choice stays on the next visit.
+STANDARD_LABELS = {"quickbooks": "QBO-01"}
+
+
+def _chosen_label(stars, context):
+    """The viewer's label, '' when they cleared it, or None when they have not chosen."""
+    if context not in stars:
+        return None
+    label = stars[context]
+    if isinstance(label, str) and _LABEL.fullmatch(label):
+        return label
+    return ""
+
+
+def _marked(stars, context, label):
+    chosen = _chosen_label(stars, context)
+    if chosen is None:
+        return STANDARD_LABELS.get(context) == label
+    return chosen == label
+
+
 def set_star(user, scope, key, starred):
+    """Remember one label for this integration, or record that the viewer cleared it."""
     pin = current(key)
     context = _star_context(pin) if pin and can_load(user, pin) else None
     if context is None or context not in scope.integration_keys:
@@ -332,8 +385,10 @@ def set_star(user, scope, key, starred):
         stars = _stars(row.values)
         if starred:
             stars[context] = pin.label
-        elif stars.get(context) == pin.label:
-            stars.pop(context)
+        else:
+            current_label = stars[context] if context in stars else STANDARD_LABELS.get(context)
+            if current_label == pin.label:
+                stars[context] = ""
         if stars:
             row.values[STARRED_TEMPLATES] = stars
         else:
@@ -342,10 +397,19 @@ def set_star(user, scope, key, starred):
 
 
 def default_for(user, sources):
+    """The template a single-integration context opens.
+
+    No personal star on QuickBooks opens QBO-01. A stored empty label does not.
+    """
     if len(sources) != 1 or sources[0] not in INTEGRATION_NAMES:
         return None
-    pin = current_by_label(starred_labels(user).get(sources[0]))
-    if pin is None or _star_context(pin) != sources[0]:
+    context = sources[0]
+    chosen = _chosen_label(starred_labels(user), context)
+    label = STANDARD_LABELS.get(context) if chosen is None else chosen
+    if not label:
+        return None
+    pin = current_by_label(label)
+    if pin is None or _star_context(pin) != context:
         return None
     frame = frame_for(user, pin.template_key)
     if frame and frame["spec"]["keys"] == sources:
@@ -364,10 +428,12 @@ def _describe(pin: Pin, *, owner: bool, stars, scope) -> dict:
         "removable": owner,
         "load_label": "Load this template",
     }
+    if pin.label:
+        item["label"] = pin.label
     context = _star_context(pin)
     if context and context in scope.integration_keys:
         item["star_context"] = context
-        item["starred"] = stars.get(context) == pin.label
+        item["starred"] = _marked(stars, context, pin.label)
     if owner:
         item["remove_label"] = "Delete template"
         item["audience"] = list(pin.audience or [])
@@ -414,25 +480,30 @@ def _audit(user, action, pin: Pin):
     })
 
 
-def create(user, spec: dict, *, title, binding, audience, question="", label="") -> Pin:
+def create(user, spec: dict, *, title, binding, audience, question="", label="", ensure_label=False) -> Pin:
     _require_author(user)
     _binding(binding)
     title = _title(title)
-    if label != "" and (not isinstance(label, str) or not _LABEL.fullmatch(label)):
-        raise TemplateError("Use up to 120 ASCII letters, digits, hyphens, or underscores for the label.")
+    _check_label(label)
     nodes = _audience(user, audience)
     stored = template_spec(spec)
     template_key = uuid.uuid4().hex
-    try:
-        with transaction.atomic(using=router.db_for_write(Pin)):
-            pin = _write(
-                user, template_key=template_key, version=1, title=title, audience=nodes,
-                spec=stored, question=question, label=label,
-            )
-    except IntegrityError as exc:
-        if getattr(getattr(exc.__cause__, "diag", None), "constraint_name", None) == "one_active_template_per_label":
-            raise TemplateError("That template label is already in use.", status=409) from exc
-        raise
+    attempts = 5 if label == "" and ensure_label else 1
+    pin = None
+    for attempt in range(attempts):
+        try:
+            with transaction.atomic(using=router.db_for_write(Pin)):
+                chosen = _fresh_label(title) if label == "" and ensure_label else label
+                pin = _write(
+                    user, template_key=template_key, version=1, title=title, audience=nodes,
+                    spec=stored, question=question, label=chosen,
+                )
+            break
+        except IntegrityError as exc:
+            if not _label_conflict(exc) or label != "" or not ensure_label or attempt + 1 == attempts:
+                if _label_conflict(exc):
+                    raise TemplateError("That template label is already in use.", status=409) from exc
+                raise
     _audit(user, "dashboard_template.save", pin)
     return pin
 
@@ -471,29 +542,52 @@ def revise_profile(user, template_key: str, *, title, binding, audience, spec, q
     return pin
 
 
-def revise(user, template_key: str, *, title, binding, audience, spec=None, question=None, copy_version=None) -> Pin:
+def _reserve_label(template_key: str, previous: Pin, title: str, requested) -> str:
+    """Keep the label the star already stores. A blank template takes one on the next save."""
+    if previous.label:
+        return previous.label
+    if requested is None or requested == "":
+        chosen = _fresh_label(title)
+    elif not isinstance(requested, str) or not _LABEL.fullmatch(requested):
+        raise TemplateError("Use up to 120 ASCII letters, digits, hyphens, or underscores for the label.")
+    else:
+        chosen = requested
+    original = previous if previous.version == 1 else _versions(template_key).filter(version=1).first()
+    if original is not None and not original.label:
+        original.label = chosen
+        original.save(update_fields=["label"])
+    return chosen
+
+
+def revise(user, template_key: str, *, title, binding, audience, spec=None, question=None, copy_version=None, label=None) -> Pin:
     """Append the next version. The previous row's spec is left as it was."""
     _require_author(user)
     _binding(binding)
     title = _title(title)
     nodes = _audience(user, audience)
-    with transaction.atomic(using=router.db_for_write(Pin)):
-        _versions(template_key).select_for_update().filter(version=1).first()
-        previous = _versions(template_key).select_for_update().first()
-        if previous is None:
-            raise TemplateError("That template is not available to you.", status=404)
-        if spec is None:
-            source = previous if copy_version is None else _versions(template_key).filter(version=copy_version).first()
-            if source is None:
-                raise TemplateError("That version is not available.", status=404)
-            spec = spec_of(source)
-            question = source.question if question is None else question
-        stored = template_spec(spec)
-        pin = _write(
-            user, template_key=template_key, version=previous.version + 1, title=title,
-            audience=nodes, spec=stored, question=question if question is not None else previous.question,
-            label=previous.label,
-        )
+    try:
+        with transaction.atomic(using=router.db_for_write(Pin)):
+            _versions(template_key).select_for_update().filter(version=1).first()
+            previous = _versions(template_key).select_for_update().first()
+            if previous is None:
+                raise TemplateError("That template is not available to you.", status=404)
+            if spec is None:
+                source = previous if copy_version is None else _versions(template_key).filter(version=copy_version).first()
+                if source is None:
+                    raise TemplateError("That version is not available.", status=404)
+                spec = spec_of(source)
+                question = source.question if question is None else question
+            stored = template_spec(spec)
+            chosen = _reserve_label(template_key, previous, title, label)
+            pin = _write(
+                user, template_key=template_key, version=previous.version + 1, title=title,
+                audience=nodes, spec=stored, question=question if question is not None else previous.question,
+                label=chosen,
+            )
+    except IntegrityError as exc:
+        if _label_conflict(exc):
+            raise TemplateError("That template label is already in use.", status=409) from exc
+        raise
     _audit(user, "dashboard_template.save", pin)
     return pin
 

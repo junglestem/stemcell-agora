@@ -66,6 +66,7 @@ def collection(request):
         pin = templates.create(
             request.user, spec, title=body.get("title"), binding=body.get("binding"),
             audience=body.get("audience"), question=question,
+            label=body.get("label") or "", ensure_label=True,
         )
     except templates.TemplateError as exc:
         return _error(exc)
@@ -80,6 +81,7 @@ def _revise(request, template_key, body, *, spec, question):
     pin = templates.revise(
         request.user, template_key, title=body.get("title"), binding=body.get("binding"),
         audience=body.get("audience"), spec=spec, question=question, copy_version=copy_version,
+        label=body.get("label") if isinstance(body.get("label"), str) else None,
     )
     return _saved(request, pin)
 

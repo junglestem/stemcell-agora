@@ -17,6 +17,12 @@
   let shelf = [];
   try { shelf = JSON.parse(document.getElementById("dashboard-templates")?.textContent || "[]"); } catch (e) { shelf = []; }
   let capture = null;  // the board the next save writes: {answer, interaction} or {pin} or {template}
+  let labelFollowsTitle = true;
+
+  function slug(value) {
+    const cleaned = String(value || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 120);
+    return cleaned || "template";
+  }
 
   function card(item) {
     const node = document.createElement("span");
@@ -93,7 +99,13 @@
     if (saveButton.disabled) return;
     capture = board;
     editor.hidden = false;
-    editor.elements.title.value = title.trim().slice(0, 120);
+    const name = title.trim().slice(0, 120);
+    editor.elements.title.value = name;
+    const field = editor.elements.label;
+    const existing = item?.label || "";
+    field.readOnly = Boolean(board.template && existing);
+    labelFollowsTitle = !field.readOnly && !existing;
+    field.value = existing || slug(name);
     editor.elements.binding.value = item?.binding || "exact";
     editor.querySelectorAll("[data-audience]").forEach((choice) => {
       choice.setAttribute("aria-pressed", String(item?.audience?.includes(choice.dataset.audience) || false));
@@ -109,10 +121,12 @@
   async function save(event) {
     event.preventDefault();
     if (!capture || saveButton.disabled) return;
+    if (!editor.reportValidity()) return;
     const fields = new FormData(editor);
     const body = {
       ...capture,
       title: fields.get("title"),
+      label: fields.get("label"),
       binding: fields.get("binding"),
       audience: Array.from(editor.querySelectorAll('[data-audience][aria-pressed="true"]'), (row) => row.dataset.audience),
     };
@@ -197,6 +211,12 @@
     label.click();
   });
 
+  editor?.elements.title.addEventListener("input", () => {
+    const field = editor.elements.label;
+    if (!field || !labelFollowsTitle || field.readOnly) return;
+    field.value = slug(editor.elements.title.value);
+  });
+  editor?.elements.label?.addEventListener("input", () => { labelFollowsTitle = false; });
   editor?.addEventListener("submit", save);
   editor?.addEventListener("click", (event) => {
     const choice = event.target.closest("[data-audience]");

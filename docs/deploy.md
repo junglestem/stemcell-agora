@@ -177,6 +177,20 @@ test "$(cat .migration-build-sha)" = '<release sha>' && python manage.py migrate
 
 Deploy that same commit to `agora-web` after the migration succeeds. Web pre-deploy runs `migrate --check`.
 
+### Collector during schema rollout
+
+Install the guarded `agora-collector` build before relying on this protection for a
+schema change. If replacing an older, unguarded collector in a schema-changing
+release, suspend it and verify it has stopped before running the migration job.
+
+Run schema changes through `migrate_agora`. Its exclusive PostgreSQL advisory
+lock waits for active guarded collector wakes to finish. New wakes skip polling
+while the migration holds the lock or while the applied migration set differs
+from the worker build. Deferred wakes create no integration failure records.
+After the migration job succeeds, deploy the same commit to `agora-collector`
+and confirm polling resumes with the new revision. The Blueprint leaves the
+collector deploy manual.
+
 ## jungleSTEM collector reconciliation
 
 After the updated migration base is deployed, run this command as a one-off job on that base.

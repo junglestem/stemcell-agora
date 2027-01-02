@@ -20,7 +20,7 @@ from django.test import override_settings
 from django.urls import reverse
 
 from apps.commondata.collector import schedule
-from apps.commondata.collector.retention import purge_captures
+from apps.commondata.collector.retention import sweep
 from apps.commondata.collector.stage import Outcome, Record, stage_records
 from apps.commondata.collector.vault import KEY_ENV
 from apps.core.services import utcnow
@@ -129,14 +129,25 @@ class ConfigureContentionTests(RealCommitTestCase):
 
         for work, model, expected in (
             (settle, "vendor/one", 1),
-            (lambda: purge_captures(connection, now), "vendor/two", (1, 1)),
+            (lambda: sweep(connection, now, apply=True), "vendor/two", {
+                "logs": 0, "capture_history_snapshots": 0, "staged_fact_history": 1,
+                "source_records_retired": 1, "compression_credits": 0, "schedule_revisions": 0,
+            }),
         ):
             with self.subTest(model=model), ThreadPoolExecutor(max_workers=1) as pool:
                 locked, release = Event(), Event()
 
                 def wait_after_lock(execute, sql, params, many, context):
                     result = execute(sql, params, many, context)
-                    if isinstance(sql, str) and "SELECT capture_generation" in sql and "FOR UPDATE" in sql:
+                    # Settlement locks the generation column directly. The sweep
+                    # locks that same row as FOR UPDATE OF state after the scan.
+                    holds_capture_state = (
+                        isinstance(sql, str)
+                        and "collector_capture_state" in sql
+                        and "capture_generation" in sql
+                        and "FOR UPDATE" in sql
+                    )
+                    if holds_capture_state:
                         locked.set()
                         if not release.wait(60):
                             raise AssertionError("Configure saves did not finish while the worker held the lock")

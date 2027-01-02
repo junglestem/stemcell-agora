@@ -1190,7 +1190,7 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 .entity-list-actions .list-tabs a { border-radius: var(--radius-button); }
 .list-tabs [aria-current="page"] {
   background: var(--panel);
-  border-color: var(--focus-ring);
+  border-color: var(--text);
   box-shadow: var(--shadow-raise);
   font-weight: 600;
 }

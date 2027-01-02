@@ -325,6 +325,34 @@ class PlaidPollSetTests(SimpleTestCase):
         )
         self.assertNotIn("PLAID_ACCESS_TOKEN", {kwargs["json"].get("access_token") for _, _, kwargs in calls})
 
+    def test_liabilities_invalid_product_is_scoped_to_the_refused_item(self):
+        def handler(method, url, kwargs):
+            item = kwargs["json"]["access_token"]
+            if url.endswith("/liabilities/get"):
+                if item == "item-square":
+                    return 400, {"error_code": "INVALID_PRODUCT"}, None
+                return 200, {"liabilities": {"credit": [{"account_id": "acc-item-bank"}]}}, None
+            return _unit_surface(url, kwargs, item=item, account=f"acc-{item}")
+
+        outcome, _ = run(plaid.poll, {
+            "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret",
+            "PLAID_ACCESS_TOKEN:item-square": "item-square",
+            "PLAID_ACCESS_TOKEN:item-bank": "item-bank",
+        }, {"PLAID_ENVIRONMENT": "production", "PLAID_ITEMS": ["item-square", "item-bank"]}, handler)
+
+        self.assertFalse(outcome.failed)
+        self.assertIsNone(outcome.error_class)
+        self.assertEqual(outcome.complete_datasets, set(plaid.DATASETS) - {"liability", "liability_apr"})
+        self.assertEqual(
+            [(row.dataset, row.error_class, row.scope) for row in outcome.records if row.state == "failed"],
+            [("liability", "INVALID_PRODUCT", {"account": "item-square"})],
+        )
+        self.assertEqual(
+            {(row.dataset, row.scope["account"]) for row in outcome.records if row.state == "settled"},
+            {(dataset, item) for dataset in ("item", "account", "balance", "transaction")
+             for item in ("item-square", "item-bank")} | {("liability", "item-bank")},
+        )
+
     def test_one_item_failing_still_stages_the_other_and_records_only_that_item(self):
         def handler(method, url, kwargs):
             token = kwargs["json"]["access_token"]

@@ -185,6 +185,8 @@
   <p>Integration rows are 56px at normal zoom. Switches and grips have 40px targets on desktop. Name links have a 24px minimum. All three targets have a 44px minimum on touch layouts.</p>
   <p>Use the row toggle to enable or disable an already configured integration. For an incomplete integration, show a Configure button in place of the toggle. Open the sidecar, indicate the missing configuration, and enable from there. Update the list in place after either action.</p>
   {% include "console/_partner_integration_table.html" with enabled_rows=integration_examples.enabled_rows disabled_rows=integration_examples.disabled_rows guide_example=True %}
+  <p>In the Analytics source picker, keep the icon and label in the selectable row. When reports have no upstream data, show the Capture Health badge beside the label.</p>
+  {% include "shell/_source_picker_row.html" with i=guide_source_picker_row upstream_empty_badge=upstream_empty_badge only %}
   <div class="list-card">
     {% include "canopy/_registry_toolbar.html" with title="Example events" list_url="#lists" page_sizes=page_sizes query=guide_query per_page=guide_per_page only %}
   </div>

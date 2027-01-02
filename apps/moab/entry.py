@@ -13,8 +13,9 @@ from django.views.decorators.vary import vary_on_headers
 
 from apps.access import services as access
 from apps.accounts import services as accounts
-from apps.commondata.services import system_beat_seconds
+from apps.commondata.services import system_beat_seconds, upstream_empty_sources
 from apps.console import services as console
+from apps.core.badges import UPSTREAM_EMPTY_BADGE
 from apps.tenancy import services as tenancy
 
 from . import composer_client, dashboard_templates, document_views, feedback_export, integrations, query_history, query_views, rotation, selected_context, smart_board
@@ -142,6 +143,7 @@ def _board(request, panel="board", source=None, *, refresh=False):
     offered = {item["key"]: item for item in integrations.available(scope)}
     if source is not None and (source not in INTEGRATION_NAMES or source not in scope.integration_keys):
         raise Http404
+    empty_sources = upstream_empty_sources(offered)
     tiles = []
     names = integration_names((key for key in INTEGRATION_NAMES if key in scope.integration_keys), names=INTEGRATION_NAMES)
     for key, name in names.items():
@@ -150,6 +152,7 @@ def _board(request, panel="board", source=None, *, refresh=False):
             **integration_mark(key, label=name), "default_name": INTEGRATION_NAMES[key],
             "name_suffix": name[len(INTEGRATION_NAMES[key]):], "title": item["description"] if item else "Query reader unavailable",
             "state": "ready" if item else "unavailable", "selected": key == source,
+            "upstream_empty": key in empty_sources,
         })
     documents = document_views.drawer_for(scope)
     # A source slug addresses that page. Every other entry reopens the stored context, or ABOS when there is none.
@@ -189,13 +192,17 @@ def _board(request, panel="board", source=None, *, refresh=False):
         return {
             "pins": pins,
             "templates": dashboard_templates.library(request.user, scope),
-            "sources": {tile["key"]: {"state": tile["state"], "title": tile["title"]} for tile in app_tiles},
+            "sources": {
+                tile["key"]: {field: tile[field] for field in ("state", "title", "upstream_empty")}
+                for tile in app_tiles
+            },
         }, None
     page = {
         "refresh_beat": system_beat_seconds(),
         "board_title": names[source] if source else "Analytics",
         "board_panel": panel,
         "selector": {"integrations": app_tiles},
+        "upstream_empty_badge": UPSTREAM_EMPTY_BADGE,
         "abos_mark": ABOS_MARK,
         "scope_baseline": not any(tile["selected"] for tile in tiles) and not any(
             document["selected"] for document in documents["documents"]),

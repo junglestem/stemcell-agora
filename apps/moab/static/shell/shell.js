@@ -238,6 +238,8 @@
       tile.dataset.state = ready ? "ready" : "unavailable";
       tile.classList.toggle("unavail", !ready);
       tile.draggable = ready;
+      const upstreamStatus = tile.querySelector("[data-upstream-status]");
+      if (upstreamStatus) upstreamStatus.hidden = !ready || !update.upstream_empty;
       tile.title = update?.title || "Query reader unavailable";
       if (ready) tile.removeAttribute("aria-disabled");
       else tile.setAttribute("aria-disabled", "true");

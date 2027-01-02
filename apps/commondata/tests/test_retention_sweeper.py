@@ -76,7 +76,7 @@ class RetentionSweeperTests(TestCase):
                 VALUES ('quickbooks', %s, 'auto', 120), ('quickbooks', %s, 'auto', 180)
             """, (old - timedelta(days=1), old))
         expected = dict(logs=1, capture_history_snapshots=1, staged_fact_history=4,
-                        compression_credits=0, schedule_revisions=1)
+                        source_records_retired=0, compression_credits=0, schedule_revisions=1)
         self.assertEqual(sweep(connection, now), expected)
         self.assertEqual(LogEntry.objects.filter(summary="Expired").count(), 1)
         self.assertEqual(sweep(connection, now, apply=True), expected)
@@ -94,3 +94,38 @@ class RetentionSweeperTests(TestCase):
         self.assertFalse(LogEntry.objects.filter(summary="Expired").exists())
         self.assertTrue(LogEntry.objects.filter(detail__staged_fact_history=3).exists())
         self.assertEqual(sweep(connection, now, apply=True), dict.fromkeys(expected, 0))
+
+    def test_report_and_apply_remove_credits_before_the_surviving_snapshot_span(self):
+        now = timezone.now()
+        node = World().north
+        call_command("seed_collector_config", org_node_id=node.pk, stdout=StringIO())
+        for key, old, beat in (
+            ("quickbooks", cutoff(now) - timedelta(days=1), cutoff(now)),
+            ("websites", now - timedelta(days=31), now - timedelta(days=1)),
+        ):
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    INSERT INTO facts_endpoint (integration_key, dataset, org_node_id, rbac_domain, category)
+                    VALUES (%s, 'fixture', %s, 'operational', 'source') RETURNING id
+                """, (key, node.pk))
+                endpoint, = cursor.fetchone()
+                cursor.execute("""
+                    INSERT INTO facts_fact (endpoint_id, source_record, observed_at, captured_at, state, payload)
+                    VALUES (%s, 'one', %s, %s, 'settled', '{"value":1}'),
+                           (%s, 'one', %s, %s, 'settled', '{"value":2}')
+                """, (endpoint, old, old, endpoint, now, now))
+                cursor.execute("""
+                    INSERT INTO collector_compression_credit (integration_key, endpoint_id, effective_at, credits)
+                    VALUES (%s, %s, %s, 1), (%s, %s, %s, 1)
+                """, (key, endpoint, beat, key, endpoint, now))
+
+        report = sweep(connection, now)
+        self.assertEqual(report["compression_credits"], 2)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM collector_compression_credit")
+            self.assertEqual(cursor.fetchone(), (4,))
+
+        self.assertEqual(sweep(connection, now, apply=True), report)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT effective_at FROM collector_compression_credit ORDER BY integration_key")
+            self.assertEqual(cursor.fetchall(), [(now,), (now,)])

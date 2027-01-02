@@ -10,6 +10,7 @@ from django.db import OperationalError, transaction
 from psycopg.errors import LockNotAvailable
 
 from apps.commondata.collector.catalog import RECORD_DATES, record_date_expired
+from apps.commondata.collector.compression import retain_compression_window
 from apps.commondata.collector.pollers import websites
 from apps.commondata.collector.window import cutoff
 from apps.logs.services import record, sweep_entries
@@ -21,14 +22,37 @@ BATCH_SIZE = 1000
 # An anchor is required when a kept Ditto resolves to it, even when older
 # Dittos between the two are simultaneously removed. Tombstones are change-run
 # boundaries and must survive while any earlier settled history survives.
+# Retire sources using the annual capture clock or catalog date. An in-window
+# Ditto can keep an older payload current when only its capture clock expired.
 FACT_CANDIDATES = """
     WITH policy AS (
-        SELECT %s::text AS key, %s::boolean AS probe_clock, %s::timestamptz AS cutoff
+        SELECT %s::text AS key, %s::boolean AS probe_clock, %s::timestamptz AS cutoff,
+               %s::timestamptz AS source_cutoff
     ), record_expiry AS (
         SELECT unnest(%s::bigint[]) AS id
+    ), retiring AS MATERIALIZED (
+        SELECT current.endpoint_id, current.source_record,
+               COALESCE(current.last_seen, fact.observed_at) AS last_seen
+        FROM public.facts_record_current current
+        JOIN public.facts_fact fact ON fact.id = current.fact_id
+        JOIN public.facts_endpoint endpoint ON endpoint.id = current.endpoint_id
+        JOIN policy ON endpoint.integration_key = policy.key
+        LEFT JOIN record_expiry ON record_expiry.id = fact.id
+        WHERE endpoint.category = 'source'
+          AND (record_expiry.id IS NOT NULL OR (
+              COALESCE(fact.captured_at, LEAST(fact.staged_at, fact.observed_at)) < policy.source_cutoff
+              AND NOT EXISTS (
+                  SELECT FROM public.facts_fact ditto
+                  WHERE ditto.endpoint_id = current.endpoint_id AND ditto.source_record = current.source_record
+                    AND ditto.observed_at = current.last_seen AND ditto.observed_at > fact.observed_at
+                    AND ditto.state = 'settled' AND ditto.marker = 'ditto'
+                    AND COALESCE(ditto.captured_at, LEAST(ditto.staged_at, ditto.observed_at)) >= policy.source_cutoff
+              )
+          ))
     ), expired AS MATERIALIZED (
         SELECT fact.id, fact.endpoint_id, fact.source_record, fact.observed_at, fact.state, fact.marker,
-               endpoint.latest_settled_fact_id, current.fact_id AS current_id,
+               CASE WHEN retiring.endpoint_id IS NULL THEN endpoint.latest_settled_fact_id END AS latest_settled_fact_id,
+               CASE WHEN retiring.endpoint_id IS NULL THEN current.fact_id END AS current_id,
                record_expiry.id IS NOT NULL AS record_expired, policy.probe_clock, policy.cutoff
         FROM public.facts_fact fact
         JOIN public.facts_endpoint endpoint ON endpoint.id = fact.endpoint_id
@@ -36,11 +60,14 @@ FACT_CANDIDATES = """
         LEFT JOIN record_expiry ON record_expiry.id = fact.id
         LEFT JOIN public.facts_record_current current
           ON current.endpoint_id = fact.endpoint_id AND current.source_record = fact.source_record
+        LEFT JOIN retiring ON retiring.endpoint_id = fact.endpoint_id AND retiring.source_record = fact.source_record
         WHERE (CASE WHEN policy.probe_clock THEN fact.observed_at
                     ELSE COALESCE(fact.captured_at, LEAST(fact.staged_at, fact.observed_at)) END < policy.cutoff
                OR record_expiry.id IS NOT NULL)
-          AND fact.id IS DISTINCT FROM endpoint.latest_settled_fact_id
-          AND fact.id IS DISTINCT FROM current.fact_id
+          AND (retiring.endpoint_id IS NOT NULL OR (
+              fact.id IS DISTINCT FROM endpoint.latest_settled_fact_id
+              AND fact.id IS DISTINCT FROM current.fact_id
+          ))
     ), anchors AS MATERIALIZED (
         SELECT DISTINCT base.id
         FROM expired base
@@ -104,7 +131,7 @@ def sweep(connection, now, *, apply=False):
     """Report or trim using the same candidate sets. Skip busy integrations."""
     threshold = cutoff(now)
     counts = dict(logs=0, capture_history_snapshots=0, staged_fact_history=0,
-                  compression_credits=0, schedule_revisions=0)
+                  source_records_retired=0, compression_credits=0, schedule_revisions=0)
     skipped = []
     longest_lock_window = 0.0
     with connection.cursor() as cursor:
@@ -190,20 +217,44 @@ def _trim_integration(cursor, key, now, threshold, apply):
     expired_ids = _record_expired_ids(cursor, key, threshold)
     shorter = key == "websites"
     fact_cutoff = now - timedelta(days=websites.RETENTION_DAYS) if shorter else threshold
-    params = key, shorter, fact_cutoff, expired_ids
+    params = key, shorter, fact_cutoff, threshold, expired_ids
     if apply:
-        cursor.execute(FACT_CANDIDATES + """
-            DELETE FROM public.facts_fact fact USING doomed WHERE fact.id = doomed.id
-        """, params)
-        facts = cursor.rowcount
+        cursor.execute(FACT_CANDIDATES + """, retired AS (
+            INSERT INTO public.facts_fact (endpoint_id, source_record, observed_at, captured_at, state, marker)
+            SELECT endpoint_id, source_record, GREATEST(%s, last_seen + interval '1 microsecond'),
+                   %s, 'settled', 'tombstone'
+            FROM retiring
+            RETURNING id
+        ), repointed AS (
+            UPDATE public.facts_endpoint endpoint
+            SET latest_settled_fact_id = (
+                SELECT keeper.id FROM public.facts_fact keeper
+                WHERE keeper.endpoint_id = endpoint.id
+                  AND keeper.state = 'settled' AND keeper.marker <> 'tombstone'
+                  AND NOT EXISTS (SELECT FROM doomed WHERE id = keeper.id)
+                ORDER BY keeper.observed_at DESC, keeper.id DESC LIMIT 1
+            )
+            WHERE endpoint.latest_settled_fact_id IN (SELECT id FROM doomed)
+        )
+        SELECT ARRAY(SELECT id FROM doomed), (SELECT count(*) FROM retired)
+        """, (*params, now, now))
+        doomed, retired = cursor.fetchone()
+        # Let the tombstone trigger clear current pointers before deleting
+        # facts referenced by them.
+        facts = 0
+        for start in range(0, len(doomed), BATCH_SIZE):
+            cursor.execute("DELETE FROM public.facts_fact WHERE id = ANY(%s)", (doomed[start:start + BATCH_SIZE],))
+            facts += cursor.rowcount
+        credits = retain_compression_window(cursor, key)
     else:
-        cursor.execute(FACT_CANDIDATES + "SELECT count(*) FROM doomed", params)
-        facts = cursor.fetchone()[0]
+        cursor.execute(FACT_CANDIDATES + "SELECT (SELECT count(*) FROM doomed), (SELECT count(*) FROM retiring)", params)
+        facts, retired = cursor.fetchone()
+        credits = retain_compression_window(cursor, key, apply=False, candidates=(FACT_CANDIDATES, params))
     return {
         "capture_history_snapshots": _trim(cursor, "collector_run", RUN_FILTER, (key, threshold, key), apply),
         "staged_fact_history": facts,
-        "compression_credits": _trim(cursor, "collector_compression_credit",
-                                     "integration_key = %s AND effective_at < %s", (key, fact_cutoff), apply),
+        "source_records_retired": retired,
+        "compression_credits": credits,
         "schedule_revisions": _trim(cursor, "collector_schedule_revision", REVISION_FILTER,
                                     (key, threshold, key, threshold), apply),
     }

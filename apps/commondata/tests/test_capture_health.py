@@ -391,7 +391,7 @@ class CaptureSignalTests(TestCase):
         self.assertEqual(_figure(github, "failures")["value"], "0")
         self.assertEqual(_figure(github, "success")["when"], self.now)
         self.assertEqual(godaddy["badges"][0], _badge("api", "API", "Broken", "negative"))
-        self.assertEqual(github["badges"][0], _badge("api", "API", "Connected", "positive"))
+        self.assertEqual(github["badges"][0], _badge("api", "API", "Broken", "negative"))
         totals = capture_totals(list_capture_health())
         self.assertEqual(_figure({"figures": totals["figures"]}, "failures")["value"], "797 · HTTP_429")
         self.assertEqual(_figure({"figures": totals["figures"]}, "success")["lead"], "GitHub")

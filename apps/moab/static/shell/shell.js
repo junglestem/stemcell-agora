@@ -478,7 +478,7 @@
 
   // The interpretation of a generated dashboard (#204): which integration it read, which entities and fields it used, and how it narrowed them, in the schema's own names, so the
   // person can see what the dashboard is made of and correct it. The sentence is the model's reading; the list under it is built by the server from the validated queries.
-  function interpretation(info, datasets, fromCache) {
+  function interpretation(info, datasets) {
     const card = el("section", "interp");
     card.setAttribute("aria-label", "How this was interpreted");
     const head = el("div", "interp-head");
@@ -515,7 +515,8 @@
       if (owner) item.append(el("strong", "interp-source", nameOf(owner.key, owner.display_name)), ...(owner.kind === "document" ? [el("span", "interp-doc", "document")] : []), document.createTextNode(" "));  // which source this part read (and that it is an uploaded document, #321)
       const source = datasets?.[q.id]?.source;
       if (source && source.outcome !== "unavailable") {
-        const label = fromCache ? "Cache" : source.mode === "source" ? "Remote" : "Local";
+        // A compiled-plan cache hit still reads current rows through this source.
+        const label = source.mode === "source" ? "Remote" : "Local";
         item.append(el("span", "badge query-provenance--" + label.toLowerCase(), label), document.createTextNode(" "));
       }
       item.append(el("code", "", q.entity), document.createTextNode(" fields "));
@@ -537,7 +538,7 @@
       current?.remove();
       return;
     }
-    const card = interpretation(payload.interpretation, payload.datasets, payload.from_cache);
+    const card = interpretation(payload.interpretation, payload.datasets);
     const existingForm = current?.querySelector(".interp-fix");
     if (existingForm) {
       for (const child of [...current.children]) {

@@ -119,9 +119,12 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(badges).to_have_text(["Remote", "Local"])
 
             payload["from_cache"] = True
+            answers = page.locator("#thread article")
+            answer_count = answers.count()
             question.fill("Repeat sales")
             question.press("Enter")
-            expect(badges).to_have_text(["Cache", "Cache"])
+            expect(answers).to_have_count(answer_count + 1)
+            expect(badges).to_have_text(["Remote", "Local"])
 
             payload.pop("from_cache")
             page.route("**/pinned-views/pins/889*", lambda route: route.fulfill(json={**payload, "source": "pin"}))

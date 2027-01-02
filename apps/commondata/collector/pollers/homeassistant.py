@@ -78,9 +78,10 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
             records.extend(read())
         except PollError as exc:
             propagate_throttle(exc)
+            if dataset in OPTIONAL_DATASETS and exc.error_class == "HTTP_404":
+                return False
             records.append(Record(dataset, source, state="failed", error_class=exc.error_class))
-            if dataset not in OPTIONAL_DATASETS or exc.error_class != "HTTP_404":
-                error = exc.error_class
+            error = exc.error_class
             return False
         return True
 

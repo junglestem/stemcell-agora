@@ -12,6 +12,8 @@ from apps.commondata.collector.stage import Outcome, Record
 
 from .common import require_credentials, unserved_dataset_error
 
+_NO_RESPONSE = object()
+
 HOST = "https://api.porkbun.com/api/json/v3"
 PAGE_SIZE = 1000
 PACE_SECONDS = 0.5
@@ -70,10 +72,15 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         for dataset, route in DOMAIN_READS:
             pause(PACE_SECONDS)
             try:
-                payload = _post(http, f"{route}/{quote(name, safe='')}", auth, tolerate=ACCESS_DISABLED)
+                payload = _post(
+                    http, f"{route}/{quote(name, safe='')}", auth,
+                    tolerate=ACCESS_DISABLED, allow_bare_forbidden=dataset == "ssl_bundle",
+                )
             except PollError as exc:
                 propagate_throttle(exc)
                 records.append(Record(dataset, name, state="failed", error_class=exc.error_class))
+                continue
+            if payload is _NO_RESPONSE:
                 continue
             if payload is None:
                 records.append(Record(dataset, name, {"domain": name, "api_access": False}, snapshot=True))
@@ -111,21 +118,26 @@ def _domains(http, auth):
         start += len(page)
 
 
-def _post(http, path, auth, *, extra=None, tolerate=None):
+def _post(http, path, auth, *, extra=None, tolerate=None, allow_bare_forbidden=False):
     response = http.request("POST", HOST + path, json={**auth, **(extra or {})})
     try:
         payload = response.json()
     except PollError:
         payload = None
     code = payload.get("code") if isinstance(payload, dict) else None
+    error = status_error(response) if response.status_code != 200 else None
+    if error is not None:
+        propagate_throttle(error)
+        if allow_bare_forbidden and response.status_code == 403 and not code:
+            return _NO_RESPONSE
     code = code if isinstance(code, str) and ERROR_CODE.fullmatch(code) else None
     if tolerate and code == tolerate:
         return None
     if code and code.startswith(REJECTED):
         raise status_error(response)
     if response.status_code != 200 or not isinstance(payload, dict) or payload.get("status") != "SUCCESS":
-        if response.status_code != 200:
-            raise status_error(response)
+        if error is not None:
+            raise error
         raise PollError("invalid_response")
     return payload
 

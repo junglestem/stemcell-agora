@@ -197,7 +197,10 @@ class RecertifyTests(TestCase):
         self.assertEqual(staging.name, "staging")
         self.assertFalse(staging.passed)
         self.assertEqual(staging.evidence["api"], "Broken")
-        self.assertTrue(any("never staged" in issue for issue in staging.evidence["dataset_issues"]))
+        self.assertEqual(
+            staging.evidence["dataset_issues"], [],
+            "a dataset with no facts stays quiet; zero settled facts is the Broken badge",
+        )
         self.assertFalse(report.rows[0].certified)
         self.assertIsNone(_stored(self.world.olive))
 

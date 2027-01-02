@@ -106,4 +106,4 @@ Synonyms: payment overdue, past due
 
 ## Notes
 
-Account numbers, origination amounts, escrow, loan terms, and the APR array stay on the payload. Each APR object is also staged as `liability_apr`. A refusal from `/liabilities/get`, including `PRODUCT_NOT_READY` when the Item has no liabilities product, is one failed liability row. The accounts, balances, and transactions from the same poll still stage.
+Account numbers, origination amounts, escrow, loan terms, and the APR array stay on the payload. Each APR object is also staged as `liability_apr`. An Item without the product, or a `PRODUCT_NOT_READY` response without `Retry-After`, yields no liability rows from that read. The collector asks again on its ordinary cadence. The accounts, balances, and transactions from the same poll still stage.

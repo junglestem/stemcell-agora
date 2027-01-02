@@ -4,7 +4,7 @@ Documentation: https://github.com/plaid/plaid-openapi/blob/549cec41d1c6709afeb34
 
 The `/liabilities/get` endpoint returns various details about an Item with loan or credit accounts. Supported account types are account type `credit` with account subtype `credit card` or `paypal`, and account type `loan` with account subtype `auto`, `commercial`, `commercial line of credit`, `consumer`, `home equity`, `home equity loan`, `line of credit`, `loan`, `mortgage`, or `student`. The types of information returned can include balances and due dates, loan terms, and account details such as original loan amount and guarantor. Data is refreshed approximately once per day.
 
-The collector sends Plaid-Version: 2020-09-14 and the access token in the JSON body. Each object in `liabilities.credit`, `liabilities.mortgage`, `liabilities.student`, `liabilities.loan`, and `liabilities.line_of_credit` is staged as a liability row. Each object in an `aprs` array is staged as a liability_apr row. A refusal, including PRODUCT_NOT_READY when the Item has no liabilities product, is one failed liability row and the rest of the poll continues.
+The collector sends Plaid-Version: 2020-09-14 and the access token in the JSON body. Each object in `liabilities.credit`, `liabilities.mortgage`, `liabilities.student`, `liabilities.loan`, and `liabilities.line_of_credit` is staged as a liability row. Each object in an `aprs` array is staged as a liability_apr row. An Item without the product, or a PRODUCT_NOT_READY response without Retry-After, yields no liability rows from that read. The collector asks again on its ordinary cadence.
 
 Response 200 schema: LiabilitiesGetResponse
 Properties:

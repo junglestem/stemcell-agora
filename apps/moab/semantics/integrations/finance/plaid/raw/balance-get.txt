@@ -4,7 +4,7 @@ Documentation: https://github.com/plaid/plaid-openapi/blob/549cec41d1c6709afeb34
 
 The `/accounts/balance/get` endpoint returns the real-time balance for each of an Item's accounts. While other endpoints, such as `/accounts/get`, return a balance object, `/accounts/balance/get` forces the available and current balance fields to be refreshed rather than cached. This endpoint can be used for existing Items that were added via any of Plaid's other products. `balance` itself is not a product that can be used to initialize Link. As this endpoint triggers a synchronous request for fresh data, latency may be higher than for other Plaid endpoints.
 
-The collector sends Plaid-Version: 2020-09-14 and the access token in the JSON body. Each returned account is staged as a balance row. A refusal is one failed balance row and the rest of the poll continues.
+The collector sends Plaid-Version: 2020-09-14 and the access token in the JSON body. Each returned account is staged as a balance row. An unavailable product or PRODUCT_NOT_READY without Retry-After yields no balance rows from that read. The collector asks again on its ordinary cadence.
 
 Response 200 schema: AccountsGetResponse
 AccountsGetResponse defines the response schema for `/accounts/get` and `/accounts/balance/get`.

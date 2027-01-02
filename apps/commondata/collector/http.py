@@ -183,12 +183,13 @@ def rate_limit_snapshot(headers):
 
 
 def status_error(response, *, error_class=None):
-    """The poll error for a non-success response. A 429 keeps the server's wait."""
+    """The poll error for a non-success response. Keep an explicit server wait."""
     code = getattr(response, "status_code", None)
     headers = getattr(response, "headers", None)
-    wait = throttle_wait(headers) if code == 429 else None
-    if code == 429 and wait is None:
-        wait = 0
+    if code == 429:
+        wait = throttle_wait(headers) or 0
+    else:
+        wait = _delay_seconds(_folded(headers).get("retry-after"))
     if error_class is None:
         error_class = f"HTTP_{code}"
     return PollError(error_class, retry_after=wait, rate_limit=rate_limit_snapshot(headers))

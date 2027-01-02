@@ -32,7 +32,7 @@ from apps.commondata.collector import vault
 from apps.commondata.collector.bounded_stage import stage_spool
 from apps.commondata.collector.budget import collecting_records, collecting_secrets, get_gate
 from apps.commondata.collector.errors import BudgetExhausted, NotConfigured, PollError
-from apps.commondata.collector.health import clear_settled_retry, reconcile_integration_health
+from apps.commondata.collector.health import reconcile_integration_health
 from apps.commondata.collector.heartbeat import (
     DEFAULT_BEAT, MAX_SECONDS, TOLERANCE, ask, effective_cadence, floor_due, nearest_beat, next_auto_due,
     read_beat, read_max_threads, snap_down, snap_up,
@@ -424,9 +424,7 @@ def housekeep(connection, now, log=None):
             return
     try:
         try:
-            with connection.cursor() as cursor:
-                running = running_integrations(cursor)
-            reconcile_integration_health(connection, now, running=running)
+            reconcile_integration_health(connection, now)
         except Exception:
             if not log:
                 raise
@@ -1431,7 +1429,6 @@ def _settle_poll(cursor, ctx, row, outcome, spool, failed, budget_limited, error
         completed=ctx["completed"],
         finished=finished,
         wall=ctx.get("wall"),
-        log=ctx["log"],
         clock_locked=True,
     )
     return staged, lock_started
@@ -1462,7 +1459,7 @@ def _finish(connection, row, run_id, now, *, completed=None, finished=None, wall
             )
 
 
-def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, resume_after=None, rate_limit=None, budget_limited=False, retry_after=None, completed=None, finished=None, wall=None, log=None, clock_locked=False):
+def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, resume_after=None, rate_limit=None, budget_limited=False, retry_after=None, completed=None, finished=None, wall=None, clock_locked=False):
     if not clock_locked:
         _clock_lock(cursor)
     _reload_clock(cursor, row)
@@ -1490,8 +1487,7 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
         cadence_anchor = now
         # The policy deadline is the next attempt even when it lands on the
         # ordinary cadence, and even when that cadence would fall later.
-        # Recording it keeps Health from pulling the row forward as a partial
-        # retry and keeps a grid snap from moving the wait.
+        # Recording it keeps a grid snap from moving the wait.
         due = policy
         backoff_until = policy
     else:
@@ -1525,25 +1521,15 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
             paced_continuation = EXCLUDED.paced_continuation,
             cadence_anchor = EXCLUDED.cadence_anchor,
             backoff_until = EXCLUDED.backoff_until,
-            partial_retries = CASE WHEN EXCLUDED.cadence_anchor IS NULL THEN 0 ELSE collector_state.partial_retries END,
+            partial_retries = 0,
             resolved_credential_names = COALESCE(EXCLUDED.resolved_credential_names, collector_state.resolved_credential_names),
             rate_limit = CASE WHEN %s THEN EXCLUDED.rate_limit ELSE collector_state.rate_limit END
-        RETURNING partial_retries
     """, (
         row["key"], due, Jsonb(cursor_value) if cursor_value is not None else None, success_at, failures, error_class,
         row.get("resolved_credential_names"), Jsonb(stored_limit) if store_rate else None,
         paced_continuation, cadence_anchor, backoff_until,
         store_cursor, store_success, store_error, store_rate,
     ))
-    retries = cursor.fetchone()[0]
-    if outcome == "settled" and retries:
-        # Settlement owns this key even when housekeep is locked or sees it running.
-        try:
-            with transaction.atomic(using=cursor.db.alias):
-                clear_settled_retry(cursor, row["key"], finished or now)
-        except Exception as exc:
-            if log:
-                log(f"collector {row['key']} retry clear failed {type(exc).__name__}")
     # The run's finished_at is the return. The schedule takes effect at this write,
     # under the clock lock, not at the return captured above.
     _record_schedule(cursor, [row["key"]], _schedule_in_effect(now, wall, completed))

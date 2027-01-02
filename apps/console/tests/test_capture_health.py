@@ -159,7 +159,7 @@ class CapturePageTests(ConsoleBase):
                     self.assertIsNone(row["dataset_status"])
         coverage.assert_not_called()
 
-    def test_api_badges_follow_collector_state_across_the_enabled_fleet(self):
+    def test_capture_health_flags_a_settled_fleet_with_zero_staged_facts(self):
         now = utcnow()
         enabled = {
             "analytics", "github", "godaddy", "homeassistant",
@@ -195,14 +195,13 @@ class CapturePageTests(ConsoleBase):
                 key = row["key"]
                 with self.subTest(surface=surface, key=key):
                     success, failures, error = state[key]
-                    expected = "Broken" if failures else "Connected"
-                    self.assertEqual(row["badges"][0]["value"], expected)
+                    self.assertEqual(row["badges"][0]["value"], "Broken")
                     self.assertEqual(row["last_success_at"], success)
                     self.assertEqual(row["failures_n"], failures)
                     self.assertEqual(row["error_class"], error or "")
                     body = response.content.decode()
                     card = body.split(f'id="{key}">', 1)[1].split("</article>", 1)[0]
-                    self.assertIn(f'aria-label="API | {expected}"', card)
+                    self.assertIn('aria-label="API | Broken"', card)
 
         for key, (success, failures, error) in state.items():
             for surface in ("partner_integration_detail", "partner_integration_status"):

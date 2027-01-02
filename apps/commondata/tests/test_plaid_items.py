@@ -343,10 +343,7 @@ class PlaidPollSetTests(SimpleTestCase):
         self.assertFalse(outcome.failed)
         self.assertIsNone(outcome.error_class)
         self.assertEqual(outcome.complete_datasets, set(plaid.DATASETS) - {"liability", "liability_apr"})
-        self.assertEqual(
-            [(row.dataset, row.error_class, row.scope) for row in outcome.records if row.state == "failed"],
-            [("liability", "INVALID_PRODUCT", {"account": "item-square"})],
-        )
+        self.assertFalse(any(row.state == "failed" for row in outcome.records))
         self.assertEqual(
             {(row.dataset, row.scope["account"]) for row in outcome.records if row.state == "settled"},
             {(dataset, item) for dataset in ("item", "account", "balance", "transaction")

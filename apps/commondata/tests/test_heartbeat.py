@@ -1074,7 +1074,7 @@ class HeartbeatSchedulerTests(TestCase):
         self.assertEqual(seen.rows, [])
         self._assert_server_wait("proxmox", boundary + timedelta(seconds=300))
 
-    def test_a_partial_retry_still_runs_off_the_beat(self):
+    def test_a_missing_dataset_keeps_the_next_poll_on_the_beat(self):
         self._only()
         calls = []
 
@@ -1084,13 +1084,20 @@ class HeartbeatSchedulerTests(TestCase):
 
         registry = {"proxmox": SimpleNamespace(poll=poll)}
         dispatch_due(connection, now=self.now, environ={}, registry=registry)
-        self.assertEqual(self._due()[0], self.now + timedelta(seconds=60))
-        retry = self.now + timedelta(seconds=60)
+        due = self.now + timedelta(seconds=300)
+        self.assertEqual(self._due()[0], due)
+        early = self.now + timedelta(seconds=60)
         dispatch_due(
-            connection, now=retry, environ={}, registry=registry,
-            wall=ElapsedClock(retry, source=lambda: 0.0), pause=lambda seconds: None,
+            connection, now=early, environ={}, registry=registry,
+            wall=ElapsedClock(early, source=lambda: 0.0), pause=lambda seconds: None,
         )
-        self.assertEqual(calls, [self.now, retry])
+        self.assertEqual(calls, [self.now])
+        self.assertEqual(self._due()[0], due)
+        dispatch_due(
+            connection, now=due, environ={}, registry=registry,
+            wall=ElapsedClock(due, source=lambda: 0.0), pause=lambda seconds: None,
+        )
+        self.assertEqual(calls, [self.now, due])
 
     def test_a_late_manual_pin_keeps_its_phase(self):
         due = datetime(2026, 12, 21, 12, 1, 30, tzinfo=timezone.utc)

@@ -24,7 +24,7 @@ class AgoraDatabaseBoundary:
                 "/orient/", "/monitor/analytics/", "/monitor/pinned-views/", "/s/", "/help/moab/", "/settings/moab/",
             ))
             if moab_path:
-                allowed.update({"moab_app", "moab_ro"})
+                allowed.update({"moab_app", "moab_ro", "quickbooks_handoff"})
             canopy_path = path.startswith((
                 "/observe/", "/monitor/telemetry/", "/health/thresholds/", "/health/notifications/",
                 "/configure/conduits/", "/configure/telemetry/metrics/",

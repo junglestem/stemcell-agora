@@ -7,7 +7,7 @@ from time import monotonic, sleep
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
-from django.db import ProgrammingError, connection
+from django.db import ProgrammingError, connection, connections
 from django.test import SimpleTestCase
 
 from apps.commondata.collector.date_bound import fact, reader, reads_live
@@ -25,6 +25,7 @@ from apps.moab.integrations.generation import Generation, _execute, payload
 from apps.moab.integrations.query import Condition, Query, RelativeDay
 from apps.moab.integrations.read_route import SHED, SOURCE, choose
 from apps.moab.integrations.schema import Entity, Field, Schema
+from apps.moab.query_protection import QUERY_SECONDS, read_budget
 from apps.moab.read_models.live import read as live_read
 from apps.moab.read_models.staged import CATALOG_SURFACES
 from apps.moab.scope import Scope
@@ -494,9 +495,17 @@ class ShedTimeoutTests(SimpleTestCase):
 
 
 class QuickBooksCollectorRouteTests(RealCommitTestCase):
+    databases = {"default", "quickbooks_handoff"}
+
     def _read_as_web(self, query, owner, key):
         stop = Event()
         errors = []
+
+        deadlines = []
+
+        def execute(source_connection, payload, deadline):
+            deadlines.append(deadline)
+            return execute_quickbooks_source(source_connection, payload, deadline)
 
         def collector():
             try:
@@ -506,7 +515,7 @@ class QuickBooksCollectorRouteTests(RealCommitTestCase):
                     KEY_ENV: key.decode(), "QBO_CLIENT_ID": "fixture-id", "QBO_CLIENT_SECRET": "fixture-client",
                 }):
                     while not stop.is_set():
-                        if serve_one(connection, execute_quickbooks_source):
+                        if serve_one(connection, execute):
                             break
                         stop.wait(0.01)
             except Exception as exc:
@@ -514,22 +523,34 @@ class QuickBooksCollectorRouteTests(RealCommitTestCase):
             finally:
                 connection.close()
 
-        with connection.cursor() as cursor:
-            cursor.execute("SET ROLE agora_app")
+        handoff = connections["quickbooks_handoff"]
+        for web_connection in (connection, handoff):
+            with web_connection.cursor() as cursor:
+                cursor.execute("SET ROLE agora_app")
         worker = Thread(target=collector, daemon=True)
         try:
             with self.assertRaises(ProgrammingError), connection.cursor() as cursor:
                 cursor.execute("SELECT ciphertext FROM collector_secret.oauth_token FOR UPDATE")
             worker.start()
-            answer = _execute([query], owner, _scope())["profit"]
+            with self.assertRaises(ProgrammingError), handoff.cursor() as cursor:
+                cursor.execute("SELECT ciphertext FROM collector_secret.oauth_token FOR UPDATE")
+            started = monotonic()
+            with read_budget():
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT 1")
+                self.assertTrue(connection.in_atomic_block)
+                answer = _execute([query], owner, _scope())["profit"]
         finally:
             stop.set()
             if worker.ident is not None:
                 worker.join(timeout=5)
-            with connection.cursor() as cursor:
-                cursor.execute("RESET ROLE")
+            for web_connection in (connection, handoff):
+                with web_connection.cursor() as cursor:
+                    cursor.execute("RESET ROLE")
         self.assertFalse(worker.is_alive())
         self.assertEqual(errors, [])
+        self.assertEqual(len(deadlines), 1)
+        self.assertLess(deadlines[0], started + QUERY_SECONDS)
         with connection.cursor() as cursor:
             cursor.execute("SELECT count(*) FROM public.quickbooks_source_request")
             self.assertEqual(cursor.fetchone()[0], 0)

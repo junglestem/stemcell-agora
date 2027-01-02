@@ -618,6 +618,6 @@ def wrapped_projection_paths(fields, path):
 
 
 def request_quickbooks_source(payload, deadline):
-    """Send one bounded bypass read over the Agora database connection."""
+    """Send one bounded bypass read on a separate connection with web privileges."""
     from apps.commondata.collector.source_requests import request
-    return request(connections[settings.AGORA_DB_ALIAS], payload, deadline)
+    return request(connections["quickbooks_handoff"], payload, deadline)

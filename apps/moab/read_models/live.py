@@ -21,6 +21,7 @@ from apps.commondata.services import (
 
 from .. import integrations
 from ..integrations.read_route import asked
+from ..query_protection import source_deadline
 from .staged import CATALOG_SURFACES, DERIVED_PROJECTIONS, project_records
 
 logger = logging.getLogger(__name__)
@@ -47,7 +48,7 @@ def read(owner, query, entity, scope, *, now):
                 "entity": query.entity, "start": start.isoformat() if start else None,
                 "end": end.isoformat() if end else None,
                 "substituted": substituted, "now": now.isoformat(),
-            }, deadline)
+            }, source_deadline(deadline))
         except DatabaseError as exc:
             if not isinstance(exc.__cause__, QueryCanceled):
                 return _stated(owner, dataset, "The QuickBooks collector handoff database is unavailable.")

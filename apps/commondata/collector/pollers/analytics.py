@@ -34,6 +34,10 @@ REPORTS = (
     ("traffic_source", ("sessionSource", "sessionMedium"), ("sessions", "totalUsers")),
     ("event", ("eventName",), ("eventCount", "totalUsers")),
 )
+COHORT_FIELDS = frozenset({
+    "cohort", "cohortNthDay", "cohortNthWeek", "cohortNthMonth",
+    "cohortActiveUsers", "cohortTotalUsers",
+})
 PROPERTY_FAILURE = "property"
 DATASETS = frozenset(kind for kind, *_rest in REPORTS) | {
     PROPERTY_FAILURE, "report_page", "report_metadata",
@@ -151,6 +155,11 @@ def _property(http, token, property_id, records, plan):
 
     while plan["report_index"] < len(plan["reports"]):
         kind, dimensions, metrics = plan["reports"][plan["report_index"]]
+        # A saved sweep can still contain reports generated before cohort fields were excluded.
+        if not COHORT_FIELDS.isdisjoint((*dimensions, *metrics)):
+            plan["report_index"] += 1
+            plan["offset"] = 0
+            continue
         try:
             _report(http, token, property_id, kind, dimensions, metrics, plan, records)
         except PollError as exc:
@@ -171,7 +180,7 @@ def _property(http, token, property_id, records, plan):
 
 
 def _metadata_reports(metadata):
-    """Read each advertised metric as a total and each dimension as a breakdown.
+    """Read non-cohort metrics as totals and non-cohort dimensions as breakdowns.
 
     A dimension can be incompatible with eventCount. The poll consults the
     compatibility API on a rejected breakdown and tries an alternate metric.
@@ -184,8 +193,8 @@ def _metadata_reports(metadata):
     except (KeyError, TypeError, ValueError):
         raise PollError("invalid_response") from None
     return [
-        *(("breakdown", (name,), ("eventCount",)) for name in dimensions),
-        *(("metric_total", (), (name,)) for name in metrics),
+        *(("breakdown", (name,), ("eventCount",)) for name in dimensions if name not in COHORT_FIELDS),
+        *(("metric_total", (), (name,)) for name in metrics if name not in COHORT_FIELDS),
     ]
 
 
@@ -196,7 +205,10 @@ def _compatible_metrics(http, token, property_id, dimensions):
     })
     try:
         names = [item["metricMetadata"]["apiName"] for item in payload["metricCompatibilities"]]
-        return sorted({name for name in names if isinstance(name, str) and name and name != "eventCount"})
+        return sorted({
+            name for name in names
+            if isinstance(name, str) and name and name != "eventCount" and name not in COHORT_FIELDS
+        })
     except (KeyError, TypeError):
         raise PollError("invalid_response") from None
 

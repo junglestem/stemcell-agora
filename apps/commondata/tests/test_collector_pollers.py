@@ -4291,6 +4291,14 @@ def _report(*rows):
 
 class AnalyticsTests(SimpleTestCase):
     def test_stages_each_report_for_the_bound_property_and_keeps_the_token(self):
+        metadata = {
+            "dimensions": [{"apiName": name} for name in (
+                "country", "cohort", "cohortNthDay", "cohortNthWeek", "cohortNthMonth",
+            )],
+            "metrics": [{"apiName": name} for name in (
+                "engagementRate", "cohortActiveUsers", "cohortTotalUsers",
+            )],
+        }
         with tempfile.TemporaryDirectory() as directory:
             path, private_key = _service_account(directory)
 
@@ -4301,15 +4309,21 @@ class AnalyticsTests(SimpleTestCase):
                 self.assertEqual(kwargs["headers"]["Authorization"], "Bearer issued-token")
                 if url.endswith("/metadata"):
                     self.assertEqual(method, "GET")
-                    return 200, {"dimensions": [{"apiName": "country"}],
-                                 "metrics": [{"apiName": "engagementRate"}]}, None
+                    return 200, metadata, None
                 self.assertEqual(method, "POST")
                 body = kwargs["json"]
                 if url.endswith(":checkCompatibility"):
                     self.assertEqual(body["dimensions"], [{"name": "country"}])
-                    return 200, {"metricCompatibilities": [{"metricMetadata": {"apiName": "totalUsers"}}]}, None
+                    return 200, {"metricCompatibilities": [
+                        {"metricMetadata": {"apiName": "cohortActiveUsers"}},
+                        {"metricMetadata": {"apiName": "totalUsers"}},
+                    ]}, None
                 self.assertEqual(body["dateRanges"], [{"startDate": "2025-12-16", "endDate": "today"}])
                 names = tuple(item["name"] for item in body["dimensions"])
+                if not names:
+                    self.assertEqual(body["metrics"], [{"name": "engagementRate"}])
+                if names == ("country",) and body["metrics"] != [{"name": "eventCount"}]:
+                    self.assertEqual(body["metrics"], [{"name": "totalUsers"}])
                 sample = {
                     ("hostName",): (["www.example.test"], [9]),
                     ("date",): (["20200101"], [4, 3]),
@@ -4337,6 +4351,7 @@ class AnalyticsTests(SimpleTestCase):
                     analytics.poll, {"GOOGLE_APPLICATION_CREDENTIALS": path}, {"GA_PROPERTY_IDS": "111"}, handler,
                 )
         self.assertFalse(outcome.failed)
+        self.assertEqual([r.payload for r in outcome.records if r.dataset == "report_metadata"], [metadata])
         self.assertIn("issued-token", outcome.secrets)
         self.assertIn(private_key, outcome.secrets)
         stored = json.dumps([record.payload for record in outcome.records])

@@ -18,12 +18,14 @@ from apps.commondata.capture_health import (
 )
 from apps.commondata.collector.compression import record_live_schedule
 from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, ElapsedClock, dispatch_due
+from apps.commondata.collector.health import reconcile_integration_health
 from apps.commondata.collector.heartbeat import snap_down
 from apps.commondata.collector.pollers import github, homeassistant, meta, quickbooks, square, unifi_home
 from apps.commondata.collector import schedule as collector_schedule
 from apps.commondata.collector.schedule import cycle, rebase_ordinary_deadlines
 from apps.commondata.collector.stage import Outcome, Record, stage_records
 from apps.core.services import utcnow
+from apps.notifications.services import sync_integration_status
 from config.testkit import World, github_fixture_dates
 
 
@@ -1174,6 +1176,47 @@ class DatasetCoverageTests(TestCase):
         row = next(row for row in list_capture_health() if row["key"] == "homeassistant")
         self.assertEqual(row["dataset_status"], _badge("api", "API", "Connected", "positive"))
         self.assertEqual(row["dataset_issues"], [])
+
+    def test_legacy_plaid_non_responses_clear_the_health_event(self):
+        key = "plaid"
+        scope = {"account": "item-1"}
+
+        def coverage():
+            return next(row for row in list_capture_health() if row["key"] == key)
+
+        def stage_failure(dataset, error, age):
+            self._stage(key, [
+                Record(dataset, "poll", state="failed", error_class=error, scope=scope),
+            ], age=age, domain="finance", target_scope=scope)
+
+        stage_failure("liability", "INVALID_PRODUCT", age=120)
+        self.assertEqual(coverage()["dataset_status"]["value"], "Broken")
+        self.assertEqual(coverage()["dataset_issues"], [])
+
+        self._stage(key, [
+            Record("account", "one", {"account_id": "one"}, scope=scope),
+        ], domain="finance", target_scope=scope)
+        event = sync_integration_status(
+            self.world.north.tenant_id, self.world.north.pk, key, "Plaid", "Partial",
+            ["liability (failed, never staged: INVALID_PRODUCT)"], at=self.now, using=connection.alias,
+        )
+        reconcile_integration_health(connection, self.now + timedelta(seconds=1))
+        event.refresh_from_db()
+        self.assertIsNotNone(event.cleared_at)
+        self.assertEqual(coverage()["dataset_status"]["value"], "Connected")
+        self.assertEqual(coverage()["dataset_issues"], [])
+
+        for age, error in enumerate(("PRODUCT_NOT_READY", "PRODUCTS_NOT_SUPPORTED", "PRODUCT_NOT_ENABLED")):
+            for dataset in ("balance", "liability"):
+                with self.subTest(dataset=dataset, error=error):
+                    stage_failure(dataset, error, age=90 - age)
+                    row = coverage()
+                    self.assertEqual(row["dataset_status"]["value"], "Connected")
+                    self.assertEqual(row["dataset_issues"], [])
+
+        stage_failure("balance", "INVALID_PRODUCT", age=30)
+        self.assertEqual(coverage()["dataset_status"]["value"], "Partial")
+        self.assertEqual(coverage()["dataset_issues"], ["balance (failed, never staged: INVALID_PRODUCT)"])
 
     def test_meta_singleton_diagnostic_is_visible_as_partial_coverage(self):
         payload = {"end_time": self.now.isoformat(), "date_start": self.now.date().isoformat()}

@@ -394,12 +394,16 @@ def dataset_health(cursor, keys, *, now=None):
         key: (*_dataset_status(
             key, expected[key], facts, failures, answered, failure_markers[key], empty_markers[key],
             shape_readers[key], getattr(REGISTRY.get(key), "OPTIONAL_DATASETS", ()),
+            getattr(REGISTRY.get(key), "DATASET_NON_RESPONSES", None),
         ), cadences[key])
         for key, _, _, _, _, _, _, _, failures, answered in configurations
     }
 
 
-def _dataset_status(key, datasets, facts, failures, answered, markers, empty_markers, shape_reader, optional=()):
+def _dataset_status(
+    key, datasets, facts, failures, answered, markers, empty_markers, shape_reader,
+    optional=(), non_responses=None,
+):
     issues = []
     # Shape notes are dataset_issues. They are not failures, so they do not
     # choose Partial or Broken. A stored fault whose text is the API's "no
@@ -420,6 +424,9 @@ def _dataset_status(key, datasets, facts, failures, answered, markers, empty_mar
             if empty_state == "settled" and (latest is None or empty_at > latest):
                 latest, state, error_class = empty_at, empty_state, empty_error
                 shape_kind, shape_fault = empty_kind, empty_fault
+        # Historical failures can remain latest while the poller drops the same non-response.
+        if state == "failed" and non_responses and error_class in non_responses.get(dataset, ()):
+            continue
         if latest is not None and (latest_data is None or latest > latest_data):
             latest_data = latest
         # Old Home Assistant facts carry the 404s the collector now drops.

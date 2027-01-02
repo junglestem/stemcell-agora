@@ -58,6 +58,10 @@ BALANCE_DATASET = "balance"
 TRANSACTION_DATASET = "transaction"
 REMOVED_TRANSACTION_DATASET = "removed_transaction"
 LIABILITY_DATASET = "liability"
+DATASET_NON_RESPONSES = {
+    BALANCE_DATASET: OPTIONAL_PRODUCT_REFUSALS,
+    LIABILITY_DATASET: OPTIONAL_PRODUCT_REFUSALS | {"INVALID_PRODUCT"},
+}
 LIABILITY_APR_DATASET = "liability_apr"
 
 DATASETS = (
@@ -275,7 +279,7 @@ def _stage_balance(records, http, host, headers, token, scope):
         found = _balance_records(page, scope)
     except PollError as exc:
         propagate_throttle(exc)
-        if exc.error_class not in OPTIONAL_PRODUCT_REFUSALS:
+        if exc.error_class not in DATASET_NON_RESPONSES[BALANCE_DATASET]:
             records.append(Record(BALANCE_DATASET, "poll", state="failed", error_class=exc.error_class, scope=scope))
         return False
     records.extend(found)
@@ -300,7 +304,7 @@ def _stage_liabilities(records, http, host, headers, token, scope):
         found = _liability_records(page, scope)
     except PollError as exc:
         propagate_throttle(exc)
-        if exc.error_class not in OPTIONAL_PRODUCT_REFUSALS | {"INVALID_PRODUCT"}:
+        if exc.error_class not in DATASET_NON_RESPONSES[LIABILITY_DATASET]:
             records.append(Record(LIABILITY_DATASET, "poll", state="failed", error_class=exc.error_class, scope=scope))
         return False
     records.extend(found)

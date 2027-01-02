@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from django.core.management import call_command
 from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
 from django.test import TestCase
 from psycopg.types.json import Jsonb
 
@@ -38,6 +39,11 @@ SQL = importlib.import_module("apps.commondata.migrations.0037_grafana_integrati
 
 
 class GrafanaIntegrationMigrationTests(TestCase):
+    def setUp(self):
+        # The legacy cutover retargets every FK child. Later schemas seed
+        # one capture-state child per integration, including the new key.
+        MigrationExecutor(connection).migrate([("commondata", "0046_retire_failure_backoff")])
+
     def test_prism_row_children_and_shell_pins_become_grafana(self):
         world = World()
         node = world.north.pk
@@ -153,7 +159,7 @@ class GrafanaIntegrationMigrationTests(TestCase):
                 FROM collector_credential
             """)
             self.assertEqual(cursor.fetchall(), [("grafana", "GRAFANA_READ_TOKEN", True)])
-            _grant_role(cursor, "agora_collector")
+            _grant_role(cursor, "agora_collector", capture_table="collector_integration")
 
             with patch(
                 "apps.commondata.management.commands.retarget_grafana_token.connections",

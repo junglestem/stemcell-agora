@@ -2077,7 +2077,7 @@ def _grant_collector(cursor):
     _grant_role(cursor, "agora_collector")
 
 
-def _grant_role(cursor, role):
+def _grant_role(cursor, role, *, capture_table="collector_capture_state"):
     """One deployed role: table grants, then the column grants that role actually has."""
     schemas = list(SCHEMA_ROLES)
     cursor.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
@@ -2120,7 +2120,8 @@ def _grant_role(cursor, role):
             sql.Identifier(role),
         ))
     if role == "agora_collector":
-        cursor.execute(sql.SQL("GRANT UPDATE ({}) ON public.collector_capture_state TO agora_collector").format(
+        cursor.execute(sql.SQL("GRANT UPDATE ({}) ON public.{} TO agora_collector").format(
             sql.SQL(", ").join(sql.Identifier(column) for column in sorted(CAPTURE_UPDATES)),
+            sql.Identifier(capture_table),
         ))
         cursor.execute("GRANT SELECT (id, tenant_id) ON public.tenancy_orgnode TO agora_collector")

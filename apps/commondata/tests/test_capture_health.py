@@ -1107,7 +1107,8 @@ class DatasetCoverageTests(TestCase):
     def test_home_assistant_optional_absence_is_visible_as_unsupported(self):
         payload = dict.fromkeys(("last_updated", "when", "start"), self.now.isoformat())
         self._stage("homeassistant", [
-            Record(dataset, "one", payload) for dataset in homeassistant.DATASETS if dataset not in {"discovery_info", "calendar"}
+            Record(dataset, "one", payload) for dataset in homeassistant.DATASETS
+            if dataset not in {"discovery_info", "calendar", "calendar_event"}
         ])
         self._stage("homeassistant", [
             Record("discovery_info", "/api/discovery_info", state="failed", error_class="HTTP_404"),

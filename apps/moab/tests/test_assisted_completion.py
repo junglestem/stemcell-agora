@@ -23,14 +23,14 @@ class AssistedCompletionTests(SimpleTestCase):
         ),
     }
 
-    def ask(self, respond):
+    def ask(self, respond, *, question="Show data", rows=None):
         plaid = integrations.get("plaid")
-        reader = Mock(return_value=integrations.EntityRead([{"item_id": "item-one"}], None))
+        reader = Mock(return_value=integrations.EntityRead([{"item_id": "item-one"}] if rows is None else rows, None))
         plaid = replace(plaid, can_read=None, read=reader, read_query=None)
         with patch("apps.moab.integrations.get", return_value=plaid), patch(
             "apps.moab.composer_client.requests.post", side_effect=respond,
         ):
-            return integrations.generate("Show data", "plaid", self.scope, policy=self.policy)
+            return integrations.generate(question, "plaid", self.scope, policy=self.policy)
 
     def response(self, content, *, finish="stop", tokens=500):
         response = Mock()
@@ -52,6 +52,50 @@ class AssistedCompletionTests(SimpleTestCase):
         self.assertTrue(result.datasets["items"]["rows"])
         self.assertIn('PieChart("By item"', result.lang)
         self.assertEqual(result.usage["calls"], 1)
+
+    def test_repair_moves_kpis_out_of_card_for_december_transactions(self):
+        dashboard = (
+            'root = Dashboard([section])\n'
+            'section = Section("Checking transactions", [strip, row])\n'
+            'strip = Kpis([count])\n'
+            'count = Kpi("Transactions", "transactions", "count")\n'
+            'row = Row([card])\n'
+            'card = Card("Transactions", [table], "full")\n'
+            'table = Table("transactions", [Column("date")])'
+        )
+        invalid = dashboard.replace("[strip, row]", "[row]").replace("[table]", "[strip, table]")
+        queries = [{
+            "id": "transactions", "entity": "transaction", "select": ["date"], "limit": 10,
+            "where": [
+                {"field": "account_id", "op": "eq", "value": "checking"},
+                {"field": "date", "op": "gte", "value": "2026-12-01"},
+                {"field": "date", "op": "lte", "value": "2026-12-31"},
+            ],
+        }]
+
+        def respond(*args, **kwargs):
+            messages = kwargs["json"]["messages"]
+            self.assertIn("Put Kpis directly in the Section children list", messages[0]["content"])
+            if len(messages) == 2:
+                return self.response(json.dumps({"lang": invalid, "queries": queries}))
+            repair = messages[-1]["content"]
+            self.assertIn("Card's `content` holds", repair)
+            self.assertIn("Move the Kpis strip out of Card.content", repair)
+            self.assertIn("Keep the query filters and requested records", repair)
+            return self.response(json.dumps({"lang": dashboard, "queries": queries}))
+
+        result = self.ask(
+            respond, question="Show checking transactions for December 2026",
+            rows=[
+                {"date": "2026-12-01", "account_id": "checking"},
+                {"date": "2026-11-30", "account_id": "checking"},
+                {"date": "2026-12-01", "account_id": "savings"},
+            ],
+        )
+        self.assertTrue(result.ok, result.refusal)
+        self.assertEqual(result.usage["calls"], 2)
+        self.assertEqual(result.lang, dashboard + "\n")
+        self.assertEqual(result.datasets["transactions"]["rows"], [{"date": "2026-12-01"}])
 
     def test_reported_cost_stays_on_this_generation(self):
         def respond(*args, **kwargs):

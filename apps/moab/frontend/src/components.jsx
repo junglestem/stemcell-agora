@@ -74,7 +74,7 @@ export function useDataset(alias) {
 
 export function Coverage({ dataset }) {
   if (!dataset || !dataset.truncated) return null;
-  return <div className="moab-muted">showing the first {dataset.rows.length.toLocaleString("en-US")} of {dataset.total.toLocaleString("en-US")} matching rows; figures cover the rows shown</div>;
+  return <div className="moab-muted">showing the first {dataset.rows.length.toLocaleString("en-US")} of {dataset.total.toLocaleString("en-US")} matching detail rows</div>;
 }
 
 function resolveFact(ctx, ref) {

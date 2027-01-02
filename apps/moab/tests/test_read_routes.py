@@ -147,7 +147,7 @@ class RouteTests(SimpleTestCase):
 
 
 class ExecuteRouteTests(SimpleTestCase):
-    def _run(self, where, *, kind=INTEGRATION):
+    def _run(self, where, *, kind=INTEGRATION, lang="", partial=False):
         shed, source = [], []
 
         def read_query(query, scope):
@@ -158,7 +158,7 @@ class ExecuteRouteTests(SimpleTestCase):
             source.append(query)
             return EntityRead([_row("2027-02-27", 2)], {
                 "outcome": "matched", "stale": False, "mode": "source", "cadence_seconds": 0,
-                "age_seconds": 0, "staged_at": None, "date_bounded": True,
+                "age_seconds": 0, "staged_at": None, "date_bounded": True, "partial": partial,
                 "statement": "Read from Analytics as of 2028-02-29T12:00:00+00:00.",
             })
 
@@ -166,7 +166,7 @@ class ExecuteRouteTests(SimpleTestCase):
         with patch("apps.moab.integrations.generation.utcnow", return_value=NOW), \
                 patch("apps.moab.integrations.generation.read_live", read_source), \
                 patch("apps.commondata.collector.stage.stage_records") as stage:
-            datasets = _execute([_query(where)], owner, _scope())
+            datasets = _execute([_query(where)], owner, _scope(), lang=lang)
         stage.assert_not_called()
         return datasets, shed, source
 
@@ -189,6 +189,17 @@ class ExecuteRouteTests(SimpleTestCase):
         self.assertEqual(datasets["traffic"]["source"]["mode"], "source")
         self.assertIn("Read from Analytics", datasets["traffic"]["source"]["statement"])
         self.assertFalse(datasets["traffic"]["source"]["stale"])
+
+    def test_a_partial_source_read_does_not_publish_a_total(self):
+        datasets, _, _ = self._run(
+            (Condition("date", "lte", "2027-02-27"),),
+            lang='root = Stack([tile])\ntile = StatTile("Sessions", "traffic", "sum", "sessions")\n',
+            partial=True,
+        )
+        dataset = datasets["traffic"]
+        self.assertEqual(dataset["source"]["outcome"], "unavailable")
+        self.assertEqual(dataset["rows"], [])
+        self.assertNotIn("figures", dataset)
 
     def test_a_document_keeps_its_reader(self):
         datasets, shed, source = self._run((Condition("date", "lte", "2020-01-01"),), kind=DOCUMENT)

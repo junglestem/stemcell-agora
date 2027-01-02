@@ -1,6 +1,6 @@
 // Pure helpers for the integration surface (#204): a dataset is one query's rows as the server staged them ({entity, fields, currency_field, rows, total, truncated, source}).
-// Figures are computed here, from the rows, at render time (Lang carries none). Amounts are decimal STRINGS on the wire and are summed as scaled integers, never as floats, and
-// never across currencies: a dataset whose entity names a currency field is grouped by it first.
+// Query-backed figures arrive as server reductions. Legacy payloads can still fold their rows.
+// Amounts use scaled integers and retain their currency groups.
 const SCALE = 6;
 const TEN = 10n ** BigInt(SCALE);
 
@@ -89,6 +89,12 @@ const order = (field, a, b) => {
   return b.scaled - a.scaled > 0n ? 1 : b.scaled - a.scaled < 0n ? -1 : 0; // otherwise the biggest bar first
 };
 
+// The query layer sends one row per group, with each requested measure already reduced.
+function preparedGroups(dataset, dimensions, specs, mode = "group") {
+  const key = [mode, ...dimensions, ...specs.map((s) => `${s.aggregate}:${s.field || ""}`)].join("|");
+  return dataset.groups?.[key];
+}
+
 // Bars for a BarChart: one panel per currency when the sum is of an amount that has one, else a single panel. Each bar: { label, value (text), scaled, share (0..1 of the panel's largest) }.
 export function bars(dataset, categoryName, kind, valueName) {
   const category = (dataset.fields || []).find((f) => f.name === categoryName);
@@ -97,11 +103,15 @@ export function bars(dataset, categoryName, kind, valueName) {
   if (kind === "sum" && (!valueField || !numeric(valueField.type))) return [];
   const split = kind === "sum" && valueField.type === "decimal" && dataset.currency_field;
   const panels = new Map();
-  for (const row of dataset.rows || []) {
+  const prepared = preparedGroups(dataset, [categoryName], [{ aggregate: kind, field: valueName }]);
+  for (const row of prepared ?? dataset.rows ?? []) {
     const label = row[categoryName] === null || row[categoryName] === undefined ? "none" : cell(row[categoryName], category, row, "");
     const currency = split ? row[dataset.currency_field] || "" : "";
     let amount = 1n * TEN;
-    if (kind === "sum") {
+    if (prepared) {
+      if (row._values[0] === null) continue;
+      amount = BigInt(row._values[0]);
+    } else if (kind === "sum") {
       if (row[valueName] === null || row[valueName] === undefined) continue;
       amount = toScaled(row[valueName]);
       if (amount === null) continue;
@@ -167,16 +177,20 @@ export function stacks(dataset, categoryName, stackName, kind, valueName) {
   const split = kind === "sum" && valueField.type === "decimal" && dataset.currency_field;
   const label = (row, name, field) => (row[name] === null || row[name] === undefined ? "none" : cell(row[name], field, row, ""));
   const panels = new Map();
-  for (const row of dataset.rows || []) {
+  const prepared = preparedGroups(dataset, [categoryName, stackName], [{ aggregate: kind, field: valueName }], "stack");
+  for (const row of prepared ?? dataset.rows ?? []) {
     const currency = split ? row[dataset.currency_field] || "" : "";
     let amount = 1n * TEN;
-    if (kind === "sum") {
+    if (prepared) {
+      amount = row._values[0] === null ? 0n : BigInt(row._values[0]);
+    } else if (kind === "sum") {
       if (row[valueName] === null || row[valueName] === undefined) continue;
       amount = toScaled(row[valueName]);
       if (amount === null) continue;
     }
     const panel = panels.get(currency) || { cells: new Map(), omitted: 0 };
-    if (amount <= 0n) { panel.omitted += 1; panels.set(currency, panel); continue; }
+    if (prepared) panel.omitted += row._omitted;
+    if (amount <= 0n) { if (!prepared) panel.omitted += 1; panels.set(currency, panel); continue; }
     const bar = label(row, categoryName, category);
     const key = label(row, stackName, stack);
     const segments = panel.cells.get(bar) || new Map();
@@ -315,13 +329,26 @@ function foldRows(rows, kind, valueName) {
   return kind === "count" || kind === "sum" ? total : best;
 }
 
+// Distinct raw dimension values can share a display label, such as null and "none".
+function preparedValue(rows, kind, index) {
+  return rows.reduce((result, row) => {
+    const value = row._values[index];
+    if (value === null) return result;
+    const amount = BigInt(value);
+    if (result === null) return amount;
+    if (kind === "max") return amount > result ? amount : result;
+    if (kind === "min") return amount < result ? amount : result;
+    return result + amount;
+  }, null);
+}
+
 // The currencies a set of series specs splits a dataset into: one panel per currency when any spec totals a decimal field of an entity that names one, else a single panel ("").
-function panelRows(dataset, specs) {
+function panelRows(dataset, specs, rows = dataset.rows || []) {
   const fields = dataset.fields || [];
   const split = dataset.currency_field && specs.some((s) => s.aggregate !== "count" && (fields.find((f) => f.name === s.field) || {}).type === "decimal");
-  if (!split) return [["", dataset.rows || []]];
+  if (!split) return [["", rows]];
   const by = new Map();
-  for (const row of dataset.rows || []) {
+  for (const row of rows) {
     const currency = row[dataset.currency_field] || "";
     by.set(currency, [...(by.get(currency) || []), row]);
   }
@@ -340,15 +367,18 @@ export function timeSeries(dataset, byName, specList) {
   const dateField = (dataset.fields || []).find((f) => f.name === byName);
   const specs = usable(dataset, specList);
   if (!dateField || dateField.type !== "date" || specs.length === 0) return [];
-  return panelRows(dataset, specs).map(([currency, rows]) => {
+  const prepared = preparedGroups(dataset, [byName], specs);
+  return panelRows(dataset, specs, prepared).map(([currency, rows]) => {
     const days = [...new Set(rows.map((r) => r[byName]).filter((d) => d !== null && d !== undefined && d !== ""))].sort();
     const byDay = new Map(days.map((d) => [d, []]));
     for (const row of rows) if (byDay.has(row[byName])) byDay.get(row[byName]).push(row);
     const fieldOf = (s) => (dataset.fields || []).find((f) => f.name === s.field);
     return {
       currency, dates: days,
-      series: specs.map((s) => {
-        const scaled = days.map((d) => foldRows(byDay.get(d), s.aggregate, s.field));
+      series: specs.map((s, index) => {
+        const scaled = days.map((d) => prepared
+          ? preparedValue(byDay.get(d), s.aggregate, index)
+          : foldRows(byDay.get(d), s.aggregate, s.field));
         return { name: s.name, scaled, values: scaled.map((v) => (v === null ? null : toNumber(v))), texts: scaled.map((v) => (v === null ? null : figureText(fieldOf(s), s.aggregate, v))) };
       }),
     };
@@ -363,13 +393,16 @@ export function grouped(dataset, categoryName, specList) {
   const specs = usable(dataset, specList);
   if (!category || specs.length === 0) return [];
   const fieldOf = (s) => (dataset.fields || []).find((f) => f.name === s.field);
-  return panelRows(dataset, specs).map(([currency, rows]) => {
+  const prepared = preparedGroups(dataset, [categoryName], specs);
+  return panelRows(dataset, specs, prepared).map(([currency, rows]) => {
     const labels = new Map();
     for (const row of rows) {
       const label = row[categoryName] === null || row[categoryName] === undefined ? "none" : cell(row[categoryName], category, row, "");
       labels.set(label, [...(labels.get(label) || []), row]);
     }
-    const groups = [...labels.entries()].map(([label, members]) => ({ label, scaled: specs.map((s) => foldRows(members, s.aggregate, s.field)) }));
+    const groups = [...labels.entries()].map(([label, members]) => ({ label, scaled: specs.map((s, index) => prepared
+      ? preparedValue(members, s.aggregate, index)
+      : foldRows(members, s.aggregate, s.field)) }));
     groups.sort((a, b) => order(category, { label: a.label, scaled: a.scaled[0] ?? 0n }, { label: b.label, scaled: b.scaled[0] ?? 0n }));
     const top = groups.reduce((m, g) => g.scaled.reduce((mm, v) => (v !== null && v > mm ? v : mm), m), 0n);
     return {
@@ -398,11 +431,15 @@ export function totals(dataset, columns) {
     if (!c.total) continue;
     const field = (dataset.fields || []).find((f) => f.name === c.field);
     if (!field || !numeric(field.type)) continue;
-    const parts = aggregate(dataset, "sum", c.field);
-    if (c.total === "sum") { out[c.field] = parts.map((p) => ({ currency: p.currency, value: c.format === "compact" ? COMPACT.format(Number(p.scaled) / Number(TEN)) : p.value })); continue; }
+    const prepared = dataset.column_totals?.[`${c.total}|${c.field}`];
+    const parts = prepared ?? aggregate(dataset, "sum", c.field);
     out[c.field] = parts.map((p) => {
-      const mean = p.rows > 0 ? p.scaled / BigInt(p.rows) : 0n;
-      return { currency: p.currency, value: c.format === "compact" ? COMPACT.format(Number(mean) / Number(TEN)) : field.type === "integer" ? Number(roundedWhole(mean)).toLocaleString("en-US") : fromScaled(mean) };
+      const scaled = BigInt(p.scaled);
+      const value = c.total === "average" && !prepared && p.rows > 0 ? scaled / BigInt(p.rows) : scaled;
+      const text = c.format === "compact" ? COMPACT.format(Number(value) / Number(TEN))
+        : c.total === "sum" ? p.value
+        : field.type === "integer" ? Number(roundedWhole(value)).toLocaleString("en-US") : fromScaled(value);
+      return { currency: p.currency, value: text };
     });
   }
   return out;

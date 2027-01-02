@@ -21,6 +21,7 @@ from .. import composer_client as composer
 from apps.core.services import utcnow
 
 from ..scope import Scope
+from ..share_payload import aggregate_demands, prepare_aggregates
 from ..components import services as registry
 
 from . import contract, prompt, query
@@ -176,12 +177,13 @@ def _failed_dataset(q: query.Query, owner: services.Integration, entity: Entity,
     }
 
 
-def _execute(queries: list[query.Query], integration, scope: Scope, reads: dict | None = None) -> dict:
+def _execute(queries: list[query.Query], integration, scope: Scope, reads: dict | None = None, *, lang: str = "") -> dict:
     """Run validated queries. An integration query whose explicit end asks for a day before the barrier is read from the source. Every other query reads staged rows.
 
     A read or a filter that raises is that dataset unavailable, with the exception's class and not its message. ShapeDrift still refuses the whole answer: the declared shape is wrong."""
     reads = {} if reads is None else reads
     datasets = {}
+    aggregates = aggregate_demands(lang)
     by_key = {i.key: i for i in _many(integration)}
     for q in queries:
         entity: Entity = _entity(integration, q)
@@ -189,6 +191,9 @@ def _execute(queries: list[query.Query], integration, scope: Scope, reads: dict 
         # Currency travels with selected amounts, including through projected reads.
         currency = entity.currency_field if any(entity.field(n).type == "decimal" for n in q.select) else ""
         carried = replace(q, select=(*q.select, currency)) if currency and currency not in q.select else q
+        reductions = aggregates.get(q.id)
+        if reductions:
+            carried = replace(carried, limit=None)
         now = utcnow()
         route_source = owner.kind == services.INTEGRATION and choose(carried, entity, now=now) == SOURCE
         read_key = (owner.key, q.entity)
@@ -225,14 +230,21 @@ def _execute(queries: list[query.Query], integration, scope: Scope, reads: dict 
             logger.exception("integrations: query failed for %s.%s", owner.key, q.entity)
             datasets[q.id] = _failed_dataset(q, owner, entity, f"{owner.display_name} could not be read ({type(exc).__name__}).")
             continue
+        source = read.source or {}
+        if reductions and (total > len(rows) or source.get("partial") or source.get("outcome") == "stated"):
+            reason = source.get("statement") or "The complete population could not be read."
+            datasets[q.id] = _failed_dataset(q, owner, entity, reason)
+            continue
         datasets[q.id] = {
             **({"integration": _ref(owner)} if q.integration else {}),  # a question over several sources: each part says whose data it is
             "entity": q.entity,
             "fields": _fields_of(entity, q.select),
             "currency_field": currency,
-            "rows": rows, "total": total,
-            "truncated": total > len(rows), "source": read.source,
+            "rows": rows[:q.limit], "total": total,
+            "truncated": total > min(len(rows), q.limit), "source": read.source,
         }
+        if reductions:
+            datasets[q.id].update(prepare_aggregates({**datasets[q.id], "rows": rows}, reductions))
     return datasets
 
 
@@ -378,7 +390,7 @@ def _generate(question: str, key, scope: Scope, *, correction: str = "", previou
                 queries = query.relativize(queries, selected if many else integration, utcnow().date(), question)
                 try:
                     with read_budget() if budgeted else nullcontext() as budget:
-                        datasets = _execute(queries, selected if many else integration, scope)
+                        datasets = _execute(queries, selected if many else integration, scope, lang=lang)
                 except contract.ShapeDrift as exc:
                     return _drifted(exc, integration, selected, usage)
                 return Generation(
@@ -457,7 +469,7 @@ def reopen(key, raw_queries, lang: str, summary: str, scope: Scope, *, execute: 
     if problems:
         return refuse(selected[0], "This saved view no longer passes the checks a fresh question does.", integrations=selected)
     try:
-        datasets = _execute(queries, target, scope, reads) if execute else {}
+        datasets = _execute(queries, target, scope, reads, lang=checked) if execute else {}
     except contract.ShapeDrift as exc:
         return _drifted(exc, selected[0], selected)
     return Generation(integration=selected[0], integrations=selected, ok=True, lang=checked, queries=queries, summary=(summary or "").strip()[:300] if isinstance(summary, str) else "",
@@ -530,7 +542,7 @@ def rerun(key, raw_queries, lang: str, summary: str, params, scope: Scope, *, la
             return result.datasets.get(alias)
         variant, _, bad = _check({"queries": _narrowed(raw_queries, conditions, skip=tag), "lang": applied.lang}, target, scope, compose=False)
         one = [q for q in variant if q.id == alias]
-        return None if bad or not one else _execute(one, target, scope, reads)[alias]
+        return None if bad or not one else _execute(one, target, scope, reads, lang=applied.lang)[alias]
 
     for alias, name, _value in applied.selects:  # the widget a value was picked in keeps every choice on show, with the pick marked: it reads the query without that pick
         own = without(("pick", alias, name), alias)

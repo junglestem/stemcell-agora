@@ -124,11 +124,14 @@ def _stated(owner, dataset, statement):
 
 def _answered(owner, dataset, rows, finished, stop, start, end, substituted, stamp):
     stop = "" if finished else (stop or "budget")
-    return integrations.EntityRead(rows, _source(
+    source = _source(
         owner, dataset,
         statement=_words(owner.display_name, stamp, start=start, end=end, substituted=substituted, stop=stop),
         observed=stamp, date_bounded=True, outcome="matched" if rows else "zero",
-    ))
+    )
+    if stop:
+        source["partial"] = True
+    return integrations.EntityRead(rows, source)
 
 
 def _words(name, stamp, *, start, end, substituted, stop):

@@ -2671,11 +2671,13 @@ class CollectorTests(SimpleTestCase):
                 patch(f"{self.command}.connections", {"agora_collector": runtime}), \
                 patch.object(settings, "HUEY", {"name": "agora-collector"}, create=True), \
                 patch(f"{self.command}.call_command") as run_huey, \
+                patch(f"{self.command}.get_context") as context, \
                 patch("apps.commondata.collector.schedule.cycle") as polled, \
                 patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")), \
                 patch.object(socket.socket, "connect_ex", side_effect=AssertionError("unexpected dial-out")):
             call_command("run_collector", stdout=output)
         run_huey.assert_called_once_with("run_huey", workers=2, worker_type="thread")
+        context.return_value.Process.return_value.start.assert_called_once_with()
         polled.assert_not_called()
         self.assertEqual(cursor.execute.call_count, 3)
         self.assertEqual(runtime.close.call_count, 1)
@@ -2690,6 +2692,7 @@ class CollectorTests(SimpleTestCase):
             patch(f"{self.command}.connections", {"agora_collector": runtime}),
             patch.object(settings, "HUEY", {"name": "agora-collector"}, create=True),
             patch(f"{self.command}.call_command") as run_huey,
+            patch(f"{self.command}.get_context"),
         ):
             for enabled, cap, workers in ((1, 16, 2), (3, 16, 3), (18, 16, 16), (18, 4, 4)):
                 with self.subTest(enabled=enabled):

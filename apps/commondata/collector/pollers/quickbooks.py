@@ -815,8 +815,6 @@ def read_bounded(credentials, settings, *, http, now, dataset, start, end, deadl
         except BudgetExhausted:
             return records, False, "budget"
         except _EntityRefused as exc:
-            if not current:
-                raise
             raise PollError(exc.error_class) from exc
         for record in page:
             day = None if current else _catalog_day(entity, record.payload)

@@ -168,3 +168,9 @@ def _grafana_staged_paths(dataset, path, fields):
     if path == "timestamp_ms":
         return (path, "data.values[][]")
     return (path, f"data.values[][].{path}")
+
+
+def execute_quickbooks_source(connection, payload, deadline):
+    """Run the Moab QuickBooks projection on the collector's connection."""
+    from .read_models.live import execute_quickbooks
+    return execute_quickbooks(connection, payload, deadline)

@@ -1162,14 +1162,19 @@ class DatasetCoverageTests(TestCase):
     def test_home_assistant_optional_absence_is_visible_as_unsupported(self):
         payload = dict.fromkeys(("last_updated", "when", "start"), self.now.isoformat())
         self._stage("homeassistant", [
-            Record(dataset, "one", payload) for dataset in homeassistant.DATASETS if dataset != "discovery_info"
+            Record(dataset, "one", payload) for dataset in homeassistant.DATASETS
+            if dataset not in {"discovery_info", "calendar", "calendar_event"}
         ])
         self._stage("homeassistant", [
             Record("discovery_info", "/api/discovery_info", state="failed", error_class="HTTP_404"),
+            Record("calendar", "calendars", state="failed", error_class="HTTP_404"),
         ])
         row = next(row for row in list_capture_health() if row["key"] == "homeassistant")
         self.assertEqual(row["dataset_status"], _badge("api", "API", "Connected", "positive"))
-        self.assertEqual(row["dataset_issues"], ["discovery_info (shape: optional endpoint unsupported)"])
+        self.assertCountEqual(row["dataset_issues"], [
+            "discovery_info (shape: optional endpoint unsupported)",
+            "calendar (shape: optional endpoint unsupported)",
+        ])
 
     def test_meta_singleton_diagnostic_is_visible_as_partial_coverage(self):
         payload = {"end_time": self.now.isoformat(), "date_start": self.now.date().isoformat()}

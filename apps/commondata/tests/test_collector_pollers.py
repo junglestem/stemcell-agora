@@ -328,6 +328,47 @@ class HomeAssistantTests(SimpleTestCase):
         self.assertEqual((unavailable.state, unavailable.error_class), ("failed", "HTTP_404"))
         self.assertEqual(outcome.complete_datasets, set(homeassistant.DATASETS) - {"discovery_info"})
 
+    def test_calendar_list_absence_and_calendar_failures(self):
+        for list_status, event_status, expected_error in (
+            (404, None, None),
+            (500, None, "HTTP_500"),
+            (200, 404, "HTTP_404"),
+            (200, 200, None),
+        ):
+            with self.subTest(list_status=list_status, event_status=event_status):
+                def handler(method, url, kwargs):
+                    if url.endswith(("/api/config", "/api/", "/api/discovery_info")):
+                        return 200, {}, None
+                    if url.endswith("/api/calendars"):
+                        return list_status, [{"entity_id": "calendar.work"}], None
+                    if url.endswith("/api/calendars/calendar.work"):
+                        self.assertIsNotNone(event_status)
+                        return event_status, [{"summary": "Meeting"}], None
+                    return 200, [], None
+
+                outcome, _ = run(homeassistant.poll, {"HOMEASSISTANT_TOKEN": "token"},
+                                 {"HOMEASSISTANT_URL": "https://ha.example.test"}, handler)
+                self.assertEqual(outcome.failed, expected_error is not None)
+                self.assertEqual(outcome.error_class, expected_error)
+                records = {record.dataset: record for record in outcome.records}
+                calendar = records["calendar"]
+                if list_status != 200:
+                    self.assertEqual((calendar.source_record, calendar.error_class),
+                                     ("calendars", f"HTTP_{list_status}"))
+                    self.assertNotIn("calendar", outcome.complete_datasets)
+                    self.assertNotIn("calendar_event", records)
+                else:
+                    self.assertEqual(calendar.payload, {"entity_id": "calendar.work"})
+                    event = records["calendar_event"]
+                    if event_status == 404:
+                        self.assertEqual(event.error_class, "HTTP_404")
+                        self.assertNotIn("calendar_event", outcome.complete_datasets)
+                    else:
+                        self.assertEqual(event.payload, {
+                            "calendar_entity_id": "calendar.work", "summary": "Meeting",
+                        })
+                        self.assertIn("calendar_event", outcome.complete_datasets)
+
     def test_a_required_endpoint_returning_404_fails_the_poll(self):
         def handler(method, url, kwargs):
             if url.endswith(("/api/config", "/api/")):

@@ -27,7 +27,8 @@ STATIC_READS = (
     ("component", "/api/components", list),
     ("discovery_info", "/api/discovery_info", dict),
 )
-OPTIONAL_DATASETS = {"discovery_info"}
+# Calendar events use a separate dataset and remain required once the list is available.
+OPTIONAL_DATASETS = {"discovery_info", CALENDAR_DATASET}
 
 
 DATASETS = (

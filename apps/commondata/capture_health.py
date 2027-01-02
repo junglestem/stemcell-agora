@@ -448,6 +448,11 @@ def _dataset_status(key, datasets, facts, failures, markers, empty_markers, shap
     fresh_count = 0
     latest_data = None
     for dataset in datasets:
+        if key == "homeassistant" and dataset == "calendar_event":
+            _, _, calendar_state, _, calendar_error, _, _, _ = facts[key, "calendar"]
+            if calendar_state == "failed" and calendar_error == "HTTP_404":
+                # An unsupported calendar list prevents event reads.
+                continue
         ever, latest, state, fresh, error_class, shape_kind, shape_fault, cutoff = facts[key, dataset]
         if dataset in markers:
             (

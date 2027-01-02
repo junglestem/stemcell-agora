@@ -8,22 +8,37 @@ GITHUB_ISSUES = "https://api.github.com/repos/junglestem/stemcell-agora/issues"
 CREDENTIAL_ENV = "COLLECTOR_CONFORMANCE_GITHUB_TOKEN"
 
 
-def issue_marker(integration, dataset, defect):
-    return f"<!-- agora-conformance:v1:{integration}/{dataset}/{defect} -->"
+def issue_marker(integration, dataset, defect, measurement):
+    event = measurement.get("event_started_at")
+    identity = f"{defect}/{event}" if event else defect
+    return f"<!-- agora-conformance:v1:{integration}/{dataset}/{identity} -->"
 
 
 def issue_document(integration, dataset, defect, classification, measurement):
     # A correction marker admits this request to the factory's normal review
     # road. A decision waits for the owner. The collector only files and measures.
+    title = "Declaration conformance"
+    action = (
+        "The guard detects absence and collapse. It cannot judge whether a present "
+        "field is semantically the right field. Closure requires a conforming re-measurement."
+    )
+    if classification == "widening":
+        title = "Documentation update"
+        action = "Extend the catalog, Data Dictionary, and integration semantics pack to cover the staged addition."
+    elif classification == "broken-api":
+        title = "Broken API"
+        action = (
+            "**Owner decision required.** Decide how to handle the lost offering, including "
+            "its impact on existing boards, pins, and reads."
+        )
     return {
-        "title": f"Declaration conformance: {integration}/{dataset} · {defect}",
+        "title": f"{title}: {integration}/{dataset} · {defect}"[:240],
         "body": (
-            f"{issue_marker(integration, dataset, defect)}\n"
+            f"{issue_marker(integration, dataset, defect, measurement)}\n"
             f"<!-- conformance-classification: {classification} -->\n\n"
             f"Classification: **{classification}**\n\n"
             f"\x60\x60\x60json\n{json.dumps(measurement, indent=2, sort_keys=True)}\n\x60\x60\x60\n\n"
-            "The guard detects absence and collapse. It cannot judge whether a present "
-            "field is semantically the right field. Closure requires a conforming re-measurement."
+            f"{action}"
         ),
     }
 
@@ -68,16 +83,17 @@ class IssueSink:
         self._request("PATCH", f"/{number}", json=document)
 
     def sync(self, integration, dataset, defect, classification, measurement, *, number, closed):
-        marker = issue_marker(integration, dataset, defect)
+        marker = issue_marker(integration, dataset, defect, measurement)
         if number is None:
             number = self._index().get(marker)
         state = "closed" if closed else "open"
-        if number is None and closed:
+        if number is None and closed and classification not in {"widening", "broken-api"}:
             return None
         document = issue_document(integration, dataset, defect, classification, measurement)
         if number is None:
             number = self.create(document)
             self.existing[marker] = number
-        else:
-            self.update(number, {**document, "state": state})
+            if not closed:
+                return number
+        self.update(number, {**document, "state": state})
         return number

@@ -270,12 +270,21 @@ def list_capture_health(*, include_dataset_coverage=True):
             ORDER BY i.run_order, array_position(%s::text[], i.integration_key), i.integration_key
         """, (list(DEFAULT_RUN_ORDER),))
         stored = cursor.fetchall()
+        cursor.execute("""
+            SELECT DISTINCT integration_key FROM public.collector_conformance_flag
+            WHERE classification = 'broken-api' AND closed_at IS NULL
+        """)
+        broken = {key for (key,) in cursor.fetchall()}
         beat = read_beat(cursor)
         coverage = {}
         if include_dataset_coverage:
             coverage = dataset_health(cursor, [row[0] for row in stored if row[1]])
     empty = upstream_empty_sources(row[0] for row in stored if row[1])
-    return [_present(row, INTEGRATION_NAMES, coverage.get(row[0]), beat, row[0] in empty) for row in stored]
+    return [
+        _present(row, INTEGRATION_NAMES, coverage.get(row[0]), beat,
+                 row[0] in empty, broken_api=row[0] in broken)
+        for row in stored
+    ]
 
 
 def staged_dataset_names():
@@ -567,7 +576,7 @@ def capture_totals(rows):
     }
 
 
-def _present(row, names, coverage, beat, upstream_empty=False):
+def _present(row, names, coverage, beat, upstream_empty=False, *, broken_api=False):
     (key, enabled,
      measured_at, captures, changes, records, history, staged_observations,
      latency_ms, latency_at, dittos, volatile,
@@ -590,6 +599,12 @@ def _present(row, names, coverage, beat, upstream_empty=False):
     else:
         coverage_badge, issues, latest_capture_at = None, [], None
         seconds = effective_cadence(cadence_mode, cadence_seconds, aligned_beat, beat)
+    api_badge = None
+    if enabled:
+        api_badge = collector_api_badge(
+            enabled, failures, last_success, backing_off=waiting, upstream_empty=upstream_empty,
+            broken_api=broken_api,
+        )
     return {
         "key": key,
         "name": connection_label(key, names.get(key, key), document),
@@ -615,8 +630,7 @@ def _present(row, names, coverage, beat, upstream_empty=False):
         "compression_baseline": baseline,
         "compression_actual": actual,
         "badges": _status_badges(
-            collector_api_badge(enabled, failures, last_success, backing_off=waiting, upstream_empty=upstream_empty)
-            if enabled else None,
+            api_badge,
             _compression_badge(compression),
             beat_badge(cadence_mode, seconds),
         ),
@@ -827,8 +841,10 @@ def backing_off(moment, now=None):
     return moment > now
 
 
-def collector_api_badge(enabled, failures, last_success, backing_off=False, *, upstream_empty=False):
+def collector_api_badge(enabled, failures, last_success, backing_off=False, *, upstream_empty=False, broken_api=False):
     """Present poll health, including verified upstream emptiness after settlement."""
+    if enabled and broken_api:
+        return _badge("api", "API", API_BROKEN, "negative")
     if enabled and backing_off:
         return _badge("api", "API", API_BACKING_OFF, "warning")
     if enabled and failures:

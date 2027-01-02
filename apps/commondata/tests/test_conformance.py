@@ -147,17 +147,20 @@ class CollectorConformanceTests(TestCase):
             if cursor.description is not None:
                 return cursor.fetchall()
 
-    def capture(self, stamps):
+    def capture(self, stamps, *, extra_records=(), **fields):
         records = [
-            Record("state", f"sensor.fixture_{index}", {"last_updated": stamp} if stamp else {})
+            Record("state", f"sensor.fixture_{index}", ({"last_updated": stamp} if stamp else {}) | fields)
             for index, stamp in enumerate(stamps)
         ]
-        outcome = Outcome(records, complete_datasets={"state"})
+        outcome = Outcome([*records, *extra_records], complete_datasets={"state"})
         registry = {"homeassistant": SimpleNamespace(poll=lambda *_args, **_kwargs: outcome)}
         self.assertTrue(cycle(
             connection, now=self.now, registry=registry, environ={"HOMEASSISTANT_TOKEN": "fixture"},
             completed=lambda: self.now,
         ))
+        # Staging timestamps use PostgreSQL's wall clock. Advance them with
+        # the same simulated clock as the run ledger for daily guard tests.
+        self.sql("UPDATE facts_record_current SET last_staged_at = %s WHERE last_staged_at = now()", (self.now,))
         return json.loads(self.sql("""
             SELECT (dataset_gate -> 'state')::text FROM collector_run ORDER BY id DESC LIMIT 1
         """)[0][0])
@@ -262,16 +265,67 @@ class CollectorConformanceTests(TestCase):
         self.assertIn('"present": 0', fixture.issues[1]["body"])
         self.assertIn("conformance-classification: decision", fixture.issues[1]["body"])
 
-    def test_absent_staged_clock_files_with_sample_evidence(self):
-        with patch.dict(RECORD_DATES["homeassistant"], {"state": ()}):
-            self.capture([None])
+    def test_widening_files_once_and_does_not_break_health(self):
+        fixture = IssueFixture()
+        fixture.disconnect_after_create = True
+        for _ in range(3):
+            self.capture([self.now.isoformat()], newly_offered=0)
+            self.measure_housekeeping(self.now)
+            guard.sync_issues(connection, IssueSink("fixture", transport=fixture))
+            self.now += timedelta(days=1)
+        self.assertEqual(len(fixture.issues), 1)
+        self.assertIn("Data Dictionary", fixture.issues[1]["body"])
+        self.assertIn("conformance-classification: widening", fixture.issues[1]["body"])
+        with connection.cursor() as cursor:
+            self.assertEqual(guard.health_state(cursor)["open_flags"], 0)
+
+    def test_uncatalogued_endpoint_files_a_docs_issue(self):
+        self.capture([self.now.isoformat()], extra_records=[Record("new_dataset", "fixture", {"name": "row"})])
         self.measure_housekeeping(self.now)
         fixture = IssueFixture()
         guard.sync_issues(connection, IssueSink("fixture", transport=fixture))
-        clocks = [issue["body"] for issue in fixture.issues.values() if "homeassistant/state/clock -->" in issue["body"]]
-        self.assertEqual(len(clocks), 1)
-        self.assertIn('"sampled": 1', clocks[0])
-        self.assertIn('"present": 0', clocks[0])
+        self.assertEqual(len(fixture.issues), 1)
+        self.assertIn("Documentation update: homeassistant/new_dataset", fixture.issues[1]["title"])
+
+    def test_established_field_loss_breaks_api_and_requests_decision(self):
+        from apps.commondata.capture_health import list_capture_health
+
+        shapes = {"homeassistant": {"state": shape("last_updated", "established", "never", "sparse")}}
+        for index in range(5):
+            fields = {"established": 0} if index < 2 else {}
+            if index == 0:
+                fields["sparse"] = 0
+            self.capture([self.now.isoformat()], **fields)
+            self.measure_housekeeping(self.now, shapes=shapes)
+            self.assertEqual(bool(self.flag("narrowing:field:established")), index == 4)
+            self.now += timedelta(days=1)
+        self.assertEqual(self.flag("narrowing:field:sparse"), [])
+        self.assertEqual(self.flag("narrowing:field:never"), [])
+        row = next(row for row in list_capture_health(include_dataset_coverage=False) if row["key"] == "homeassistant")
+        self.assertEqual(row["badges"][0]["value"], "Broken")
+        fixture = IssueFixture()
+        guard.sync_issues(connection, IssueSink("fixture", transport=fixture))
+        self.assertIn("Owner decision required", fixture.issues[1]["body"])
+        self.capture([self.now.isoformat()], established=0)
+        self.measure_housekeeping(self.now, shapes=shapes)
+        self.assertIsNotNone(self.flag("narrowing:field:established")[0][2])
+
+    def test_endpoint_loss_requires_continued_asking(self):
+        for _ in range(2):
+            self.capture([self.now.isoformat()])
+            self.measure_housekeeping(self.now)
+            self.now += timedelta(days=1)
+        self.capture([])
+        self.measure_housekeeping(self.now)
+        for _ in range(3):
+            self.now += timedelta(days=1)
+            self.measure_housekeeping(self.now)
+            self.assertEqual(self.flag("narrowing:endpoint"), [])
+        for index in range(3):
+            self.now += timedelta(days=1)
+            self.capture([])
+            self.measure_housekeeping(self.now)
+            self.assertEqual(bool(self.flag("narrowing:endpoint")), index == 2)
 
     def test_housekeeping_does_not_run_web_measurement(self):
         with patch.dict(os.environ, {"AGORA_PROCESS_ROLE": "web"}), patch.object(guard, "run") as run:

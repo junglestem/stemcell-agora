@@ -56,6 +56,13 @@
       {% include "core/labeled_value_badge.html" with badge=badge only %}
     {% endfor %}
   </div>
+  <h3>Query provenance</h3>
+  <p>Use the read-only status pill (LUX E8a) beside each query in the Analytics provenance header, including on pinned views. Use the info palette for Cache (a cache hit), the success palette for Local (staged data), and the warning palette for Remote (a live source read). Keep the source prose and show each query's own pill when a board uses several routes. The text identifies the route independently of color (LUX A2).</p>
+  <div class="row">
+    <span class="badge query-provenance--cache">Cache</span>
+    <span class="badge query-provenance--local">Local</span>
+    <span class="badge query-provenance--remote">Remote</span>
+  </div>
   <p>Table status chips use uppercase text. See the status column in <a href="#lists">Lists and tables</a>.</p>
 </section>
 

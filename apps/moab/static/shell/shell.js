@@ -17,7 +17,8 @@
       canvas.after(slot);
     }
     const previous = merge ? readHeld(canvas) : null;
-    try { slot.textContent = JSON.stringify(previous ? { ...previous, ...payload } : payload); } catch { slot.remove(); }
+    if (merge) showInterpretation(canvas, payload);
+    try { slot.textContent = JSON.stringify(previous ? { ...previous, from_cache: false, ...payload } : payload); } catch { slot.remove(); }
   }
   function readHeld(canvas) {
     const slot = canvas?.nextElementSibling;
@@ -477,7 +478,7 @@
 
   // The interpretation of a generated dashboard (#204): which integration it read, which entities and fields it used, and how it narrowed them, in the schema's own names, so the
   // person can see what the dashboard is made of and correct it. The sentence is the model's reading; the list under it is built by the server from the validated queries.
-  function interpretation(info, datasets, asked) {
+  function interpretation(info, datasets, fromCache) {
     const card = el("section", "interp");
     card.setAttribute("aria-label", "How this was interpreted");
     const head = el("div", "interp-head");
@@ -512,6 +513,11 @@
       const item = el("li");
       const owner = q.integration ? used.find((i) => i.key === q.integration) : null;
       if (owner) item.append(el("strong", "interp-source", nameOf(owner.key, owner.display_name)), ...(owner.kind === "document" ? [el("span", "interp-doc", "document")] : []), document.createTextNode(" "));  // which source this part read (and that it is an uploaded document, #321)
+      const source = datasets?.[q.id]?.source;
+      if (source && source.outcome !== "unavailable") {
+        const label = fromCache ? "Cache" : source.mode === "source" ? "Remote" : "Local";
+        item.append(el("span", "badge query-provenance--" + label.toLowerCase(), label), document.createTextNode(" "));
+      }
       item.append(el("code", "", q.entity), document.createTextNode(" fields "));
       q.select.forEach((name, i) => { if (i) item.append(document.createTextNode(", ")); item.append(el("code", "", name)); });
       const narrowed = q.where.map((c) => `${c.field} ${({ eq: "=", ne: "≠", gt: ">", gte: "≥", lt: "<", lte: "≤", in: "in", contains: "contains", is_null: "is empty", not_null: "is set" })[c.op] || c.op}${"value" in c ? " " + JSON.stringify(c.value) : ""}`);
@@ -520,6 +526,32 @@
       list.append(item);
     }
     card.append(list);
+    return card;
+  }
+
+  function showInterpretation(canvas, payload, asked) {
+    const anchor = canvas.closest(".board-stage") || canvas;
+    const previous = anchor.previousElementSibling;
+    const current = previous?.matches(".interp") ? previous : null;
+    if (!payload.interpretation) {
+      current?.remove();
+      return;
+    }
+    const card = interpretation(payload.interpretation, payload.datasets, payload.from_cache);
+    const existingForm = current?.querySelector(".interp-fix");
+    if (existingForm) {
+      for (const child of [...current.children]) {
+        if (child !== existingForm) child.remove();
+      }
+      existingForm.before(...card.children);
+    } else {
+      if (asked) card.append(correctionForm(payload.interpretation, asked));
+      if (current) current.replaceWith(card);
+      else anchor.before(card);
+    }
+  }
+
+  function correctionForm(info, asked) {
     const fix = el("form", "interp-fix");
     const input = el("input");
     input.type = "text"; input.maxLength = 500; input.placeholder = "Not what you meant? Say what to change"; input.setAttribute("aria-label", "Correct this interpretation");
@@ -528,8 +560,7 @@
     send.type = "submit";
     fix.append(input, send);
     bindCorrection(fix, info, asked);
-    card.append(fix);
-    return card;
+    return fix;
   }
 
   function board(canvas, b) {
@@ -573,7 +604,6 @@
       if (payload.provenance) answerActions(payload, a, asked);
       return;
     }
-    if (payload.interpretation) a.append(interpretation(payload.interpretation, payload.datasets, asked));
     a.append(canvas);
     const note = describe(payload);
     if (note) a.append(el("p", "meta", note));
@@ -599,7 +629,7 @@
       slot.replaceWith(a);
       if (payload.shape === "board" && !payload.board) mountStage(canvas);
       else activateStage(null);
-      draw(canvas, payload);
+      draw(canvas, payload, { asked });
     });
     answerActions(payload, a, asked);
   }
@@ -704,6 +734,7 @@
   // The view a payload is, drawn into a canvas element: a published board's embed, or the composed view mounted as an island with the controls' re-run (the conversation's answers and the board view
   // share this).
   function draw(canvas, payload, options) {
+    showInterpretation(canvas, payload, options?.asked);
     if (payload.board) board(canvas, payload.board);
     else {
       const binding = bindingFor(payload, options);

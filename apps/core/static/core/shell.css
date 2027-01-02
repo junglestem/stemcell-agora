@@ -430,6 +430,10 @@
 .app-signed-in .badge.ok { background: var(--success-surface); }
 .app-signed-in .badge.off { background: var(--danger-surface); }
 
+.app-signed-in .badge.query-provenance--cache { background: var(--info-surface); color: var(--info-text); }
+.app-signed-in .badge.query-provenance--local { background: var(--success-surface); color: var(--ok); }
+.app-signed-in .badge.query-provenance--remote { background: var(--warning-surface); color: var(--warn); }
+
 .app-frame { min-height: 100dvh; }
 .app-signed-in {
   --shell-sidebar-width: 260px;

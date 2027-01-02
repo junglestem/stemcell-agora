@@ -102,7 +102,31 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     }}
                     question.fill(asked)
                     question.press("Enter")
-                    expect(page.locator("#thread article").last.locator(".interp-head .meta")).to_have_text(expected)
+                    answer = page.locator("#thread article").last
+                    expect(answer.locator(".interp-head .meta")).to_have_text(expected)
+                    expect(answer.locator(".interp-queries .badge")).to_have_text("Remote" if mode == "source" else "Local")
+
+            payload["interpretation"]["queries"].append({
+                "id": "recent", "entity": "sale", "select": ["name"], "where": [], "order_by": [],
+            })
+            payload["datasets"]["recent"] = {
+                **payload["datasets"]["sales"], "source": {"mode": "polled", "outcome": "matched"},
+                "rows": [{"name": "Recent sale"}], "total": 1,
+            }
+            question.fill("Older and recent sales")
+            question.press("Enter")
+            badges = page.locator("#thread article").last.locator(".interp-queries .badge")
+            expect(badges).to_have_text(["Remote", "Local"])
+
+            payload["from_cache"] = True
+            question.fill("Repeat sales")
+            question.press("Enter")
+            expect(badges).to_have_text(["Cache", "Cache"])
+
+            payload.pop("from_cache")
+            page.route("**/pinned-views/pins/889*", lambda route: route.fulfill(json={**payload, "source": "pin"}))
+            page.evaluate("window.MoabShell.openPin(889, 'Saved sales')")
+            expect(page.locator("#pinned-result .interp-queries .badge")).to_have_text(["Remote", "Local"])
 
     def test_analytics_print_includes_all_table_rows_and_applied_filters(self):
         from playwright.sync_api import expect, sync_playwright

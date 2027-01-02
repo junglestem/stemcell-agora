@@ -165,6 +165,7 @@ def _ask(request, body, scope):
             payload["pin"] = _offer(scope.owner_sub, spec, from_cache=stored is not None)
         model = (generated.usage or {}).get("model")
         if stored is not None and generated.ok:
+            payload["from_cache"] = True
             payload["provenance"] = f"served in {perf_counter() - started:.1f}s from cache"
         elif model:
             label = next((item.label for item in model_registry.registered_specs() if item.id == model), model)

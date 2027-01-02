@@ -298,11 +298,13 @@ class QuerySnapshotTests(TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(first["datasets"]["repos"]["rows"], [{"name": "stemcell-agora"}])
         self.assertNotIn("snapshot", first)
+        self.assertFalse(first.get("from_cache"))
 
         self._rename_repo("renamed-agora")
         second, calls = self._post(body, self._github_board("compile 2"), calls=calls)
         self.assertEqual(len(calls), 1)
         self.assertEqual(second["datasets"]["repos"]["rows"], [{"name": "renamed-agora"}])
+        self.assertTrue(second["from_cache"])
         self.assertEqual(second["lang"], first["lang"])
         self.assertEqual(second["interpretation"]["queries"], first["interpretation"]["queries"])
         self.assertEqual(second["interpretation"]["summary"], "compile 1")

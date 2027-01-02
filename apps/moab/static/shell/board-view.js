@@ -26,6 +26,8 @@
   function wipe() {
     // The held payload sits beside the canvas. Replacing the canvas alone
     // leaves that payload for the next section snapshot.
+    const interpretation = canvas.previousElementSibling;
+    if (interpretation?.matches(".interp")) interpretation.remove();
     const held = canvas.nextElementSibling;
     if (held?.matches("pre.board-held")) held.remove();
     if (window.MoabCanvas) window.MoabCanvas.unmount(canvas);

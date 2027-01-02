@@ -96,6 +96,8 @@
 </details>
 <details class="scope-section" id="scope-templates">
   {% include "shell/_scope_summary.html" with id="templates-label" label="Templates" only %}
+  <template id="template-star-control">{% include "core/template_star.html" with title="template" only %}</template>
+  <p id="template-star-status" role="status"></p>
   {% if can_author_templates %}
   {% include "shell/_template_save.html" with nodes=template_nodes only %}
   <template id="template-delete-control">{% include "core/delete_button.html" with object_name="template" kind="template" small=True extra_class="view-x" button_type="button" only %}</template>
@@ -132,6 +134,7 @@
 </template>
 <template id="dashboard-template-delete-icon">{% include "core/icon.html" with icon="trash" only %}</template>
 {{ rotation|json_script:"rotation-state" }}
+{{ default_template|json_script:"default-template" }}
 {{ query_history|json_script:"query-history" }}
 {{ selected_context|json_script:"selected-context" }}
 {{ templates|json_script:"dashboard-templates" }}

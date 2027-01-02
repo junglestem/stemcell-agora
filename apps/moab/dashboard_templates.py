@@ -17,8 +17,9 @@ from django.db import IntegrityError, router, transaction
 from apps.access import services as access
 from apps.tenancy import services as tenancy
 
-from .boards.models import Pin
+from .boards.models import Pin, UserPreference
 from .components.descriptors import BOARD_COMPONENTS, COMPONENTS, INTEGRATION_COMPONENTS, STRUCTURE
+from .services import INTEGRATION_NAMES, PREFERENCES, STARRED_TEMPLATES
 
 
 EXACT, OPEN = "exact", "open"
@@ -304,7 +305,55 @@ def audience_allows(user, audience):
     return False
 
 
-def _describe(pin: Pin, *, owner: bool) -> dict:
+def _stars(values):
+    stars = values.get(STARRED_TEMPLATES)
+    return stars if isinstance(stars, PREFERENCES[STARRED_TEMPLATES]) else {}
+
+
+def starred_labels(user):
+    values = UserPreference.objects.filter(user_sub=str(user.pk)).values_list("values", flat=True).first() or {}
+    return _stars(values)
+
+
+def _star_context(pin):
+    sources = pin.sources or []
+    if pin.label and len(sources) == 1 and sources[0] in INTEGRATION_NAMES:
+        return sources[0]
+    return None
+
+
+def set_star(user, scope, key, starred):
+    pin = current(key)
+    context = _star_context(pin) if pin and can_load(user, pin) else None
+    if context is None or context not in scope.integration_keys:
+        raise TemplateError("That template is not available as a default.", status=404)
+    with transaction.atomic(using=router.db_for_write(UserPreference)):
+        row, _ = UserPreference.objects.select_for_update().get_or_create(user_sub=str(user.pk))
+        stars = _stars(row.values)
+        if starred:
+            stars[context] = pin.label
+        elif stars.get(context) == pin.label:
+            stars.pop(context)
+        if stars:
+            row.values[STARRED_TEMPLATES] = stars
+        else:
+            row.values.pop(STARRED_TEMPLATES, None)
+        row.save(update_fields=["values", "updated_at"])
+
+
+def default_for(user, sources):
+    if len(sources) != 1 or sources[0] not in INTEGRATION_NAMES:
+        return None
+    pin = current_by_label(starred_labels(user).get(sources[0]))
+    if pin is None or _star_context(pin) != sources[0]:
+        return None
+    frame = frame_for(user, pin.template_key)
+    if frame and frame["spec"]["keys"] == sources:
+        return {"id": pin.template_key, "title": pin.title}
+    return None
+
+
+def _describe(pin: Pin, *, owner: bool, stars, scope) -> dict:
     item = {
         "id": pin.template_key,
         "title": pin.title,
@@ -315,6 +364,10 @@ def _describe(pin: Pin, *, owner: bool) -> dict:
         "removable": owner,
         "load_label": "Load this template",
     }
+    context = _star_context(pin)
+    if context and context in scope.integration_keys:
+        item["star_context"] = context
+        item["starred"] = stars.get(context) == pin.label
     if owner:
         item["remove_label"] = "Delete template"
         item["audience"] = list(pin.audience or [])
@@ -326,8 +379,7 @@ def _describe(pin: Pin, *, owner: bool) -> dict:
 
 
 def library(user, scope=None) -> list[dict]:
-    """Current version of each template this viewer may load. `scope` is unused; the view grant is the audience."""
-    del scope
+    """Current version of each template this viewer may load."""
     owner = author(user)
     rows = Pin.objects.filter(kind=Pin.TEMPLATE, retired=False).exclude(template_key="").order_by("template_key", "-version", "-id")
     seen = {}
@@ -335,7 +387,12 @@ def library(user, scope=None) -> list[dict]:
         seen.setdefault(row.template_key, row)
     visible = [row for row in seen.values() if can_load(user, row)]
     visible.sort(key=lambda row: (row.title.lower(), row.template_key))
-    return [_describe(row, owner=owner) for row in visible]
+    if scope is None:
+        from .document_views import scope_for
+
+        scope = scope_for(user, enabled_integrations_only=True)
+    stars = starred_labels(user)
+    return [_describe(row, owner=owner, stars=stars, scope=scope) for row in visible]
 
 
 def _write(user, *, template_key, version, title, audience, spec, question, label=""):

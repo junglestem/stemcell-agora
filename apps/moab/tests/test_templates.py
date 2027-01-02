@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 from urllib.parse import urlsplit
 
 from django.core import signing
-from django.db import connections
+from django.db import connection, connections
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -13,7 +13,7 @@ from django.utils import timezone
 from apps.locations import services as locations
 from apps.moab import dashboard_templates as templates
 from apps.moab import integrations
-from apps.moab.boards.models import Pin
+from apps.moab.boards.models import Pin, UserPreference
 from apps.moab.integrations import generation, prompt, query
 from apps.moab.query_views import SALT, _offer, shelf
 from apps.moab.scope import Scope
@@ -143,6 +143,49 @@ class TemplateTests(TestCase):
         self.assertIsNone(templates.current_by_label("website-status"))
         replacement = self.save(label="website-status")
         self.assertEqual(templates.current_by_label("website-status"), replacement)
+
+    def test_personal_default_moves_and_restores_the_current_label_version(self):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'websites'")
+        first = self.save(label="website-status")
+        second = self.save(title="Second", label="second")
+        unlabeled = self.save(title="Unlabeled")
+        self.client.force_login(self.viewer)
+
+        def star(pin, starred=True):
+            return self.client.post(
+                reverse("shell:template_star", args=[pin.template_key]),
+                json.dumps({"starred": starred}), content_type="application/json", HTTP_HOST=HOST,
+            )
+
+        with patch.object(integrations, "available", return_value=[{"key": "websites", "description": "Websites"}]):
+            self.assertEqual(star(unlabeled).status_code, 404)
+            self.assertEqual(star(first).status_code, 200)
+            moved = star(second)
+            self.assertEqual(moved.status_code, 200, moved.content)
+            self.assertEqual([item["id"] for item in moved.json()["templates"] if item.get("starred")], [second.template_key])
+            self.assertEqual(star(first, False).status_code, 200)
+            self.assertEqual(
+                UserPreference.objects.get(user_sub=str(self.viewer.pk)).values,
+                {"starred_templates": {"websites": second.label}},
+            )
+            revised = templates.revise(
+                self.owner, second.template_key, title="Revised default",
+                binding=templates.EXACT, audience=second.audience,
+            )
+            context = self.client.post(
+                reverse("shell:context"), json.dumps({"sources": ["websites"]}), content_type="application/json", HTTP_HOST=HOST,
+            )
+            default = {"id": revised.template_key, "title": revised.title}
+            self.assertEqual(context.json()["default_template"], default)
+            self.assertEqual(self.client.get(reverse("shell:index"), HTTP_HOST=HOST).context["default_template"], default)
+            self.assertEqual(self.client.get(reverse("shell:source", args=["websites"]), HTTP_HOST=HOST).context["default_template"], default)
+
+            self.client.force_login(self.owner)
+            self.assertIsNone(self.client.get(reverse("shell:source", args=["websites"]), HTTP_HOST=HOST).context["default_template"])
+            self.client.force_login(self.viewer)
+            self.assertEqual(star(second, False).status_code, 200)
+            self.assertIsNone(self.client.get(reverse("shell:index"), HTTP_HOST=HOST).context["default_template"])
 
     def test_exact_label_prompt_reopens_the_template_for_a_granted_viewer(self):
         pin = self.save(label="website-status")

@@ -123,6 +123,19 @@ def detail(request, key):
     })
 
 
+@require_POST
+def star(request, key):
+    starred = _body(request).get("starred")
+    if not isinstance(starred, bool):
+        return JsonResponse({"error": "Choose whether this template is the default."}, status=400)
+    scope = scope_for(request.user, enabled_integrations_only=True)
+    try:
+        templates.set_star(request.user, scope, key, starred)
+    except templates.TemplateError as exc:
+        return _error(exc)
+    return JsonResponse({"templates": templates.library(request.user, scope)})
+
+
 @require_safe
 def export(request, key):
     version = request.GET.get("version")

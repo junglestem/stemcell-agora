@@ -104,6 +104,8 @@
 .view { display:inline-flex; align-items:center; gap:8px; max-width:100%; padding:7px 8px 7px 13px; border-radius:var(--radius-chip); cursor:pointer; font-size:var(--type-12); line-height:var(--leading-12); color:var(--text);
         background:color-mix(in srgb, var(--accent) 13%, transparent); border:1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
 .selector-views .view { position:relative; display:flex; flex-direction:column; align-items:center; gap:7px; width:86px; padding:10px 4px 8px; border-radius:var(--radius-card); border:1px solid transparent; background:transparent; color:var(--text); font-size:var(--type-12); line-height:var(--leading-12); text-align:center; }  /* #444: a pinned view is a link that paints a saved view, not a toggled selector, and a filled card reads as selected in this drawer: icon + label only, no card (the tile's footprint is kept, so the pins stay on the tiles' grid). Hover is the drawer's ordinary link hover, an underline on the title (below), never a fill. */
+#template-views .view { gap:8px; }
+#template-star-status:empty { margin:0; }
 .selector-views .view:hover .view-label, .view-label[aria-current="true"] { text-decoration:underline; }
 .view-marks { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:3px; min-height:24px; }
 .view-marks img { object-fit:contain; }

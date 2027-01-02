@@ -123,7 +123,11 @@ def remember_context(request):
         stored = selected_context.remember(scope, sources, revision)
     except selected_context.Rejected:
         return _invalid("send sources as a list of context keys")
-    return JsonResponse({"sources": stored or [query_history.BASELINE]})
+    payload = {"sources": stored or [query_history.BASELINE]}
+    default = dashboard_templates.default_for(request.user, stored or [])
+    if default:
+        payload["default_template"] = default
+    return JsonResponse(payload)
 
 
 ABOS_MARK = {"name": "ABOS", "icon": "core/img/suite-agora.png", "on_dark": True}
@@ -156,8 +160,8 @@ def _board(request, panel="board", source=None, *, refresh=False):
         })
     documents = document_views.drawer_for(scope)
     # A source slug addresses that page. Every other entry reopens the stored context, or ABOS when there is none.
+    cached = [source] if source is not None else selected_context.read(scope.owner_sub)
     if source is None:
-        cached = selected_context.read(scope.owner_sub)
         ready = {tile["key"] for tile in tiles if tile["state"] == "ready"}
         doc_keys = {document["key"] for document in documents["documents"]}
         chosen = [key for key in (cached or []) if key != query_history.BASELINE and (key in ready or key in doc_keys)]
@@ -174,9 +178,10 @@ def _board(request, panel="board", source=None, *, refresh=False):
     marks = {tile["key"]: tile for tile in tiles}
     marks.update({doc["key"]: {"doc": doc["icon"], "hue": doc["hue"]} for doc in documents["documents"]})
     marks[query_history.BASELINE] = ABOS_MARK
-    pins = query_views.shelf(scope.owner_sub, request.user)
     library = dashboard_templates.library(request.user, scope)
-    rotation_state = rotation.annotate(request.user, pins, library)
+    pins = query_views.shelf(scope.owner_sub, request.user, template_items=library)
+    # The live template refresh carries shelf data; rotation.js retains its local choices.
+    rotation_state = rotation.annotate(request.user, pins, [] if refresh else library)
     for pin in pins:
         pin["marks"] = [marks[key] for key in (pin["sources"] or [query_history.BASELINE]) if key in marks]
     history_sources = [query_history.BASELINE, *(tile["key"] for tile in tiles if tile["state"] == "ready"),
@@ -186,17 +191,16 @@ def _board(request, panel="board", source=None, *, refresh=False):
     if order:
         positions = {key: index for index, key in enumerate(order)}
         app_tiles.sort(key=lambda tile: positions.get(tile["key"], len(positions)))
-    # The poll stops before question history and the template audience. annotate writes
-    # rotation onto `library`; the previous poll returned a fresh, unannotated library.
     if refresh:
         return {
             "pins": pins,
-            "templates": dashboard_templates.library(request.user, scope),
+            "templates": library,
             "sources": {
                 tile["key"]: {field: tile[field] for field in ("state", "title", "upstream_empty")}
                 for tile in app_tiles
             },
         }, None
+    default = dashboard_templates.default_for(request.user, shown) if shown == cached else None
     page = {
         "refresh_beat": system_beat_seconds(),
         "board_title": names[source] if source else "Analytics",
@@ -220,6 +224,7 @@ def _board(request, panel="board", source=None, *, refresh=False):
         "feedback_categories": feedback_export.MISS_CATEGORIES,
         "history_limit": query_history.LIMIT,
         "selected_context": shown or [query_history.BASELINE],
+        "default_template": default,
         "composer": {"configured": composer_client.configured()},
     }
     return None, page

@@ -15,6 +15,7 @@ from django.core.management import call_command
 from django.db import connection, connections
 from django.test import TestCase, override_settings
 
+from apps.moab import dashboard_templates
 from apps.moab.boards import services as boards
 from apps.moab.documents.services import key_of, upload
 from apps.moab.integrations.generation import Generation
@@ -336,6 +337,51 @@ class SelectedContextBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
         route.fulfill(response=response)
         self.assertLess(response.status, 400)
         return response.status
+
+    def test_star_opens_the_default_on_context_switch_and_reload(self):
+        from playwright.sync_api import sync_playwright
+
+        template = dashboard_templates.create(
+            self.world.olive,
+            {
+                "keys": ["homeassistant"],
+                "queries": [{"id": "states", "entity": "states", "select": ["state"]}],
+                "lang": 'root = SectionTitle("Home status")',
+                "summary": "Home status",
+            },
+            title="Home status", binding=dashboard_templates.EXACT,
+            audience=[str(self.world.acme_root.pk)], label="home-status",
+        )
+        with sync_playwright() as playwright:
+            browser, page, pending, expect = self.open_analytics(playwright)
+            try:
+                detail = f"**/monitor/analytics/templates/{template.template_key}"
+                page.route(detail, lambda route: route.fulfill(json={"outcome": "unavailable"}))
+                page.locator("#open-scope").click()
+                page.locator("#templates-label").click()
+                star = page.get_by_role("button", name="Default template: Home status")
+                expect(star).to_have_attribute("aria-pressed", "false")
+                expect(star).to_have_css("width", "40px")
+                expect(star).to_have_css("height", "40px")
+                star.press("Space")
+                expect(star).to_have_attribute("aria-pressed", "true")
+                expect(star).to_be_focused()
+                expect(page.locator("#pinned-result")).to_be_hidden()
+
+                page.locator("#scope-card button[aria-label='Back to Analytics']").click()
+                self.select_home_assistant(page, pending)
+                self.complete(pending[0])
+                expect(page.locator("#pinned-result h2")).to_have_text("Home status")
+                page.reload()
+                expect(page.locator("#pinned-result h2")).to_have_text("Home status")
+
+                page.locator("#open-scope").click()
+                page.locator("#selector-integrations [data-key='github']").click()
+                self.assertEqual(self.wait_posts(page, pending, 2), 2)
+                self.complete(pending[1])
+                expect(page.locator("#pinned-result")).to_be_hidden()
+            finally:
+                browser.close()
 
     def test_a_slow_earlier_selection_does_not_replace_the_later_one(self):
         from playwright.sync_api import sync_playwright

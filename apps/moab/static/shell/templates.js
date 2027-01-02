@@ -29,6 +29,7 @@
     label.tabIndex = 0;
     label.title = "Load this template";
     label.textContent = item.title;
+    if (document.getElementById("pinned-result")?.dataset.template === item.id) label.setAttribute("aria-current", "true");
     const choice = document.createElement("label");
     choice.className = "shell-checkbox";
     const box = document.createElement("input");
@@ -40,6 +41,13 @@
     const marks = document.createElement("span");
     marks.className = "view-marks";
     node.append(choice, marks, label);
+    if (item.star_context) {
+      const star = document.getElementById("template-star-control").content.firstElementChild.cloneNode(true);
+      star.title = "Default template: " + item.title;
+      star.setAttribute("aria-label", star.title);
+      star.setAttribute("aria-pressed", String(item.starred));
+      node.append(star);
+    }
     if (author && item.removable !== false) {
       const remove = document.getElementById("template-delete-control").content.firstElementChild.cloneNode(true);
       remove.dataset.deleteName = item.title;
@@ -136,11 +144,40 @@
     say("Template deleted.", "ok");
   }
 
+  let savingStar = false;
+  async function setStar(view, button) {
+    if (savingStar) return;
+    const feedback = document.getElementById("template-star-status");
+    const starred = button.getAttribute("aria-pressed") !== "true";
+    savingStar = true;
+    button.setAttribute("aria-disabled", "true");
+    feedback.textContent = "Saving default…";
+    let result;
+    try {
+      result = await send(`${form.dataset.templates}/${view.dataset.key}/star`, { starred });
+    } catch { /* offline */ }
+    savingStar = false;
+    button.removeAttribute("aria-disabled");
+    if (!result?.ok) {
+      feedback.textContent = result?.data.error || "Could not save the default template.";
+      return;
+    }
+    const restoreFocus = document.activeElement === button;
+    draw(result.data.templates);
+    if (restoreFocus) views.querySelector(`[data-key="${CSS.escape(view.dataset.key)}"] .template-star`)?.focus();
+    feedback.textContent = starred ? "Default template set." : "Default template cleared.";
+  }
+
   views.addEventListener("click", (event) => {
     if (event.target.closest(".shell-checkbox")) return;
     const control = event.target.closest(".view-x");
     const view = event.target.closest(".view");
     if (!view) return;
+    const star = event.target.closest(".template-star");
+    if (star) {
+      setStar(view, star);
+      return;
+    }
     if (control) {
       event.stopPropagation();
       remove(view.dataset.key);

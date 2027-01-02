@@ -26,6 +26,12 @@ from .model_registry import (
 )
 
 
+STARRED_TEMPLATES = "starred_templates"
+PREFERENCES = {
+    STARRED_TEMPLATES: dict,  # Integration key → template label.
+}
+
+
 _DISPLAY_NAMES = {
     "analytics": "Google Analytics", "github": "GitHub", "godaddy": "GoDaddy",
     "homeassistant": "Home Assistant", "grafana": "Grafana", "quickbooks": "QuickBooks",

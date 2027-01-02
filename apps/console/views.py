@@ -49,7 +49,6 @@ from apps.commondata.services import (
 from apps.core.configure_writes import ConfigureWriteBusy, configure_action, configure_error
 from apps.locations import services as locations
 from apps.logs import services as logs
-from apps.moab.model_registry import response_model_sizers
 from apps.moab.services import (
     ModelRegistryError,
     add_model,
@@ -58,6 +57,7 @@ from apps.moab.services import (
     selection_appearance,
     model_surface,
     remove_model,
+    response_model_sizers,
     restore_model,
 )
 from apps.tenancy import services as tenancy

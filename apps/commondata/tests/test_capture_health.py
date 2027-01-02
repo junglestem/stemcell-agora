@@ -14,6 +14,7 @@ from apps.commondata.capture_health import (
     note_staged_read,
     _compression as ratio_from_counts,
     refresh_capture_stats,
+    upstream_empty_sources,
 )
 from apps.commondata.collector.compression import record_live_schedule
 from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, ElapsedClock, dispatch_due
@@ -24,6 +25,60 @@ from apps.commondata.collector.schedule import cycle, rebase_ordinary_deadlines
 from apps.commondata.collector.stage import Outcome, Record, stage_records
 from apps.core.services import utcnow
 from config.testkit import World, github_fixture_dates
+
+
+class UpstreamEmptyTests(TestCase):
+    def test_recent_ga4_header_only_pages_clear_when_a_report_has_rows(self):
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk, verbosity=0)
+        now = utcnow()
+        integration = {
+            "key": "analytics", "org_node_id": world.acme_root.pk,
+            "rbac_domain": "sales_marketing", "public": False,
+        }
+
+        def page(kind, response):
+            return Record("report_page", kind, {"report": kind, "response": response}, snapshot=True)
+
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'analytics'")
+            cursor.execute("""
+                INSERT INTO collector_state (integration_key, due_at, last_success_at, consecutive_failures)
+                VALUES ('analytics', %s, %s, 0)
+            """, (now, now))
+            self.assertEqual(upstream_empty_sources(["analytics"], now=now), set())
+
+            headers = {"dimensionHeaders": [{"name": "date"}]}
+            total = page("metric_total", {"rows": [{"metricValues": [{"value": "0"}]}]})
+            stage_records(cursor, integration, [page("daily_traffic", headers), total], now)
+
+            def badge():
+                row = next(row for row in list_capture_health(include_dataset_coverage=False)
+                           if row["key"] == "analytics")
+                return row["badges"][0]["value"]
+
+            self.assertEqual(badge(), "No data yet upstream")
+            self.assertEqual(upstream_empty_sources(["analytics"], now=now + timedelta(days=1)), set())
+            cursor.execute("UPDATE collector_state SET consecutive_failures = 1 WHERE integration_key = 'analytics'")
+            self.assertEqual(badge(), "Broken")
+            cursor.execute("UPDATE collector_state SET consecutive_failures = 0 WHERE integration_key = 'analytics'")
+
+            for offset, value, expected in ((1, "1", "Connected"), (2, "0", "No data yet upstream")):
+                stage_records(cursor, integration, [
+                    page("metric_total", {"rows": [{"metricValues": [{"value": value}]}]}),
+                ], now + timedelta(seconds=offset))
+                self.assertEqual(badge(), expected)
+
+            rows = [{"dimensionValues": [{"value": "20270101"}]}]
+            stage_records(cursor, integration, [page("daily_traffic", {**headers, "rows": rows})],
+                          now + timedelta(seconds=3))
+            self.assertEqual(badge(), "Connected")
+
+            stage_records(cursor, integration, [
+                page("daily_traffic", headers),
+                Record("top_page", "home", {"dimensions": {"pagePath": "/"}}, snapshot=True),
+            ], now + timedelta(seconds=4))
+            self.assertEqual(badge(), "Connected")
 
 
 class CaptureDispatchTests(TestCase):

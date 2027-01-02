@@ -6,6 +6,7 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 
 from django.test import TestCase
+from lxml import html
 
 from apps.commondata.services import system_beat_seconds
 from apps.moab.integrations.generation import Generation
@@ -43,6 +44,34 @@ class AnalyticsRefreshTests(TestCase):
         self.assertEqual(scope.status_code, 200)
         payload = scope.json()
         self.assertEqual(set(payload), {"pins", "templates", "sources"})
+
+    def test_upstream_empty_source_stays_selectable_and_refreshes(self):
+        scope = SimpleNamespace(integration_keys={"analytics"})
+        with (
+            patch("apps.moab.entry.document_views.scope_for", return_value=scope),
+            patch("apps.moab.entry.integrations.available", return_value=[
+                {"key": "analytics", "description": "GA4"},
+            ]),
+            patch("apps.moab.entry.upstream_empty_sources", return_value={"analytics"}) as empty,
+            patch("apps.moab.entry.document_views.drawer_for", return_value={"documents": []}),
+            patch("apps.moab.entry.dashboard_templates.library", return_value=[]),
+        ):
+            scope.owner_sub = str(self.world.olive.pk)
+            page = self.client.get("/monitor/analytics/")
+            self.assertEqual(page.status_code, 200)
+            button, = html.fromstring(page.content).xpath(
+                '//div[@id="selector-integrations"]/button[@data-key="analytics"]'
+            )
+            self.assertEqual(button.get("data-state"), "ready")
+            self.assertIsNone(button.get("aria-disabled"))
+            self.assertEqual(len(button.xpath('.//*[@data-upstream-status and not(@hidden)]'
+                                              '//*[@aria-label="Payload | No data yet upstream"]')), 1)
+            url = "/monitor/analytics/scope/"
+            self.assertTrue(self.client.get(url).json()["sources"]["analytics"]["upstream_empty"])
+            empty.return_value = set()
+            state = self.client.get(url).json()["sources"]["analytics"]
+            self.assertFalse(state["upstream_empty"])
+            self.assertEqual(state["state"], "ready")
 
     def test_scope_refresh_skips_page_context_and_keeps_the_unannotated_library(self):
         from apps.moab import dashboard_templates

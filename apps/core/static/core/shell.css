@@ -1540,6 +1540,33 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 .capture-figures dd.capture-quiet { color: var(--muted); font-size: var(--type-14); line-height: var(--leading-14); font-weight: 600; }
 .capture-figures dd.capture-warn { color: var(--danger); }
 .capture-coverage { margin: 0 0 8px; color: var(--muted); }
+/* E9 source-picker row and its optional E8c status. */
+button.src.source-picker-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: var(--radius-row);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--type-12);
+  line-height: var(--leading-12);
+  text-align: start;
+  cursor: pointer;
+}
+.source-picker-row > img { flex: none; object-fit: contain; }
+.source-picker-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.source-picker-copy [data-upstream-status] { line-height: 1; }
+button.src.source-picker-row[aria-pressed="false"]:has([data-upstream-status]:not([hidden])) { opacity: 1; }
+.source-picker-row[aria-pressed="false"]:has([data-upstream-status]:not([hidden])) :is(img, .mono, .src-label) {
+  opacity: .55;
+}
+.source-picker-row[aria-pressed="false"] .src-label { color: var(--muted); }
+
 /* E8c labeled-value badges. Existing pastel pairs only; display, not a control. */
 .capture-badges { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
 .lv-badge {

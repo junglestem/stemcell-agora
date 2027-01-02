@@ -636,6 +636,7 @@
   }
 
   let contextEpoch = 0;
+  let defaultOpen = null;
 
   // The asking user's zone. Absolute windows ("today", "since this morning") are computed in it and stored in UTC.
   function localZone() {
@@ -658,13 +659,16 @@
   // Network and parse failures take the same path as an HTTP error: the pending bubble is replaced, never left spinning.
   async function ask(text, correction = {}) {
     if (runningSubmissions) return;
+    defaultOpen = null;
     const mine = epoch;
     const askedContext = contextEpoch;
     // closePin drops the board on screen. An applied template stays applied until clear, another view, or a source change.
     const appliedId = pinnedResult?.dataset.template || "";
+    const appliedDefault = "defaultTemplate" in pinnedResult.dataset;
     closePin();
     if (appliedId) {
       pinnedResult.dataset.template = appliedId;
+      if (appliedDefault) pinnedResult.dataset.defaultTemplate = "";
       document.querySelector(`#template-views .view[data-key="${CSS.escape(appliedId)}"] .view-label`)?.setAttribute("aria-current", "true");
     }
     const helping = HELP.test(text);
@@ -730,6 +734,7 @@
   function closePin(options) {
     const keepEpoch = Boolean(options && options.keepEpoch);
     // The applied template ends here even when the board is already hidden (clear, a pin, a source change).
+    delete pinnedResult.dataset.defaultTemplate;
     delete pinnedResult.dataset.template;
     document.getElementById("template-views")?.querySelector("[aria-current]")?.removeAttribute("aria-current");
     if (pinnedResult.hidden) {
@@ -868,6 +873,7 @@
     const show = () => {
       pinnedResult.append(heading, canvas);
       pinnedResult.dataset.template = id;
+      if (source === "default") pinnedResult.dataset.defaultTemplate = "";
       const current = document.querySelector(`#template-views .view[data-key="${id}"] .view-label`);
       if (current) current.setAttribute("aria-current", "true");
       pinnedResult.hidden = false;
@@ -932,6 +938,17 @@
   let seq = 0;
   let inflight = null;
   let lastSaveFailed = false;
+  function openDefault(item) {
+    if (item) openTemplate(item.id, item.title, "default");
+  }
+  const initialDefault = $("default-template");
+  if (initialDefault) {
+    const item = JSON.parse(initialDefault.textContent);
+    initialDefault.remove();
+    requestAnimationFrame(() => {
+      if (!signal.aborted && contextEpoch === 0 && pinEpoch === 0 && epoch === 0) openDefault(item);
+    });
+  }
   function nextSeq() {
     const now = Date.now();
     seq = now > seq ? now : seq + 1;
@@ -978,7 +995,16 @@
     const done = postContext(serial, saveSeq, keepalive).then(
       (result) => {
         const ok = Boolean(result && result.ok);
-        if (own) return finish(serial, saveSeq, ok);
+        if (own) {
+          if (ok && defaultOpen && saveSeq === desiredSeq &&
+              defaultOpen.context === contextEpoch && defaultOpen.pin === pinEpoch &&
+              defaultOpen.board === epoch && !signal.aborted &&
+              JSON.stringify(result.data.sources) === serial) {
+            defaultOpen = null;
+            openDefault(result.data.default_template);
+          }
+          return finish(serial, saveSeq, ok);
+        }
         if (ok && saveSeq >= acknowledgedSeq) {
           acknowledged = serial;
           acknowledgedSeq = saveSeq;
@@ -1069,6 +1095,8 @@
     if (context !== boardContext) {
       boardContext = context;
       contextEpoch += 1;
+      if ("defaultTemplate" in pinnedResult.dataset) closePin();
+      defaultOpen = { context: contextEpoch, pin: pinEpoch, board: epoch };
     }
     const source = activeSource();
     if (source !== historySource) resetRecall();

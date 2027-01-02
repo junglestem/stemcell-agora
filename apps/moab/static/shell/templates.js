@@ -17,6 +17,12 @@
   let shelf = [];
   try { shelf = JSON.parse(document.getElementById("dashboard-templates")?.textContent || "[]"); } catch (e) { shelf = []; }
   let capture = null;  // the board the next save writes: {answer, interaction} or {pin} or {template}
+  let labelFollowsTitle = true;
+
+  function slug(value) {
+    const cleaned = String(value || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 120);
+    return cleaned || "template";
+  }
 
   function card(item) {
     const node = document.createElement("span");
@@ -29,6 +35,7 @@
     label.tabIndex = 0;
     label.title = "Load this template";
     label.textContent = item.title;
+    if (document.getElementById("pinned-result")?.dataset.template === item.id) label.setAttribute("aria-current", "true");
     const choice = document.createElement("label");
     choice.className = "shell-checkbox";
     const box = document.createElement("input");
@@ -40,6 +47,13 @@
     const marks = document.createElement("span");
     marks.className = "view-marks";
     node.append(choice, marks, label);
+    if (item.star_context) {
+      const star = document.getElementById("template-star-control").content.firstElementChild.cloneNode(true);
+      star.title = "Default template: " + item.title;
+      star.setAttribute("aria-label", star.title);
+      star.setAttribute("aria-pressed", String(item.starred));
+      node.append(star);
+    }
     if (author && item.removable !== false) {
       const remove = document.getElementById("template-delete-control").content.firstElementChild.cloneNode(true);
       remove.dataset.deleteName = item.title;
@@ -85,7 +99,13 @@
     if (saveButton.disabled) return;
     capture = board;
     editor.hidden = false;
-    editor.elements.title.value = title.trim().slice(0, 120);
+    const name = title.trim().slice(0, 120);
+    editor.elements.title.value = name;
+    const field = editor.elements.label;
+    const existing = item?.label || "";
+    field.readOnly = Boolean(board.template && existing);
+    labelFollowsTitle = !field.readOnly && !existing;
+    field.value = existing || slug(name);
     editor.elements.binding.value = item?.binding || "exact";
     editor.querySelectorAll("[data-audience]").forEach((choice) => {
       choice.setAttribute("aria-pressed", String(item?.audience?.includes(choice.dataset.audience) || false));
@@ -101,10 +121,12 @@
   async function save(event) {
     event.preventDefault();
     if (!capture || saveButton.disabled) return;
+    if (!editor.reportValidity()) return;
     const fields = new FormData(editor);
     const body = {
       ...capture,
       title: fields.get("title"),
+      label: fields.get("label"),
       binding: fields.get("binding"),
       audience: Array.from(editor.querySelectorAll('[data-audience][aria-pressed="true"]'), (row) => row.dataset.audience),
     };
@@ -136,11 +158,40 @@
     say("Template deleted.", "ok");
   }
 
+  let savingStar = false;
+  async function setStar(view, button) {
+    if (savingStar) return;
+    const feedback = document.getElementById("template-star-status");
+    const starred = button.getAttribute("aria-pressed") !== "true";
+    savingStar = true;
+    button.setAttribute("aria-disabled", "true");
+    feedback.textContent = "Saving default…";
+    let result;
+    try {
+      result = await send(`${form.dataset.templates}/${view.dataset.key}/star`, { starred });
+    } catch { /* offline */ }
+    savingStar = false;
+    button.removeAttribute("aria-disabled");
+    if (!result?.ok) {
+      feedback.textContent = result?.data.error || "Could not save the default template.";
+      return;
+    }
+    const restoreFocus = document.activeElement === button;
+    draw(result.data.templates);
+    if (restoreFocus) views.querySelector(`[data-key="${CSS.escape(view.dataset.key)}"] .template-star`)?.focus();
+    feedback.textContent = starred ? "Default template set." : "Default template cleared.";
+  }
+
   views.addEventListener("click", (event) => {
     if (event.target.closest(".shell-checkbox")) return;
     const control = event.target.closest(".view-x");
     const view = event.target.closest(".view");
     if (!view) return;
+    const star = event.target.closest(".template-star");
+    if (star) {
+      setStar(view, star);
+      return;
+    }
     if (control) {
       event.stopPropagation();
       remove(view.dataset.key);
@@ -160,6 +211,12 @@
     label.click();
   });
 
+  editor?.elements.title.addEventListener("input", () => {
+    const field = editor.elements.label;
+    if (!field || !labelFollowsTitle || field.readOnly) return;
+    field.value = slug(editor.elements.title.value);
+  });
+  editor?.elements.label?.addEventListener("input", () => { labelFollowsTitle = false; });
   editor?.addEventListener("submit", save);
   editor?.addEventListener("click", (event) => {
     const choice = event.target.closest("[data-audience]");

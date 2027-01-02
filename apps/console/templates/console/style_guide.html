@@ -17,7 +17,7 @@
 {% wiki_stamp "style" as stamp %}
 {% if stamp %}<p class="muted">{% include "core/updated_stamp.html" with stamp=stamp only %}</p>{% endif %}
 <p>Measure ABOS components against these live examples in the default theme, in light and dark.</p>
-<p>The Analytics composer row follows this guide. Other Analytics components use a separate library.</p>
+<p>The Analytics composer row and template star follow this guide.</p>
 
 <section id="account-entry" aria-labelledby="account-entry-heading">
   <h2 id="account-entry-heading">Sign-in and password recovery</h2>
@@ -38,6 +38,12 @@
     <li><strong>Clear board.</strong> Use the bordered secondary button with a text label.</li>
     <li><strong>Question box.</strong> Fill the available space with a 46 px field outline, standard field corners and a 40 px editor.</li>
   </ul>
+  <h3>Default template star</h3>
+  <p>Use the circular icon button (LUX E20) with a 40 px target, increasing to 44 px for touch, and 8 px between adjacent controls (LUX A1, Fitts’s Law). Give it a stable accessible name and visible focus ring. Use an outline star for an available template and a filled star in the selection color for the default, with <code>aria-pressed="true"</code> (LUX A2). A template shows the star when it has a label and one integration. Saving a template from Analytics records that label. A fresh QuickBooks context opens QBO-01, with that star filled, until the viewer stars a template of their own. Starring another template moves the default within that integration. Pressing the filled star clears the default, and the next visit stays clear. Show pending feedback and announce success or failure (LUX A3, Doherty Threshold).</p>
+  <div class="template-star-example">
+    {% include "core/template_star.html" with title="Cash flow" only %}
+    {% include "core/template_star.html" with title="Receivables" starred=True only %}
+  </div>
   <div class="ask-row">
     <span class="ctx-tile" data-cat="suite">Meta</span>
     <button type="button" class="scope-button" aria-label="Scope">{% include "core/icon.html" with icon="scope" only %}</button>

@@ -37,6 +37,7 @@ monitor_routes = [
     path("monitor/analytics/templates", entry.require_entry(template_views.collection), name="templates"),
     path("monitor/analytics/templates/import", entry.require_entry(template_views.import_file), name="template_import"),
     path("monitor/analytics/templates/<str:key>", entry.require_entry(template_views.detail), name="template"),
+    path("monitor/analytics/templates/<str:key>/star", entry.require_entry(template_views.star), name="template_star"),
     path("monitor/analytics/templates/<str:key>/export", entry.require_entry(template_views.export), name="template_export"),
     path("monitor/analytics/templates/<str:key>/delete", entry.require_entry(template_views.delete), name="template_delete"),
     path(

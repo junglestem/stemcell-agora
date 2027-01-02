@@ -137,7 +137,8 @@
   line-height: var(--leading-16);
   padding: var(--space-8) 0;
 }
-.app-signed-in .ask-row :is(.scope-button, .rotation-toggle, .add, .send) {
+.app-signed-in .ask-row :is(.scope-button, .rotation-toggle, .add, .send),
+.app-signed-in .template-star {
   display: grid;
   place-items: center;
   flex: none;
@@ -149,13 +150,20 @@
   background: transparent;
   color: var(--text);
 }
-.app-signed-in .ask-row :is(.scope-button, .rotation-toggle, .add):hover {
+.app-signed-in .ask-row :is(.scope-button, .rotation-toggle, .add):hover,
+.app-signed-in .template-star:hover {
   background: var(--bubble);
 }
-.app-signed-in .ask-row :is(.scope-button, .rotation-toggle, .add, .send):focus-visible {
+.app-signed-in .ask-row :is(.scope-button, .rotation-toggle, .add, .send):focus-visible,
+.app-signed-in .template-star:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -3px;
 }
+.template-star-example { display: flex; gap: 8px; }
+.template-star svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.app-signed-in .template-star[aria-pressed="true"] { color: var(--accent); background: var(--sel-bg); }
+.template-star[aria-pressed="true"] svg { fill: currentColor; }
+.template-star[aria-disabled="true"] { opacity: .6; cursor: wait; }
 .app-signed-in .ask-row .send {
   border-radius: var(--radius-button);
   background: var(--accent-fill);
@@ -181,7 +189,8 @@
 .app-signed-in .ask-row .send:focus-visible { outline-color: var(--on-accent); }
 @media (pointer: coarse) {
   .app-signed-in .ask-row .ctx-tile { min-height: 44px; }
-  .app-signed-in .ask-row :is(.scope-button, .rotation-toggle, .add, .send) {
+  .app-signed-in .ask-row :is(.scope-button, .rotation-toggle, .add, .send),
+  .app-signed-in .template-star {
     width: 44px;
     height: 44px;
   }

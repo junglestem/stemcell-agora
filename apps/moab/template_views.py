@@ -66,6 +66,7 @@ def collection(request):
         pin = templates.create(
             request.user, spec, title=body.get("title"), binding=body.get("binding"),
             audience=body.get("audience"), question=question,
+            label=body.get("label") or "", ensure_label=True,
         )
     except templates.TemplateError as exc:
         return _error(exc)
@@ -80,6 +81,7 @@ def _revise(request, template_key, body, *, spec, question):
     pin = templates.revise(
         request.user, template_key, title=body.get("title"), binding=body.get("binding"),
         audience=body.get("audience"), spec=spec, question=question, copy_version=copy_version,
+        label=body.get("label") if isinstance(body.get("label"), str) else None,
     )
     return _saved(request, pin)
 
@@ -121,6 +123,19 @@ def detail(request, key):
         **payload, "source": "template", "title": pin.title,
         "template": {"id": pin.template_key, "version": pin.version, "binding": templates.EXACT},
     })
+
+
+@require_POST
+def star(request, key):
+    starred = _body(request).get("starred")
+    if not isinstance(starred, bool):
+        return JsonResponse({"error": "Choose whether this template is the default."}, status=400)
+    scope = scope_for(request.user, enabled_integrations_only=True)
+    try:
+        templates.set_star(request.user, scope, key, starred)
+    except templates.TemplateError as exc:
+        return _error(exc)
+    return JsonResponse({"templates": templates.library(request.user, scope)})
 
 
 @require_safe

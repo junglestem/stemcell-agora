@@ -163,5 +163,5 @@ def _submit(request, scope):
             raise Http404
         pin = templates.revise(request.user, key, binding=binding, spec=spec, **fields)
     else:
-        pin = templates.create(request.user, spec, binding=binding, **fields)
+        pin = templates.create(request.user, spec, binding=binding, ensure_label=True, **fields)
     return template_views._saved(request, pin)

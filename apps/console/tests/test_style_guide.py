@@ -30,7 +30,10 @@ class StyleGuideTests(TestCase):
         response = self.client.get(url)
         for tone in ("info", "positive", "warning", "negative", "neutral", "prominent"):
             self.assertContains(response, f"callout--{tone}")
-        self.assertContains(response, "The Analytics composer row follows this guide.")
+        self.assertContains(response, "The Analytics composer row and template star follow this guide.")
+        self.assertContains(response, "Saving a template from Analytics records that label.")
+        self.assertContains(response, "A fresh QuickBooks context opens QBO-01, with that star filled, until the viewer stars a template of their own.")
+        self.assertContains(response, "Pressing the filled star clears the default, and the next visit stays clear.")
         self.assertContains(response, 'id="analytics-print-guide"')
         self.assertContains(response, "Include every table row, the selected period, date range, and applied filters.")
         self.assertContains(response, "API | Connected")

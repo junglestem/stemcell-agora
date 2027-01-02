@@ -2,6 +2,9 @@
   {% csrf_token %}
   <label for="template-title">Title</label>
   <input id="template-title" name="title" maxlength="120" required>
+  <label for="template-label">Label</label>
+  <input id="template-label" name="label" maxlength="120" pattern="[A-Za-z0-9_-]{1,120}" autocomplete="off" spellcheck="false" aria-describedby="template-label-hint" required>
+  <p id="template-label-hint">Letters, digits, hyphens, or underscores. The star remembers this name.</p>
   <label for="template-binding">Dataset binding</label>
   <abos-dropdown>
     <select id="template-binding" name="binding">

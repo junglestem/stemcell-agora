@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 from urllib.parse import urlsplit
 
 from django.core import signing
-from django.db import connections
+from django.db import connection, connections
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -13,7 +13,7 @@ from django.utils import timezone
 from apps.locations import services as locations
 from apps.moab import dashboard_templates as templates
 from apps.moab import integrations
-from apps.moab.boards.models import Pin
+from apps.moab.boards.models import Pin, UserPreference
 from apps.moab.integrations import generation, prompt, query
 from apps.moab.query_views import SALT, _offer, shelf
 from apps.moab.scope import Scope
@@ -144,6 +144,214 @@ class TemplateTests(TestCase):
         replacement = self.save(label="website-status")
         self.assertEqual(templates.current_by_label("website-status"), replacement)
 
+    def test_personal_default_moves_and_restores_the_current_label_version(self):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'websites'")
+        first = self.save(label="website-status")
+        second = self.save(title="Second", label="second")
+        unlabeled = self.save(title="Unlabeled")
+        self.client.force_login(self.viewer)
+
+        def star(pin, starred=True):
+            return self.client.post(
+                reverse("shell:template_star", args=[pin.template_key]),
+                json.dumps({"starred": starred}), content_type="application/json", HTTP_HOST=HOST,
+            )
+
+        with patch.object(integrations, "available", return_value=[{"key": "websites", "description": "Websites"}]):
+            self.assertEqual(star(unlabeled).status_code, 404)
+            self.assertEqual(star(first).status_code, 200)
+            moved = star(second)
+            self.assertEqual(moved.status_code, 200, moved.content)
+            self.assertEqual([item["id"] for item in moved.json()["templates"] if item.get("starred")], [second.template_key])
+            self.assertEqual(star(first, False).status_code, 200)
+            self.assertEqual(
+                UserPreference.objects.get(user_sub=str(self.viewer.pk)).values,
+                {"starred_templates": {"websites": second.label}},
+            )
+            revised = templates.revise(
+                self.owner, second.template_key, title="Revised default",
+                binding=templates.EXACT, audience=second.audience,
+            )
+            context = self.client.post(
+                reverse("shell:context"), json.dumps({"sources": ["websites"]}), content_type="application/json", HTTP_HOST=HOST,
+            )
+            default = {"id": revised.template_key, "title": revised.title}
+            self.assertEqual(context.json()["default_template"], default)
+            self.assertEqual(self.client.get(reverse("shell:index"), HTTP_HOST=HOST).context["default_template"], default)
+            self.assertEqual(self.client.get(reverse("shell:source", args=["websites"]), HTTP_HOST=HOST).context["default_template"], default)
+
+            self.client.force_login(self.owner)
+            self.assertIsNone(self.client.get(reverse("shell:source", args=["websites"]), HTTP_HOST=HOST).context["default_template"])
+            self.client.force_login(self.viewer)
+            self.assertEqual(star(second, False).status_code, 200)
+            self.assertEqual(
+                UserPreference.objects.get(user_sub=str(self.viewer.pk)).values,
+                {"starred_templates": {"websites": ""}},
+            )
+            self.assertIsNone(self.client.get(reverse("shell:index"), HTTP_HOST=HOST).context["default_template"])
+
+    def test_a_shelf_save_records_a_label_and_can_be_starred(self):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'websites'")
+        self.client.force_login(self.owner)
+        page = self.client.get("/monitor/analytics/", HTTP_HOST=HOST)
+        self.assertContains(page, 'id="template-label"')
+        self.assertContains(page, "The star remembers this name.")
+        saved = self.client.post(
+            "/monitor/analytics/templates",
+            {
+                "answer": signing.dumps({
+                    "sub": str(self.owner.pk), "interaction": None, "spec": self.spec(),
+                    "question": "Which websites are up?",
+                }, salt=SALT),
+                "title": "Website status", "binding": templates.EXACT,
+                "audience": [str(self.world.north.pk)],
+            },
+            content_type="application/json", HTTP_HOST=HOST,
+        )
+        self.assertEqual(saved.status_code, 201, saved.content)
+        pin = templates.current(saved.json()["template"]["id"])
+        self.assertEqual(pin.label, "website-status")
+        self.assertTrue(any(item.get("star_context") == "websites" and item["id"] == pin.template_key for item in saved.json()["templates"]))
+
+        named = self.client.post(
+            "/monitor/analytics/templates",
+            {
+                "answer": signing.dumps({
+                    "sub": str(self.owner.pk), "interaction": None, "spec": self.spec(),
+                    "question": "Which websites are up?",
+                }, salt=SALT),
+                "title": "Cash position", "label": "cash-flow", "binding": templates.EXACT,
+                "audience": [str(self.world.north.pk)],
+            },
+            content_type="application/json", HTTP_HOST=HOST,
+        )
+        self.assertEqual(named.status_code, 201, named.content)
+        self.assertEqual(templates.current(named.json()["template"]["id"]).label, "cash-flow")
+        duplicate = self.client.post(
+            "/monitor/analytics/templates",
+            {
+                "answer": signing.dumps({
+                    "sub": str(self.owner.pk), "interaction": None, "spec": self.spec(),
+                    "question": "Which websites are up?",
+                }, salt=SALT),
+                "title": "Again", "label": "cash-flow", "binding": templates.EXACT,
+                "audience": [str(self.world.north.pk)],
+            },
+            content_type="application/json", HTTP_HOST=HOST,
+        )
+        self.assertEqual(duplicate.status_code, 409, duplicate.content)
+
+        self.client.force_login(self.viewer)
+        starred = self.client.post(
+            reverse("shell:template_star", args=[pin.template_key]),
+            json.dumps({"starred": True}), content_type="application/json", HTTP_HOST=HOST,
+        )
+        self.assertEqual(starred.status_code, 200, starred.content)
+        self.assertEqual(
+            [item["id"] for item in starred.json()["templates"] if item.get("starred")],
+            [pin.template_key],
+        )
+
+        revised = self.client.post(
+            "/monitor/analytics/templates",
+            {
+                "template": pin.template_key, "title": "Website status revised",
+                "binding": templates.EXACT, "audience": [str(self.world.north.pk)],
+            },
+            content_type="application/json", HTTP_HOST=HOST,
+        )
+        self.assertEqual(revised.status_code, 403)
+
+        self.client.force_login(self.owner)
+        blank = self.save(title="Needs a label")
+        self.assertEqual(blank.label, "")
+        adopted = templates.revise(
+            self.owner, blank.template_key, title="Needs a label", binding=templates.EXACT,
+            audience=blank.audience, label="needs-a-label",
+        )
+        blank.refresh_from_db()
+        self.assertEqual(blank.label, adopted.label)
+        self.assertEqual(adopted.label, "needs-a-label")
+
+    def test_fresh_quickbooks_context_opens_qbo_01_until_a_personal_star_or_a_clear(self):
+        configure_disabled_integration(
+            actor=self.owner, node=self.world.north, integration_key="quickbooks",
+            rbac_domain="operations", target_scope={}, credential_env=None,
+        )
+        assign_integration_department(
+            actor=self.owner, tenant=self.world.acme, integration_key="quickbooks", code="operations",
+        )
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'quickbooks'")
+        self.assertIsNone(templates.default_for(self.viewer, ["quickbooks"]))
+        self.client.force_login(self.owner)
+        imported = self.client.post(
+            "/monitor/analytics/templates/import",
+            {"file": _file((Path(__file__).resolve().parents[1] / "qbo-01-template.json").read_bytes()),
+             "audience": str(self.world.north.pk)},
+            HTTP_HOST=HOST,
+        )
+        self.assertEqual(imported.status_code, 201, imported.content)
+        qbo = templates.current(imported.json()["template"]["id"])
+        own = templates.create(
+            self.owner,
+            {
+                "keys": ["quickbooks"],
+                "queries": [{"id": "profit", "entity": "profit_line", "select": ["signed_amount"]}],
+                "lang": 'root = SectionTitle("Cash")\n',
+                "summary": "Cash",
+            },
+            title="Cash", binding=templates.EXACT, audience=[str(self.world.north.pk)], label="cash-flow",
+        )
+        standard = {"id": qbo.template_key, "title": qbo.title}
+        personal = {"id": own.template_key, "title": own.title}
+        self.assertEqual(templates.default_for(self.owner, ["quickbooks"]), standard)
+        self.assertEqual(templates.default_for(self.viewer, ["quickbooks"]), standard)
+        self.assertIsNone(templates.default_for(self.viewer, ["quickbooks_demo"]))
+
+        def star(pin, starred=True):
+            return self.client.post(
+                reverse("shell:template_star", args=[pin.template_key]),
+                json.dumps({"starred": starred}), content_type="application/json", HTTP_HOST=HOST,
+            )
+
+        ready = [{"key": "quickbooks", "description": "QuickBooks"}]
+        with patch.object(integrations, "available", return_value=ready):
+            self.client.force_login(self.viewer)
+            listed = self.client.get("/monitor/analytics/templates", HTTP_HOST=HOST)
+            self.assertEqual([item["id"] for item in listed.json()["templates"] if item.get("starred")], [qbo.template_key])
+            self.assertEqual(self.client.get(reverse("shell:source", args=["quickbooks"]), HTTP_HOST=HOST).context["default_template"], standard)
+            context = self.client.post(
+                reverse("shell:context"), json.dumps({"sources": ["quickbooks"]}),
+                content_type="application/json", HTTP_HOST=HOST,
+            )
+            self.assertEqual(context.json()["default_template"], standard)
+
+            cleared = star(qbo, False)
+            self.assertEqual(cleared.status_code, 200, cleared.content)
+            self.assertEqual([item for item in cleared.json()["templates"] if item.get("starred")], [])
+            self.assertEqual(
+                UserPreference.objects.get(user_sub=str(self.viewer.pk)).values["starred_templates"],
+                {"quickbooks": ""},
+            )
+            self.assertIsNone(self.client.get(reverse("shell:source", args=["quickbooks"]), HTTP_HOST=HOST).context["default_template"])
+            self.assertIsNone(templates.default_for(self.viewer, ["quickbooks"]))
+
+            moved = star(own)
+            self.assertEqual(moved.status_code, 200, moved.content)
+            self.assertEqual(templates.default_for(self.viewer, ["quickbooks"]), personal)
+            self.assertEqual(star(own, False).status_code, 200)
+            self.assertEqual(
+                UserPreference.objects.get(user_sub=str(self.viewer.pk)).values["starred_templates"],
+                {"quickbooks": ""},
+            )
+            self.assertIsNone(templates.default_for(self.viewer, ["quickbooks"]))
+            restored = star(qbo)
+            self.assertEqual(restored.status_code, 200, restored.content)
+            self.assertEqual(templates.default_for(self.viewer, ["quickbooks"]), standard)
+
     def test_exact_label_prompt_reopens_the_template_for_a_granted_viewer(self):
         pin = self.save(label="website-status")
         self.client.force_login(self.viewer)
@@ -223,6 +431,7 @@ class TemplateTests(TestCase):
         self.assertEqual(response.status_code, 201, response.content)
         saved = templates.current(response.json()["template"]["id"])
         self.assertEqual(saved.spec["keys"], ["websites"])
+        self.assertEqual(saved.label, "website-status")
 
     def test_edits_append_a_version_and_leave_the_saved_spec(self):
         first = self.save()

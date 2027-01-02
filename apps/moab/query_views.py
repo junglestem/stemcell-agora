@@ -422,7 +422,7 @@ def _offer(sub, spec, *, from_cache=False):
     return {"pinnable": True, "id": pk}
 
 
-def shelf(sub, user=None):
+def shelf(sub, user=None, *, template_items=None):
     """The viewer's own saved views, then system boards assigned to an audience they belong to."""
     rows = []
     if sub:
@@ -431,8 +431,9 @@ def shelf(sub, user=None):
             for pin in Pin.objects.filter(owner_sub=sub, kind=Pin.INTEGRATION)
         )
     if user is not None and getattr(user, "is_authenticated", False):
-        from . import dashboard_templates as templates
-        for item in templates.library(user):
+        if template_items is None:
+            template_items = templates.library(user)
+        for item in template_items:
             rows.append({
                 "id": item["id"], "title": item["title"], "kind": "system", "system": True, "label": "System",
                 "state": item["state"], "sources": item["sources"], "removable": False,

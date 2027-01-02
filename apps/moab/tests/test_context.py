@@ -17,6 +17,7 @@ from django.test import TestCase, override_settings
 
 from apps.moab import dashboard_templates
 from apps.moab.boards import services as boards
+from apps.moab.boards.models import Pin, UserPreference
 from apps.moab.documents.services import key_of, upload
 from apps.moab.integrations.generation import Generation
 from apps.moab.models import SelectedContext
@@ -352,6 +353,8 @@ class SelectedContextBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             title="Home status", binding=dashboard_templates.EXACT,
             audience=[str(self.world.acme_root.pk)], label="home-status",
         )
+        self.addCleanup(Pin.objects.filter(pk=template.pk).delete)
+        self.addCleanup(UserPreference.objects.filter(user_sub=str(self.world.olive.pk)).delete)
         with sync_playwright() as playwright:
             browser, page, pending, expect = self.open_analytics(playwright)
             try:

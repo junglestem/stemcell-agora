@@ -146,6 +146,8 @@ def relation_grants(table):
         give("agora_collector", "SELECT", "INSERT", "DELETE")
     if table == "collector_secret.oauth_token":
         give("agora_app", "INSERT")
+    if table == "collector_conformance_flag":
+        give("agora_app", "SELECT")
     if table in {"collector_conformance_flag", "collector_conformance_pass"}:
         give("agora_collector", "SELECT", "INSERT", "UPDATE")
     if table == "quickbooks_source_request":

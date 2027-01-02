@@ -79,11 +79,19 @@ def assisted(question: str, policy: str) -> str:
     """One assisted prompt: the ask, the fixed divider, then the Smart Board policy."""
     return f"## Required\n{question.strip()}\n\n{ASSIST_DIVIDER}\n\n## Expansion\n{policy.strip()}\n"
 
+KPI_PLACEMENT = (
+    "Put Kpis directly in the Section children list, before the Rows. "
+    "Keep charts, rankings and tables inside Cards. "
+    "Example: section = Section(\"Transactions\", [strip, row]), where strip is Kpis and row is Row."
+)
+
+
 BOARD = """OpenUI Lang also supports `root = Dashboard([...])`. Its component signatures and nesting rules follow.
 BOARD COMPONENTS, in the order of their arguments:
 {components}
 
 {rules}
+{placement}
 """
 
 
@@ -92,7 +100,7 @@ def board_block(manifest: dict) -> str:
     board = [c for c in manifest["components"] if c.get("layer") == "board"]
     if not board:
         return ""
-    return "\n" + BOARD.format(components=component_block({"components": board}), rules=registry.composition.board_prompt_block()) + "\n"
+    return "\n" + BOARD.format(components=component_block({"components": board}), rules=registry.composition.board_prompt_block(), placement=KPI_PLACEMENT) + "\n"
 
 
 def component_block(manifest: dict) -> str:
@@ -143,4 +151,12 @@ def user(question: str, *, correction: str = "", previous: str = "") -> str:
 
 
 def repair(problems: list[str]) -> str:
-    return "That reply could not be used:\n- " + "\n- ".join(problems[:12]) + "\nReply again with the whole corrected JSON object, using only fields and values the schema declares."
+    placement = ""
+    if any("Card's `content` holds " in problem and problem.endswith(", not Kpis") for problem in problems):
+        placement = (
+            "\nMove the Kpis strip out of Card.content. " + KPI_PLACEMENT
+            + " Remove any Card or Row left empty and adjust the remaining Card widths to fill the Row."
+            + " If the Section already has a Kpis strip, combine the tiles there within the board limits."
+            + " Keep the query filters and requested records."
+        )
+    return "That reply could not be used:\n- " + "\n- ".join(problems[:12]) + placement + "\nReply again with the whole corrected JSON object, using only fields and values the schema declares."

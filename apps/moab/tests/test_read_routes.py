@@ -13,7 +13,7 @@ from apps.commondata.collector.pollers import REGISTRY, analytics, quickbooks
 from apps.commondata.collector.stage import Record
 from apps.commondata.collector.window import barrier_date, cutoff
 from apps.commondata.services import barrier_date as routed_barrier
-from apps.moab.integrations import DOCUMENT, INTEGRATION, EntityRead, Integration
+from apps.moab.integrations import DOCUMENT, INTEGRATION, EntityRead, Integration, get
 from apps.moab.integrations.generation import Generation, _execute, payload
 from apps.moab.integrations.query import Condition, Query, RelativeDay
 from apps.moab.integrations.read_route import SHED, SOURCE, choose
@@ -264,6 +264,81 @@ class SourceReadTests(SimpleTestCase):
         self.assertEqual(stop, "")
         self.assertEqual([record.source_record for record in records], ["1"])
 
+    def test_pre_barrier_profit_line_composes_live_documents_and_current_references(self):
+        owner = get("quickbooks")
+        query = Query("profit", "profit_line", ("document", "signed_amount"), where=(
+            Condition("date", "gte", "2025-01-01"),
+            Condition("date", "lte", "2025-12-31"),
+        ))
+        invoice = {
+            "Id": "1", "TxnDate": "2025-02-01", "CurrencyRef": {"value": "USD"},
+            "Line": [{"Amount": 100, "DetailType": "SalesItemLineDetail",
+                      "SalesItemLineDetail": {"ItemRef": {"value": "5"}}}],
+        }
+        bill = {
+            "Id": "2", "TxnDate": "2025-03-01", "CurrencyRef": {"value": "USD"},
+            "Line": [{"Amount": 30, "DetailType": "AccountBasedExpenseLineDetail",
+                      "AccountBasedExpenseLineDetail": {"AccountRef": {"value": "8"}}}],
+        }
+        payloads = {
+            "Invoice": [invoice],
+            "Bill": [bill],
+            "Item": [{"Id": "5", "IncomeAccountRef": {"value": "7"},
+                      "MetaData": {"LastUpdatedTime": "2028-01-01T00:00:00Z"}}],
+            "Account": [
+                {"Id": "7", "AccountType": "Income", "Active": False,
+                 "MetaData": {"LastUpdatedTime": "2024-01-01T00:00:00Z"}},
+                {"Id": "8", "AccountType": "Expense"},
+            ],
+        }
+
+        for account_hits_cap in (False, True):
+            with self.subTest(account_hits_cap=account_hits_cap):
+                requests = []
+
+                def transport(method, url, **kwargs):
+                    statement = kwargs["params"]["query"]
+                    entity = statement.split()[3]
+                    requests.append(entity)
+                    if entity in {"Item", "Account"}:
+                        self.assertIn("WHERE Active IN (true, false)", statement)
+                        self.assertNotIn("LastUpdatedTime", statement)
+                    else:
+                        self.assertIn("TxnDate >= '2025-01-01'", statement)
+                        self.assertIn("TxnDate <= '2025-12-31'", statement)
+                    return Response(200, json.dumps({"QueryResponse": {entity: payloads.get(entity, [])}}).encode())
+
+                with patch("apps.moab.integrations.generation.utcnow", return_value=NOW), \
+                        patch("apps.moab.read_models.live._load", return_value=({}, {"QBO_REALM_ID": "913"}, None)), \
+                        patch("apps.moab.read_models.live.Http", return_value=Http(transport=transport)), \
+                        patch("apps.moab.read_models.live.PAGE_CAP", 1), \
+                        patch.object(quickbooks, "PAGE_SIZE", 2 if account_hits_cap else 1000), \
+                        patch.object(quickbooks, "access_pair", return_value={"access_token": "a"}), \
+                        patch("apps.moab.read_models.staged._stored") as shed, \
+                        patch("apps.commondata.collector.stage.stage_records") as stage:
+                    answer = _execute([query], owner, _scope())["profit"]
+                shed.assert_not_called()
+                stage.assert_not_called()
+                self.assertEqual(answer["source"]["mode"], "source")
+                self.assertIsNone(answer["source"]["staged_at"])
+                if account_hits_cap:
+                    self.assertEqual(requests, ["Item", "Account"])
+                    self.assertEqual(answer["rows"], [])
+                    self.assertEqual(answer["source"]["outcome"], "stated")
+                    self.assertIn("account references", answer["source"]["statement"])
+                else:
+                    self.assertCountEqual(requests, [
+                        "Item", "Account", "Invoice", "SalesReceipt", "CreditMemo", "RefundReceipt",
+                        "Bill", "Purchase", "VendorCredit", "JournalEntry",
+                    ])
+                    self.assertEqual({row["currency"] for row in answer["rows"]}, {"USD"})
+                    self.assertTrue(answer["source"]["date_bounded"])
+                    self.assertEqual(answer["source"]["outcome"], "matched")
+                    self.assertEqual(
+                        {row["document"]: row["signed_amount"] for row in answer["rows"]},
+                        {"invoice": 100, "bill": -30},
+                    )
+
     def test_a_source_that_cannot_date_bound_says_so(self):
         def explode(*args, **kwargs):
             raise AssertionError("Http")
@@ -460,7 +535,6 @@ class SourceReadTests(SimpleTestCase):
         self.assertFalse(reads_live("quickbooks", "profit_line"))
         self.assertFalse(reads_live("quickbooks", "companyinfo"))
         self.assertFalse(reads_live("quickbooks", "preferences"))
-        self.assertIn("staged documents", fact("quickbooks", "profit_line"))
         self.assertIsNone(reader("quickbooks_demo"))
         self.assertIsNone(reader("plaid_demo"))
 

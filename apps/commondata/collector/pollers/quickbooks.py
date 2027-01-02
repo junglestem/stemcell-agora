@@ -764,8 +764,8 @@ def _catalog_day(entity, row):
 
 
 def read_bounded(credentials, settings, *, http, now, dataset, start, end, deadline, connection=None,
-                 sleep=None, page_cap=50):
-    """One date-bounded query. Nothing is staged.
+                 sleep=None, page_cap=50, current=False):
+    """One bounded read of dated documents or current references. Nothing is staged.
 
     A token refresh may store the rotated OAuth pair. That is the existing
     auth path. No fact is inserted.
@@ -773,7 +773,7 @@ def read_bounded(credentials, settings, *, http, now, dataset, start, end, deadl
     if start is not None and end is not None and end < start:
         return [], True, ""
     entity = DATASET_ENTITIES.get(dataset)
-    if entity is None or entity in READ_PATHS:
+    if entity is None or entity in READ_PATHS or (current and dataset not in {"item", "account"}):
         raise PollError("invalid_settings")
     if monotonic() >= deadline:
         return [], False, "budget"
@@ -807,15 +807,19 @@ def read_bounded(credentials, settings, *, http, now, dataset, start, end, deadl
             pause(min(PACE_SECONDS, max(0, deadline - monotonic())))
             if monotonic() >= deadline:
                 return records, False, "budget"
-        statement = _bounded_statement(entity, start, end, position)
+        statement = _statement(entity, position) if current else _bounded_statement(entity, start, end, position)
         try:
             page, position, done = _query_statement(
                 http, host, headers, entity, realm, statement, position, seen,
             )
         except BudgetExhausted:
             return records, False, "budget"
+        except _EntityRefused as exc:
+            if not current:
+                raise
+            raise PollError(exc.error_class) from exc
         for record in page:
-            day = _catalog_day(entity, record.payload)
+            day = None if current else _catalog_day(entity, record.payload)
             if day is None or ((start is None or day >= start) and (end is None or day <= end)):
                 records.append(record)
         pages += 1

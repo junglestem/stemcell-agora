@@ -15,8 +15,11 @@ Other Huey ticks can plan while an integration is on the network.
 import logging
 import os
 from datetime import datetime, timezone
+from functools import cache
 
 from django.db import connections
+from django.db.migrations.loader import MigrationLoader
+from django.db.migrations.recorder import MigrationRecorder
 from huey import crontab
 from huey.contrib.djhuey import periodic_task
 
@@ -26,10 +29,25 @@ LOGGER = logging.getLogger("collector")
 ANSWERS = {}
 
 
+@cache
+def build_migrations():
+    return frozenset(MigrationLoader(None).disk_migrations)
+
+
 @periodic_task(crontab(minute="*"))
 def dispatch_due_polls():
     connection = connections["agora_collector"]
     try:
+        # migrate_agora takes the exclusive form of this session lock before
+        # changing schema or grants. Closing this session releases our share.
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_try_advisory_lock_shared(118, 1)")
+            if not cursor.fetchone()[0]:
+                LOGGER.info("collector wake deferred while database maintenance holds the migration lock")
+                return
+        if MigrationRecorder(connection).applied_migrations().keys() != build_migrations():
+            LOGGER.info("collector wake deferred until the worker build matches applied migrations")
+            return
         dispatch_due(
             connection, now=datetime.now(timezone.utc), environ=os.environ, log=LOGGER.info, answers=ANSWERS,
         )

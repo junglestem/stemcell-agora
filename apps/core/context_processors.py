@@ -26,7 +26,7 @@ def person_initials(name):
 
 
 def theme_lock(request):
-    """Login and public intake keep the anonymous mode.
+    """Routes with a default-theme lock follow the system color scheme.
 
     theme.js applies the mode from localStorage ("agora-theme") before first paint. No stored
     value means system, which follows prefers-color-scheme. data-theme-lock="default" on <html>

@@ -174,6 +174,11 @@ else:
 for _alias in ("moab_ro", "moab_app", "canopy_app", "agora_collector"):
     if _url := os.environ.get(f"{_alias.upper()}_DATABASE_URL"):
         DATABASES[_alias] = {**_database(_url), "TEST": {"MIRROR": "default"}}
+if DATABASES[AGORA_DB_ALIAS]["ENGINE"] == "django.db.backends.postgresql":
+    # The web publishes source requests outside the rollback-only analytics read.
+    DATABASES["quickbooks_handoff"] = {
+        **DATABASES[AGORA_DB_ALIAS], "TEST": {"MIRROR": "default"},
+    }
 DATABASE_ROUTERS = ["config.db_router.ModuleRouter"]
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 

@@ -9,7 +9,13 @@ AGORA_APPS = frozenset({
     "rules", "sessions", "staticfiles", "tenancy", "units", "workflow",
 })
 
-WEB_ROLES = {"agora_app": "agora_app", "moab_ro": "moab_ro", "moab_app": "moab_app", "canopy_app": "canopy_app"}
+WEB_ROLES = {
+    "agora_app": "agora_app",
+    "moab_ro": "moab_ro",
+    "moab_app": "moab_app",
+    "canopy_app": "canopy_app",
+    "quickbooks_handoff": "agora_app",
+}
 
 COLLECTOR_TABLES = frozenset({
     "collector_integration", "collector_state", "collector_run", "collector_secret.oauth_token",

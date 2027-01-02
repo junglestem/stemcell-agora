@@ -112,7 +112,7 @@ class Http:
 
 @contextmanager
 def _source_request_timer(remaining):
-    # The deployed sync Gunicorn worker serves requests on its main thread.
+    # Sync Gunicorn and the collector source reader execute on their process main threads.
     # Socket inactivity timeouts alone cannot bound DNS or a trickling response.
     if threading.current_thread() is not threading.main_thread():
         yield

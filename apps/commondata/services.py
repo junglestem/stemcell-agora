@@ -616,3 +616,9 @@ def wrapped_projection_paths(fields, path):
     from apps.commondata.collector.declarations import resolve
 
     return resolve(fields, path, wrapper_relative=True)
+
+
+def request_quickbooks_source(payload, deadline):
+    """Send one bounded bypass read on a separate connection with web privileges."""
+    from apps.commondata.collector.source_requests import request
+    return request(connections["quickbooks_handoff"], payload, deadline)

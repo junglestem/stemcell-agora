@@ -1,6 +1,7 @@
 """Cross-worker admission and a cumulative PostgreSQL budget for Analytics reads."""
 import hashlib
 from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from time import monotonic
 
@@ -9,6 +10,15 @@ from django.db import connections, transaction
 
 # Render's synchronous Gunicorn workers use a 30-second backstop.
 QUERY_SECONDS = 15
+_read_deadline = ContextVar("analytics_read_deadline", default=None)
+
+
+def source_deadline(deadline):
+    read_deadline = _read_deadline.get()
+    if read_deadline is None:
+        return deadline
+    # Reserve time for projecting the result and unwinding the read transaction.
+    return min(deadline, read_deadline - 0.25)
 
 
 class QueryBudgetExceeded(Exception):
@@ -76,6 +86,7 @@ def read_budget():
         for alias in dict.fromkeys((settings.AGORA_DB_ALIAS, "moab_app", "moab_ro", "canopy_app")):
             if alias in connections:
                 wrappers.enter_context(connections[alias].execute_wrapper(limit))
+        token = _read_deadline.set(deadline)
         try:
             yield result
         except QueryBudgetExceeded:
@@ -84,6 +95,8 @@ def read_budget():
             if failures or monotonic() >= deadline:
                 raise QueryBudgetExceeded from exc
             raise
+        finally:
+            _read_deadline.reset(token)
         # Only explicit dataset degradation can account for budget exhaustion.
         if failures:
             if any(not failure.degraded for failure in failures):

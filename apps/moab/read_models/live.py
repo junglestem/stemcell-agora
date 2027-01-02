@@ -5,12 +5,14 @@ from datetime import date, datetime, timezone
 from time import monotonic
 
 from django.conf import settings
-from django.db import connections
+from django.db import DatabaseError, connections
+from psycopg.errors import QueryCanceled
 
 from apps.commondata.services import (
     NotConfigured,
     PollError,
     quickbooks_credential_names,
+    request_quickbooks_source,
     resolve_collector_credentials,
     source_fact,
     source_http,
@@ -19,6 +21,7 @@ from apps.commondata.services import (
 
 from .. import integrations
 from ..integrations.read_route import asked
+from ..query_protection import source_deadline
 from .staged import CATALOG_SURFACES, DERIVED_PROJECTIONS, project_records
 
 logger = logging.getLogger(__name__)
@@ -27,10 +30,6 @@ PAGE_CAP = 50
 # Leave room below the deployed 30-second Gunicorn worker timeout.
 _POLL_BUDGET_SECONDS = 20
 _GA4_EARLIEST = date(2015, 8, 14)
-_TOKEN_FACT = (
-    "QuickBooks accepts a date-bounded query on this record. "
-    "The company token is held by the collector, and this process cannot open it."
-)
 
 
 def read(owner, query, entity, scope, *, now):
@@ -38,7 +37,43 @@ def read(owner, query, entity, scope, *, now):
     del scope
     key = owner.key
     dataset = CATALOG_SURFACES.get(key, {}).get(query.entity, (query.entity,))[0]
-    derived = DERIVED_PROJECTIONS.get(key, {}).get(query.entity)
+    window = asked(query, entity, now=now)
+    start, end, substituted = _prepare(key, window, now.astimezone(timezone.utc).date())
+    deadline = monotonic() + _POLL_BUDGET_SECONDS
+    if key == "quickbooks" and (query.entity in DERIVED_PROJECTIONS.get(key, {}) or source_fact(key, dataset) is None):
+        if start is not None and end is not None and end < start:
+            return _answered(owner, dataset, [], True, "", start, end, substituted, _stamp())
+        try:
+            response = request_quickbooks_source({
+                "entity": query.entity, "start": start.isoformat() if start else None,
+                "end": end.isoformat() if end else None,
+                "substituted": substituted, "now": now.isoformat(),
+            }, source_deadline(deadline))
+        except DatabaseError as exc:
+            if not isinstance(exc.__cause__, QueryCanceled):
+                return _stated(owner, dataset, "The QuickBooks collector handoff database is unavailable.")
+            response = None
+        if response is None:
+            return _stated(owner, dataset, "The QuickBooks collector did not return an answer within the source read budget.")
+        if response.get("collector_error"):
+            return _stated(owner, dataset, "The QuickBooks collector failed while processing the source read.")
+        return integrations.EntityRead(**response)
+    return _execute(owner, query.entity, start, end, substituted, now, deadline)
+
+
+def execute_quickbooks(connection, payload, deadline):
+    owner = integrations.get("quickbooks")
+    start = date.fromisoformat(payload["start"]) if payload["start"] else None
+    end = date.fromisoformat(payload["end"]) if payload["end"] else None
+    read = _execute(owner, payload["entity"], start, end, payload["substituted"],
+                    datetime.fromisoformat(payload["now"]), deadline, connection=connection)
+    return {"rows": read.rows, "source": read.source}
+
+
+def _execute(owner, entity, start, end, substituted, now, deadline, *, connection=None):
+    key = owner.key
+    dataset = CATALOG_SURFACES.get(key, {}).get(entity, (entity,))[0]
+    derived = DERIVED_PROJECTIONS.get(key, {}).get(entity)
     reader = source_reader(key)
     references = ()
     if derived is not None and reader is not None:
@@ -54,15 +89,12 @@ def read(owner, query, entity, scope, *, now):
             if derived is not None and constituent != dataset:
                 note = f"Could not read {constituent} from {owner.display_name}. {note}"
             return _stated(owner, dataset, note or "This route does not call a date-bounded form of this source.")
-    window = asked(query, entity, now=now)
-    start, end, substituted = _prepare(key, window, now.astimezone(timezone.utc).date())
     if start is not None and end is not None and end < start:
         return _answered(owner, dataset, [], True, "", start, end, substituted, _stamp())
-    deadline = monotonic() + _POLL_BUDGET_SECONDS
     http = Http(timeout=_POLL_BUDGET_SECONDS, deadline=deadline)
     constituent = dataset
     try:
-        credentials, source_settings, connection = _load(key)
+        credentials, source_settings, connection = _load(key, connection) if connection is not None else _load(key)
         records = []
         stop = ""
         for constituent in datasets:
@@ -86,13 +118,13 @@ def read(owner, query, entity, scope, *, now):
     except PollError as exc:
         logger.info("source read failed for %s.%s (%s)", key, dataset, exc.error_class)
         if exc.error_class == "qbo_token_store_failed":
-            statement = _TOKEN_FACT
+            statement = "The QuickBooks collector could not access its company token store."
         else:
             statement = f"{owner.display_name} could not be read ({exc.error_class})."
         if derived is not None:
             statement = f"Could not read {constituent} from the source. {statement}"
         return _stated(owner, dataset, statement)
-    rows = project_records(key, query.entity, records, now=now)
+    rows = project_records(key, entity, records, now=now)
     return _answered(owner, dataset, rows, not stop, stop, start, end, substituted, _stamp())
 
 
@@ -164,9 +196,12 @@ def _source(owner, dataset, *, statement, observed, date_bounded, outcome):
     }
 
 
-def _load(key):
+def _load(key, connection=None):
     """Credentials and settings for one integration. No fact is written."""
-    connection = connections[settings.AGORA_DB_ALIAS]
+    if connection is None:
+        if key == "quickbooks":
+            raise NotConfigured()
+        connection = connections[settings.AGORA_DB_ALIAS]
     with connection.cursor() as cursor:
         cursor.execute(
             """

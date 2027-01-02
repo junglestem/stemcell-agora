@@ -1,15 +1,22 @@
 """Two read routes. An in-window query stays on the shed. A query whose explicit end asks for a day before the barrier is read from the source and is not staged."""
 import json
+import os
 from datetime import date, datetime, timedelta, timezone
+from threading import Event, Thread
 from time import monotonic, sleep
 from unittest.mock import patch
 
+from cryptography.fernet import Fernet
+from django.db import ProgrammingError, connection, connections
 from django.test import SimpleTestCase
 
 from apps.commondata.collector.date_bound import fact, reader, reads_live
 from apps.commondata.collector.errors import BudgetExhausted, PollError
 from apps.commondata.collector.http import Http, Response
 from apps.commondata.collector.pollers import REGISTRY, analytics, quickbooks
+from apps.commondata.collector.pollers.qbo_auth import KEY_ENV, TOKEN_URL
+from apps.commondata.collector.source_requests import serve_one
+from apps.commondata.tests.test_heartbeat import _ensure_collector_role, _grant_role
 from apps.commondata.collector.stage import Record
 from apps.commondata.collector.window import barrier_date, cutoff
 from apps.commondata.services import barrier_date as routed_barrier
@@ -18,9 +25,12 @@ from apps.moab.integrations.generation import Generation, _execute, payload
 from apps.moab.integrations.query import Condition, Query, RelativeDay
 from apps.moab.integrations.read_route import SHED, SOURCE, choose
 from apps.moab.integrations.schema import Entity, Field, Schema
+from apps.moab.query_protection import QUERY_SECONDS, read_budget
 from apps.moab.read_models.live import read as live_read
 from apps.moab.read_models.staged import CATALOG_SURFACES
 from apps.moab.scope import Scope
+from apps.moab.services import execute_quickbooks_source
+from config.testkit import RealCommitTestCase, World
 
 NOW = datetime(2028, 2, 29, 12, tzinfo=timezone.utc)
 BARRIER = date(2027, 2, 28)
@@ -275,81 +285,6 @@ class SourceReadTests(SimpleTestCase):
         self.assertEqual(stop, "")
         self.assertEqual([record.source_record for record in records], ["1"])
 
-    def test_pre_barrier_profit_line_composes_live_documents_and_current_references(self):
-        owner = get("quickbooks")
-        query = Query("profit", "profit_line", ("document", "signed_amount"), where=(
-            Condition("date", "gte", "2025-01-01"),
-            Condition("date", "lte", "2025-12-31"),
-        ))
-        invoice = {
-            "Id": "1", "TxnDate": "2025-02-01", "CurrencyRef": {"value": "USD"},
-            "Line": [{"Amount": 100, "DetailType": "SalesItemLineDetail",
-                      "SalesItemLineDetail": {"ItemRef": {"value": "5"}}}],
-        }
-        bill = {
-            "Id": "2", "TxnDate": "2025-03-01", "CurrencyRef": {"value": "USD"},
-            "Line": [{"Amount": 30, "DetailType": "AccountBasedExpenseLineDetail",
-                      "AccountBasedExpenseLineDetail": {"AccountRef": {"value": "8"}}}],
-        }
-        payloads = {
-            "Invoice": [invoice],
-            "Bill": [bill],
-            "Item": [{"Id": "5", "IncomeAccountRef": {"value": "7"},
-                      "MetaData": {"LastUpdatedTime": "2028-01-01T00:00:00Z"}}],
-            "Account": [
-                {"Id": "7", "AccountType": "Income", "Active": False,
-                 "MetaData": {"LastUpdatedTime": "2024-01-01T00:00:00Z"}},
-                {"Id": "8", "AccountType": "Expense"},
-            ],
-        }
-
-        for account_hits_cap in (False, True):
-            with self.subTest(account_hits_cap=account_hits_cap):
-                requests = []
-
-                def transport(method, url, **kwargs):
-                    statement = kwargs["params"]["query"]
-                    entity = statement.split()[3]
-                    requests.append(entity)
-                    if entity in {"Item", "Account"}:
-                        self.assertIn("WHERE Active IN (true, false)", statement)
-                        self.assertNotIn("LastUpdatedTime", statement)
-                    else:
-                        self.assertIn("TxnDate >= '2025-01-01'", statement)
-                        self.assertIn("TxnDate <= '2025-12-31'", statement)
-                    return Response(200, json.dumps({"QueryResponse": {entity: payloads.get(entity, [])}}).encode())
-
-                with patch("apps.moab.integrations.generation.utcnow", return_value=NOW), \
-                        patch("apps.moab.read_models.live._load", return_value=({}, {"QBO_REALM_ID": "913"}, None)), \
-                        patch("apps.moab.read_models.live.Http", return_value=Http(transport=transport)), \
-                        patch("apps.moab.read_models.live.PAGE_CAP", 1), \
-                        patch.object(quickbooks, "PAGE_SIZE", 2 if account_hits_cap else 1000), \
-                        patch.object(quickbooks, "access_pair", return_value={"access_token": "a"}), \
-                        patch("apps.moab.read_models.staged._stored") as shed, \
-                        patch("apps.commondata.collector.stage.stage_records") as stage:
-                    answer = _execute([query], owner, _scope())["profit"]
-                shed.assert_not_called()
-                stage.assert_not_called()
-                self.assertEqual(answer["source"]["mode"], "source")
-                self.assertIsNone(answer["source"]["staged_at"])
-                if account_hits_cap:
-                    self.assertEqual(requests, ["Item", "Account"])
-                    self.assertEqual(answer["rows"], [])
-                    self.assertEqual(answer["source"]["outcome"], "stated")
-                    self.assertIn("account references", answer["source"]["statement"])
-                else:
-                    self.assertCountEqual(requests, [
-                        "Item", "Account", "Invoice", "SalesReceipt", "CreditMemo", "RefundReceipt",
-                        "Bill", "Purchase", "VendorCredit", "JournalEntry",
-                    ])
-                    self.assertEqual({row["currency"] for row in answer["rows"]}, {"USD"})
-                    self.assertTrue(answer["source"]["date_bounded"])
-                    self.assertEqual(answer["source"]["outcome"], "matched")
-                    self.assertEqual(
-                        {row["document"]: row["signed_amount"] for row in answer["rows"]},
-                        {"invoice": 100, "bill": -30},
-                    )
-
     def test_a_source_that_cannot_date_bound_says_so(self):
         def explode(*args, **kwargs):
             raise AssertionError("Http")
@@ -501,26 +436,28 @@ class SourceReadTests(SimpleTestCase):
         self.assertIsNone(read.total)
         self.assertFalse(read.source["stale"])
 
-    def test_a_quickbooks_token_the_web_cannot_open_is_a_fact(self):
-        def explode(*args, **kwargs):
-            raise AssertionError("request")
+    def test_a_quickbooks_token_store_failure_is_a_collector_fact(self):
+        with patch("apps.moab.read_models.live._load", return_value=({}, {"QBO_REALM_ID": "913"}, object())), \
+                patch.object(quickbooks, "access_pair", side_effect=PollError("qbo_token_store_failed")):
+            response = execute_quickbooks_source(object(), {
+                "entity": "invoice", "start": None, "end": "2020-01-01",
+                "substituted": False, "now": NOW.isoformat(),
+            }, monotonic() + 1)
+        self.assertFalse(response["source"]["date_bounded"])
+        self.assertEqual(response["source"]["outcome"], "stated")
+        self.assertIn("collector could not access its company token store", response["source"]["statement"])
+        self.assertEqual(response["rows"], [])
 
-        def denied(*args, **kwargs):
-            raise PollError("qbo_token_store_failed")
-
-        with patch("apps.moab.read_models.live.Http", lambda *args, **kwargs: type("H", (), {"request": staticmethod(explode)})()), \
-                patch("apps.moab.read_models.live._load", return_value=({}, {"QBO_REALM_ID": "913", "QBO_ENVIRONMENT": "sandbox"}, object())), \
-                patch.object(quickbooks, "access_pair", denied):
+    def test_a_quickbooks_handoff_timeout_states_the_budget_blocker(self):
+        with patch("apps.moab.read_models.live.request_quickbooks_source", return_value=None), \
+                patch("apps.moab.read_models.live._load", side_effect=AssertionError("web credentials")):
             read = live_read(
-                _owner("quickbooks", "QuickBooks"),
-                Query("bills", "invoice", ("date",), where=(Condition("date", "lte", "2020-01-01"),)),
+                get("quickbooks"), Query("bills", "invoice", ("date",)),
                 Entity("invoice", "Invoices.", (Field("date", "date", "Date."),)),
                 _scope(), now=NOW,
             )
-        self.assertFalse(read.source["date_bounded"])
-        self.assertNotEqual(read.source["outcome"], "unavailable")
-        self.assertIn("company token is held by the collector", read.source["statement"])
-        self.assertEqual(read.rows, [])
+        self.assertEqual(read.source["outcome"], "stated")
+        self.assertIn("collector did not return an answer within the source read budget", read.source["statement"])
 
     def test_every_dataset_is_live_or_states_a_fact(self):
         capable = {"square", "plaid", "github", "meta", "homeassistant", "grafana", "proxmox", "unifi_home"}
@@ -566,3 +503,174 @@ class ShedTimeoutTests(SimpleTestCase):
                 Condition("date", "lte", "2028-02-29"),
             ))], owner, _scope())
         self.assertEqual(datasets["traffic"]["rows"][0]["sessions"], 1)
+
+
+class QuickBooksCollectorRouteTests(RealCommitTestCase):
+    databases = {"default", "quickbooks_handoff"}
+
+    def _read_as_web(self, query, owner, key):
+        stop = Event()
+        errors = []
+
+        deadlines = []
+
+        def execute(source_connection, payload, deadline):
+            deadlines.append(deadline)
+            return execute_quickbooks_source(source_connection, payload, deadline)
+
+        def collector():
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute("SET ROLE agora_collector")
+                with patch.dict(os.environ, {
+                    KEY_ENV: key.decode(), "QBO_CLIENT_ID": "fixture-id", "QBO_CLIENT_SECRET": "fixture-client",
+                }):
+                    while not stop.is_set():
+                        if serve_one(connection, execute):
+                            break
+                        stop.wait(0.01)
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                connection.close()
+
+        handoff = connections["quickbooks_handoff"]
+        for web_connection in (connection, handoff):
+            with web_connection.cursor() as cursor:
+                cursor.execute("SET ROLE agora_app")
+        worker = Thread(target=collector, daemon=True)
+        try:
+            with self.assertRaises(ProgrammingError), connection.cursor() as cursor:
+                cursor.execute("SELECT ciphertext FROM collector_secret.oauth_token FOR UPDATE")
+            worker.start()
+            with self.assertRaises(ProgrammingError), handoff.cursor() as cursor:
+                cursor.execute("SELECT ciphertext FROM collector_secret.oauth_token FOR UPDATE")
+            started = monotonic()
+            with read_budget():
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT 1")
+                self.assertTrue(connection.in_atomic_block)
+                answer = _execute([query], owner, _scope())["profit"]
+        finally:
+            stop.set()
+            if worker.ident is not None:
+                worker.join(timeout=5)
+            for web_connection in (connection, handoff):
+                with web_connection.cursor() as cursor:
+                    cursor.execute("RESET ROLE")
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(len(deadlines), 1)
+        self.assertLess(deadlines[0], started + QUERY_SECONDS)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM public.quickbooks_source_request")
+            self.assertEqual(cursor.fetchone()[0], 0)
+        return answer
+
+    def test_pre_barrier_profit_line_composes_live_documents_and_current_references(self):
+        owner = get("quickbooks")
+        query = Query("profit", "profit_line", ("document", "signed_amount"), where=(
+            Condition("date", "gte", "2027-02-27"),
+            Condition("date", "lte", "2027-12-31"),
+        ))
+        invoice = {
+            "Id": "1", "TxnDate": "2027-03-01", "CurrencyRef": {"value": "USD"},
+            "Line": [{"Amount": 100, "DetailType": "SalesItemLineDetail",
+                      "SalesItemLineDetail": {"ItemRef": {"value": "5"}}}],
+        }
+        bill = {
+            "Id": "2", "TxnDate": "2027-04-01", "CurrencyRef": {"value": "USD"},
+            "Line": [{"Amount": 30, "DetailType": "AccountBasedExpenseLineDetail",
+                      "AccountBasedExpenseLineDetail": {"AccountRef": {"value": "8"}}}],
+        }
+        payloads = {
+            "Invoice": [invoice],
+            "Bill": [bill],
+            "Item": [{"Id": "5", "IncomeAccountRef": {"value": "7"},
+                      "MetaData": {"LastUpdatedTime": "2028-01-01T00:00:00Z"}}],
+            "Account": [
+                {"Id": "7", "AccountType": "Income", "Active": False,
+                 "MetaData": {"LastUpdatedTime": "2024-01-01T00:00:00Z"}},
+                {"Id": "8", "AccountType": "Expense"},
+            ],
+        }
+
+        key = Fernet.generate_key()
+        node = World().acme_root
+        for role in ("agora_app", "agora_collector"):
+            self.assertFalse(_ensure_collector_role(role))
+        with connection.cursor() as cursor:
+            for role in ("agora_app", "agora_collector"):
+                _grant_role(cursor, role)
+            cursor.execute("""
+                INSERT INTO public.collector_integration (integration_key, org_node_id, rbac_domain, settings)
+                VALUES ('quickbooks', %s, 'finance', '{"QBO_REALM_ID":"913"}')
+            """, (node.pk,))
+            cursor.execute("""
+                INSERT INTO collector_secret.oauth_token (integration_key, ciphertext)
+                VALUES ('quickbooks', %s)
+            """, (Fernet(key).encrypt(json.dumps({
+                "system": "sandbox-913", "access_token": "expired-fixture-access",
+                "refresh_token": "fixture-refresh", "access_expires_at": NOW.isoformat(),
+                "refresh_expires_at": None,
+            }).encode()),))
+
+        for account_hits_cap in (False, True):
+            with self.subTest(account_hits_cap=account_hits_cap):
+                requests = []
+
+                refreshed = []
+
+                def transport(method, url, **kwargs):
+                    if url == TOKEN_URL:
+                        refreshed.append(kwargs["data"]["refresh_token"])
+                        return Response(200, json.dumps({
+                            "access_token": "fixture-access", "refresh_token": "rotated-fixture-refresh",
+                            "expires_in": 3600, "x_refresh_token_expires_in": 7200,
+                        }).encode())
+                    self.assertEqual(kwargs["headers"]["Authorization"], "Bearer fixture-access")
+                    statement = kwargs["params"]["query"]
+                    entity = statement.split()[3]
+                    requests.append(entity)
+                    if entity in {"Item", "Account"}:
+                        self.assertIn("WHERE Active IN (true, false)", statement)
+                        self.assertNotIn("LastUpdatedTime", statement)
+                    else:
+                        self.assertIn("TxnDate >= '2027-02-27'", statement)
+                        self.assertIn("TxnDate <= '2027-12-31'", statement)
+                    return Response(200, json.dumps({"QueryResponse": {entity: payloads.get(entity, [])}}).encode())
+
+                with patch("apps.moab.integrations.generation.utcnow", return_value=NOW), \
+                        patch("apps.moab.read_models.live.Http", side_effect=lambda timeout, deadline: Http(
+                            timeout=timeout, deadline=deadline, transport=transport)), \
+                        patch("apps.moab.read_models.live.PAGE_CAP", 1), \
+                        patch.object(quickbooks, "PAGE_SIZE", 2 if account_hits_cap else 1000), \
+                        patch("apps.moab.read_models.staged._stored") as shed, \
+                        patch("apps.commondata.collector.stage.stage_records") as stage:
+                    answer = self._read_as_web(query, owner, key)
+                shed.assert_not_called()
+                stage.assert_not_called()
+                self.assertEqual(refreshed, [] if account_hits_cap else ["fixture-refresh"])
+                self.assertEqual(answer["source"]["mode"], "source")
+                self.assertIsNone(answer["source"]["staged_at"])
+                if account_hits_cap:
+                    self.assertEqual(requests, ["Item", "Account"])
+                    self.assertEqual(answer["rows"], [])
+                    self.assertEqual(answer["source"]["outcome"], "stated")
+                    self.assertIn("account references", answer["source"]["statement"])
+                else:
+                    self.assertCountEqual(requests, [
+                        "Item", "Account", "Invoice", "SalesReceipt", "CreditMemo", "RefundReceipt",
+                        "Bill", "Purchase", "VendorCredit", "JournalEntry",
+                    ])
+                    self.assertEqual({row["currency"] for row in answer["rows"]}, {"USD"})
+                    self.assertTrue(answer["source"]["date_bounded"])
+                    self.assertEqual(answer["source"]["outcome"], "matched")
+                    self.assertEqual(
+                        {row["document"]: row["signed_amount"] for row in answer["rows"]},
+                        {"invoice": 100, "bill": -30},
+                    )
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT ciphertext FROM collector_secret.oauth_token WHERE integration_key = 'quickbooks'")
+            pair = json.loads(Fernet(key).decrypt(bytes(cursor.fetchone()[0])))
+        self.assertEqual(pair["refresh_token"], "rotated-fixture-refresh")

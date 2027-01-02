@@ -52,8 +52,83 @@ class Demand:
     groups: set = field(default_factory=set)
     measures: list = field(default_factory=list)  # (kind, field) a chart folds
     choices: set = field(default_factory=set)
+    totals: set = field(default_factory=set)
     figures: list = field(default_factory=list)  # (kind, field, trend date) a tile folds
     charts: list = field(default_factory=list)  # ChartUse, one per chart widget
+
+
+def aggregate_demands(lang: str) -> dict:
+    """Return the aggregate bindings of each query alias."""
+    if not lang:
+        return {}
+    statements = parse(lang).by_name()
+    demands = {}
+    _walk(statements["root"].expr, "", statements, demands)
+    return {alias: demand for alias, demand in demands.items() if demand.figures or demand.charts or demand.totals}
+
+
+def prepare_aggregates(dataset: dict, demand: Demand) -> dict:
+    prepared = prepare_figures(dataset, demand.figures)
+    if demand.charts:
+        prepared["groups"] = {_chart_key(chart): _grouped_rows(dataset, chart) for chart in demand.charts}
+    if demand.totals:
+        prepared["column_totals"] = {
+            f"{kind}|{name}": aggregate_rows(dataset, kind, name)
+            for kind, name in sorted(demand.totals)
+        }
+    return prepared
+
+
+def prepare_figures(dataset: dict, figures: list) -> dict:
+    return {
+        "figures": {f"{kind}|{name}": aggregate_rows(dataset, kind, name) for kind, name, _ in figures},
+        "trends": {
+            f"{kind}|{name}|{by}": trend_rows(dataset, kind, name, by)
+            for kind, name, by in figures if by
+        },
+    }
+
+
+def _chart_key(chart: ChartUse) -> str:
+    prefix = "stack" if chart.call.name == "StackedBarChart" else "group"
+    return "|".join((prefix, *chart.groups, *(f"{kind}:{name}" for kind, name in chart.measures)))
+
+
+def _grouped_rows(dataset: dict, chart: ChartUse) -> list:
+    """Reduce each series by its chart's dimensions, preserving currency panels."""
+    currency = dataset.get("currency_field")
+    decimals = {field["name"] for field in dataset["fields"] if field["type"] == "decimal"}
+    split = currency and any(kind != "count" and name in decimals for kind, name in chart.measures)
+    dimensions = list(dict.fromkeys(chart.groups))
+    if split and currency not in dimensions:
+        dimensions.append(currency)
+    stacked = chart.call.name == "StackedBarChart"
+    groups = {}
+    for row in dataset["rows"]:
+        key = tuple(row.get(name) for name in dimensions)
+        group = groups.setdefault(key, {"values": [None] * len(chart.measures), "omitted": 0})
+        for index, (kind, name) in enumerate(chart.measures):
+            amount = TEN if kind == "count" else _to_scaled(row.get(name))
+            if amount is None:
+                continue
+            if stacked and amount <= 0:
+                group["omitted"] += 1
+                continue
+            old = group["values"][index]
+            if old is None:
+                value = amount
+            elif kind == "max":
+                value = max(old, amount)
+            elif kind == "min":
+                value = min(old, amount)
+            else:
+                value = old + amount
+            group["values"][index] = value
+    return [
+        {**dict(zip(dimensions, key)), "_values": [str(v) if v is not None else None for v in group["values"]],
+         **({"_omitted": group["omitted"]} if stacked else {})}
+        for key, group in groups.items()
+    ]
 
 
 def present_datasets(lang: str, datasets: dict) -> dict:
@@ -240,7 +315,7 @@ def _add_chart(call: Call, demand: Demand, statements) -> None:
             kind = _text(arg, statements)
         elif prop["type"] == "field_ref" and prop["name"] in {"category", "stack", "by"}:
             value = _text(arg, statements)
-            if value and value not in groups:
+            if value:
                 groups.append(value)
                 demand.groups.add(value)
         elif prop["type"] == "field_ref" and prop["name"] in {"field", "value"}:
@@ -295,6 +370,13 @@ def _walk(node, alias: str, statements, demands: dict[str, Demand]) -> None:
             ))
         elif node.name in RECORDS:
             demand.record_fields.update(_fields_under(node, statements))
+            if node.name == "Table":
+                for column in _calls(_arg(node, desc, "columns"), statements):
+                    spec = _descriptors()["Column"]
+                    name = _text(_arg(column, spec, "field"), statements)
+                    kind = _text(_arg(column, spec, "total"), statements)
+                    if name and kind:
+                        demand.totals.add((kind, name))
         elif node.name in CHARTS:
             _add_chart(node, demand, statements)
         elif node.name in CHOICES:
@@ -342,14 +424,22 @@ def _shape(dataset: dict, demand: Demand, statements, extra: str) -> tuple[dict,
     rows = list(dataset.get("rows") or [])
     shaped = {key: value for key, value in dataset.items() if key not in {"figures", "trends"}}
     if demand.figures:
-        shaped["figures"] = {}
-        trends = {}
-        for kind, fname, trend_by in demand.figures:
-            shaped["figures"][f"{kind}|{fname}"] = aggregate_rows(dataset, kind, fname)
-            if trend_by:
-                trends[f"{kind}|{fname}|{trend_by}"] = trend_rows(dataset, kind, fname, trend_by)
+        prepared = prepare_figures(dataset, demand.figures) if "figures" not in dataset else dataset
+        shaped["figures"] = {
+            f"{kind}|{name}": prepared["figures"][f"{kind}|{name}"]
+            for kind, name, _ in demand.figures
+        }
+        trends = {
+            f"{kind}|{name}|{by}": prepared["trends"][f"{kind}|{name}|{by}"]
+            for kind, name, by in demand.figures if by
+        }
         if trends:
             shaped["trends"] = trends
+    if "groups" in shaped:
+        shaped["groups"] = {
+            key: shaped["groups"][key] for chart in demand.charts
+            if (key := _chart_key(chart)) in shaped["groups"]
+        }
     if len(demand.charts) == 1 and not demand.record_fields:
         changed = _apply_chart(shaped, dataset, demand.charts[0], statements, extra)
         return shaped, changed
@@ -376,7 +466,7 @@ def _shape(dataset: dict, demand: Demand, statements, extra: str) -> tuple[dict,
         shaped["rows"] = []
         shaped["fields"] = specs
     shaped["truncated"] = False
-    shaped["total"] = len(rows) if any(kind == "count" for kind, _, _ in demand.figures) else 0
+    shaped["total"] = shaped.get("figures", {}).get("count|", [{}])[0].get("rows", 0)
     return shaped, False
 
 
@@ -454,7 +544,7 @@ def aggregate_rows(dataset: dict, kind: str, field_name: str) -> list:
     out = []
     for key in sorted(groups):
         group = groups[key]
-        chosen = group[kind]
+        chosen = _trunc_div(group["sum"], group["rows"]) if kind == "average" else group[kind]
         text = _format_integer(chosen) if spec["type"] == "integer" else _format_decimal(chosen)
         # `rows` is the count a count tile shows. A sum, max, or min tile shows `value`; the number of
         # records behind it is not on the board, so it is not in the public figure.
@@ -510,6 +600,14 @@ def _apply_chart(shaped: dict, dataset: dict, chart: ChartUse, statements, extra
 
     Returns whether a series was pointed at its own column.
     """
+    key = _chart_key(chart)
+    if dataset.get("truncated") and key in dataset.get("groups", {}):
+        shaped["groups"] = {key: dataset["groups"][key]}
+        shaped["rows"] = []
+        shaped["truncated"] = False
+        shaped["total"] = 0
+        return False
+    shaped.pop("groups", None)
     identity = set(chart.groups)
     if extra:
         identity.add(extra)

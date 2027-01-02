@@ -5,6 +5,7 @@ import socket
 from copy import deepcopy
 from dataclasses import replace
 from datetime import timedelta
+from decimal import Decimal
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -802,7 +803,7 @@ class AskReadTests(TestCase):
         self.assertIsNone(production["invoice:inv:0"]["signed_amount"])
 
     def test_quickbooks_net_profit_board_sums_each_twin(self):
-        """A single Net profit KPI sums each twin's signed lines, inside the 200-row query cap.
+        """A single Net profit KPI sums each twin's signed lines beyond the 200-row query cap.
 
         This executes a board. It does not stand in for the configured composer: that run is
         ``tools/qbo_net_profit_acceptance.py`` against the deployment composer and staged facts.
@@ -815,6 +816,10 @@ class AskReadTests(TestCase):
         for key, (account, invoice_amount, net) in books.items():
             records, _expected, computed = _qbo_profit_fixture(account=account, invoice_amount=invoice_amount)
             self.assertEqual(computed, net)
+            sale = next(record for record in records if record.dataset == "salesreceipt")
+            line = sale.payload["Line"][0]
+            sale.payload["Line"].extend({**line, "Amount": 2} for _ in range(717))
+            sale.payload["Line"].append({**line, "Amount": 399.81})
             _stage(key, records, {"account": [account]})
         reply = {
             "interpretation": "Net profit from signed QuickBooks profit lines.",
@@ -851,14 +856,62 @@ class AskReadTests(TestCase):
             self.assertEqual(queries[0]["entity"], "profit_line")
             self.assertEqual(queries[0]["limit"], 200)
             self.assertIn("signed_amount", queries[0]["select"])
-            rows = answer["datasets"]["profit"]["rows"]
-            self.assertEqual(len(rows), 11, key)
-            self.assertLessEqual(len(rows), 200, key)
-            self.assertTrue(all(row["signed_amount"] is not None for row in rows))
-            self.assertEqual(sum(row["signed_amount"] for row in rows), net, key)
-            figures = answer["datasets"]["profit"].get("figures") or {}
-            if figures:
-                self.assertEqual(figures["sum|signed_amount"][0]["sum"], net)
+            data = answer["datasets"]["profit"]
+            self.assertEqual(len(data["rows"]), 200)
+            self.assertEqual(data["total"], 729)
+            signed = [Decimal(str(row["signed_amount"])) for row in self._read(key, "profit_line").rows
+                      if row["signed_amount"] is not None]
+            self.assertEqual(len(signed), 729)
+            self.assertEqual(sum(signed), net + Decimal("1833.81"))
+            self.assertEqual(int(data["figures"]["sum|signed_amount"][0]["scaled"]), sum(signed) * 10**6)
+
+        template = json.loads((ROOT / "apps/moab/qbo-01-template.json").read_text())["spec"]
+        with self._patched()[0], self._patched()[1], self._patched()[2]:
+            scope = document_views.scope_for(self.owner)
+            result = integrations.reopen(template["keys"], template["queries"], template["lang"], template["summary"], scope)
+        self.assertTrue(result.ok, result.refusal)
+        self.assertEqual(result.datasets["profit"]["total"], 729)
+        self.assertEqual(result.datasets["profit"]["figures"], data["figures"])
+        self.assertEqual(result.datasets["profit"]["figures"]["sum|signed_amount"][0]["value"], "1,920.81")
+
+    def test_staged_analytics_totals_include_all_matching_rows(self):
+        today = timezone.now().strftime("%Y%m%d")
+        _stage("analytics", [
+            Record("daily_traffic", str(i), {
+                "dimensions": {"date": today}, "metrics": {"sessions": str(i)},
+            }, scope={"account": "123"})
+            for i in range(1, 251)
+        ], {"account": ["123"]})
+        reply = {
+            "queries": [{"id": "traffic", "entity": "daily_traffic", "select": ["date", "sessions"], "limit": 200}],
+            "lang": (
+                'root = Stack([title, total, count, chart])\n'
+                'title = SectionTitle("Traffic")\n'
+                'total = StatTile("Sessions", "traffic", "sum", "sessions")\n'
+                'count = StatTile("Days", "traffic", "count")\n'
+                'chart = BarChart("Sessions by date", "traffic", "date", "sum", "sessions")\n'
+            ),
+        }
+        expected = sum(row["sessions"] for row in self._read("analytics", "daily_traffic").rows)
+        self.assertEqual(expected, sum(range(1, 251)))
+        with self._patched()[0], self._patched()[1], self._patched()[2]:
+            scope = document_views.scope_for(self.owner)
+            first = integrations.reopen("analytics", reply["queries"], reply["lang"], "", scope)
+            second = integrations.reopen("analytics", reply["queries"], reply["lang"], "", scope)
+            rows_only = _execute([Query("traffic", "daily_traffic", ("sessions",), limit=MAX_LIMIT)],
+                                 integrations.get("analytics"), scope)["traffic"]
+        self.assertTrue(first.ok, first.refusal)
+        self.assertEqual(len(rows_only["rows"]), MAX_LIMIT)
+        self.assertEqual(rows_only["total"], 250)
+        self.assertTrue(rows_only["truncated"])
+        dataset = first.datasets["traffic"]
+        self.assertEqual(len(dataset["rows"]), 200)
+        self.assertTrue(dataset["truncated"])
+        self.assertEqual(dataset["figures"]["sum|sessions"][0]["value"], f"{expected:,}")
+        self.assertEqual(dataset["figures"]["count|"][0]["rows"], 250)
+        groups = dataset["groups"]["group|date|sum:sessions"]
+        self.assertEqual([part["_values"] for part in groups], [[str(expected * 10**6)]])
+        self.assertEqual(dataset["figures"], second.datasets["traffic"]["figures"])
 
     def test_plaid_transaction_dates_validate_and_filter_staged_rows(self):
         dashboard = (

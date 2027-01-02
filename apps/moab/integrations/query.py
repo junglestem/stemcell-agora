@@ -80,7 +80,7 @@ class Query:
     select: tuple[str, ...]
     where: tuple[Condition, ...] = ()
     order_by: tuple[tuple[str, str], ...] = ()
-    limit: int = DEFAULT_LIMIT
+    limit: int | None = DEFAULT_LIMIT
     integration: str = ""  # the integration it reads, set only when a question spans several (a single-integration question has one, implied)
 
     def describe(self) -> dict:
@@ -283,6 +283,7 @@ def parse(raw, schema: Schema | dict[str, Schema], *, max_queries: int = MAX_QUE
                 problems.append(f"{label}: direction must be asc or desc")
             else:
                 order.append((item["field"], item.get("direction", "asc")))
+        # The limit validates detail delivery. Component reductions read the filtered population.
         limit = spec.get("limit", DEFAULT_LIMIT)
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_LIMIT:
             problems.append(f"{label}: `limit` must be a whole number from 1 to {MAX_LIMIT}")

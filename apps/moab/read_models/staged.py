@@ -971,13 +971,13 @@ def _project(key, entity, scope, name, dataset, query_spec=None):
     expands = key == "grafana" and dataset in {"grafana_states", "grafana_history", "grafana_rules"}
     local_query = query_spec is not None and bool(query_spec.where or query_spec.order_by or expands)
     limit = None
-    if query_spec is not None:
+    if query_spec is not None and query_spec.limit is not None:
         limit = MAX_LIMIT if local_query else query_spec.limit
     # The recurring transaction wrapper key varies with the transaction type.
     unwraps = key in _QUICKBOOKS_KEYS and dataset == "recurringtransaction"
     projected = None if expands or unwraps else sorted(paths)
     legacy_filter = _legacy_unifi_filter(key, dataset)
-    if limit is None and not legacy_filter:
+    if query_spec is None and not legacy_filter:
         records = _stored(key, dataset, scope, projected)
         total = None
         staged = max((staged for _, _, staged, _ in records), default=None)

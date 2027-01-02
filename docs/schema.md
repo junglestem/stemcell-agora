@@ -1800,6 +1800,19 @@ Collector credential record for a partner integration.
 
 - `PRIMARY KEY (integration_key, name)`
 
+### `collector_capture_state`
+
+Capture bookkeeping lives on a separate row per integration. Settlement and retention check the
+generation under a row lock at the end of their fact transaction. Binding and credential changes
+increment the generation and clear capture evidence, cursors, and current facts in the same transaction.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `integration_key` | text, PK | FK → `collector_integration(integration_key)`. |
+| `capture_generation` | bigint, DB default `0` | Binding revision checked by in-flight polls and retention. |
+| `capture_evidence` | jsonb, DB default `'{}'::jsonb` | Capture binding and per-dataset compression evidence. |
+| `capture_credential_digest` | text, null | Digest of the credentials resolved for the poll. |
+
 ### `collector_integration` (`SQL`)
 
 Integration registry and capture configuration.
@@ -1830,7 +1843,6 @@ Integration registry and capture configuration.
 | `tune_generation` | bigint, DB default `0` |  |
 | `override_generation` | bigint, DB default `0` |  |
 | `tune_clear_generation` | bigint, DB default `0` |  |
-| `capture_evidence` | jsonb, DB default `'{}'::jsonb` |  |
 | `cadence_mode` | text, DB default `'auto'::text` |  |
 | `aligned_beat_seconds` | integer, DB default `300` |  |
 | `run_order` | integer, DB default `2147483647` |  |

@@ -80,7 +80,7 @@ class BoundedSettlementTests(TestCase):
                 FROM facts_endpoint endpoint LEFT JOIN ranked ON ranked.id = endpoint.latest_settled_fact_id
                 WHERE endpoint.integration_key = %s ORDER BY endpoint.dataset
             """, (key,)),
-            self.sql("SELECT capture_evidence::text FROM collector_integration WHERE integration_key = %s", (key,)),
+            self.sql("SELECT capture_evidence::text FROM collector_capture_state WHERE integration_key = %s", (key,)),
             self.sql("SELECT dittos, volatile_fields FROM collector_capture_stat WHERE integration_key = %s", (key,)),
         )
 

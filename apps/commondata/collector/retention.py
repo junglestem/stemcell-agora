@@ -49,7 +49,7 @@ def purge_captures(connection, now):
         try:
             with connection.cursor() as cursor:
                 cursor.execute("""
-                    SELECT capture_generation FROM public.collector_integration
+                    SELECT capture_generation FROM public.collector_capture_state
                     WHERE integration_key = %s
                 """, (key,))
                 generation = cursor.fetchone()
@@ -62,9 +62,9 @@ def purge_captures(connection, now):
                 # Validate after fact writes. Give way to queued DDL or a
                 # binding reset that may itself be waiting for those writes.
                 lock_started = monotonic()
-                cursor.execute("LOCK TABLE public.collector_integration IN ROW SHARE MODE NOWAIT")
+                cursor.execute("LOCK TABLE public.collector_capture_state IN ROW SHARE MODE NOWAIT")
                 cursor.execute("""
-                    SELECT capture_generation FROM public.collector_integration
+                    SELECT capture_generation FROM public.collector_capture_state
                     WHERE integration_key = %s FOR UPDATE NOWAIT
                 """, (key,))
                 if cursor.fetchone() != generation:

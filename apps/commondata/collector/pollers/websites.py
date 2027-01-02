@@ -14,6 +14,7 @@ import socket
 import ssl
 import time
 import zlib
+from collections import defaultdict
 from datetime import timedelta
 from urllib.parse import urljoin, urlsplit
 
@@ -51,6 +52,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     try:
         for slug, host, url in sites:
             attempts.append((slug, _read_site(probe, host, url)))
+        initial_attempts = dict(attempts)
         if any(_retry(item) for _slug, item in attempts):
             pause(RETRY_DELAY_SECONDS)
             for index, ((slug, initial), (_, host, url)) in enumerate(zip(attempts, sites)):
@@ -72,7 +74,53 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                 attempts[index] = slug, retry
     except BudgetExhausted:
         return _from_attempts(attempts, prune_before, budget_limited=True)
+    _classify_egress(attempts, initial_attempts)
     return _from_attempts(attempts, prune_before)
+
+
+def _addresses(item):
+    return {
+        entry["socket_address"][0]
+        for entry in item["levels"]["dns"].get("addresses", ())
+    }
+
+
+def _classify_egress(attempts, initial_attempts):
+    """Flag a shared-address pattern using only evidence from this complete cycle."""
+    groups = defaultdict(list)
+    healthy = []
+    for slug, item in attempts:
+        initial = initial_attempts[slug]
+        if item["error"] is not None or item["verdict"].get("retry_error"):
+            # The complete membership of the address groups is unknown.
+            return
+        addresses = _addresses(item)
+        initial_addresses = _addresses(initial)
+        if not addresses or not initial_addresses:
+            if any(attempt["levels"]["dns"]["state"] != "down" for attempt in (initial, item)):
+                return
+            continue
+        for address in addresses | initial_addresses:
+            groups[address].append((item, initial, addresses, initial_addresses))
+        if item["levels"]["http"]["state"] == initial["levels"]["http"]["state"] == "up":
+            healthy.append(addresses | initial_addresses)
+
+    for address, group in groups.items():
+        if len(group) < 2 or not any(address not in addresses for addresses in healthy):
+            continue
+        if all(
+            addresses == initial_addresses == {address}
+            and item is not initial
+            and item["connect_timeout"] and initial["connect_timeout"]
+            for item, initial, addresses, initial_addresses in group
+        ):
+            for item, _, _, _ in group:
+                item["verdict"].update(
+                    state="egress_blocked",
+                    detail=f"Suspected collector egress filtering at {address}: "
+                           f"all {len(group)} watched sites on the address timed out connecting "
+                           "on both attempts while other addresses answered normally.",
+                )
 
 
 def _from_attempts(attempts, prune_before, *, budget_limited=False):
@@ -105,12 +153,12 @@ def _from_attempts(attempts, prune_before, *, budget_limited=False):
 
 def _read_site(probe, host, url):
     try:
-        levels = _probe(probe, host, url)
+        levels, connect_timeout = _probe(probe, host, url)
     except (BudgetExhausted, PollError):
         raise
     except Exception as exc:
         return {"error": type(exc).__name__, "levels": None, "verdict": None}
-    return {"error": None, "levels": levels, "verdict": _verdict(levels)}
+    return {"error": None, "levels": levels, "verdict": _verdict(levels), "connect_timeout": connect_timeout}
 
 
 def _retry(item):
@@ -125,14 +173,15 @@ def _probe(probe, host, url):
     dns = _level(probe.dns(host))
     if dns["state"] == "down":
         unknown = {"state": "unknown", "detail": "not reached (dns down)", "latency_ms": None}
-        return {"dns": dns, "tls": unknown, "http": unknown, "app": unknown}
+        return {"dns": dns, "tls": unknown, "http": unknown, "app": unknown}, False
     # Injected probers still answer tls and http separately. The live prober uses one socket.
     observe = getattr(probe, "observe", None)
     if observe is not None:
         tls, http, app = observe(host, url)
-        return {"dns": dns, "tls": _level(tls), "http": _level(http), "app": _level(app)}
+        return ({"dns": dns, "tls": _level(tls), "http": _level(http), "app": _level(app)},
+                getattr(tls, "connect_timeout", False))
     http, app = probe.http(url)
-    return {"dns": dns, "tls": _level(probe.tls(host)), "http": _level(http), "app": _level(app)}
+    return {"dns": dns, "tls": _level(probe.tls(host)), "http": _level(http), "app": _level(app)}, False
 
 
 def _level(result):
@@ -201,9 +250,12 @@ class RealProber:
         peer_certificates = []
         responses = []
         for hop in range(MAX_REDIRECTS + 1):
+            connect_started = None
             try:
                 with outbound(f"https://{current_host}/"):
+                    connect_started = time.monotonic()
                     conn = _open(current_host)
+                    connect_started = None
                     try:
                         peer = conn.sock.getpeercert()
                         peer_certificates.append({
@@ -221,7 +273,7 @@ class RealProber:
                         conn.close()
             except TimeoutError as exc:
                 if cert is None:
-                    return _timed_out(started, exc)
+                    return _timed_out(started, exc, connect_started)
                 return _cert_result(cert, tls_ms, peer_certificates), _http_timeout(started, exc, responses), _not_reached()
             except (OSError, http.client.HTTPException) as exc:
                 if cert is None:
@@ -309,9 +361,12 @@ def _cert_result(cert, latency_ms, peer_certificates):
     return _result(state, latency_ms, f"certificate valid for {days_left} more days", {"cert_days_left": days_left, "peer_certificates": peer_certificates})
 
 
-def _timed_out(started, exc):
+def _timed_out(started, exc, connect_started):
+    latency_ms = _ms(started)
     detail = f"TLS probe timed out ({exc.__class__.__name__})"
-    return _result("unknown", _ms(started), detail), _http_timeout(started, exc), _not_reached()
+    tls = _result("unknown", latency_ms, detail)
+    tls.connect_timeout = connect_started is not None and _ms(connect_started) >= CONNECT_TIMEOUT * 1000
+    return tls, _http_timeout(started, exc), _not_reached()
 
 
 def _http_timeout(started, exc, responses=()):

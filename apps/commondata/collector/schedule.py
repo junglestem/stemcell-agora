@@ -440,6 +440,14 @@ def housekeep(connection, now, log=None):
             LOGGER.exception("collector settlement reap failed")
         if os.environ.get("AGORA_PROCESS_ROLE") == "collector":
             try:
+                from apps.commondata.collector.backoff_watch import run as watch_backoff
+
+                watch_backoff(connection, now)
+            except Exception:
+                if not log:
+                    raise
+                LOGGER.exception("collector backoff watch failed")
+            try:
                 from apps.commondata.collector.conformance import run as measure_conformance
 
                 measure_conformance(connection, now)

@@ -50,6 +50,7 @@ class Integration:
     can_read: Callable[[Scope], bool] | None = None  # a per-user source decides readability itself (its owner); a registered integration leaves it None and the domain scope decides
     read_query: Callable[[Query, Scope], EntityRead] | None = None
     self_serve: bool = False  # explicitly opt in to the public client intake catalog
+    net_metric: tuple[str, str, str, str] | None = None  # title, query id, entity and signed measure for a standalone net question
 
 
 INTEGRATION, DOCUMENT = "integration", "document"

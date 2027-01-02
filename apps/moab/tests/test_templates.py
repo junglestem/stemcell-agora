@@ -370,6 +370,8 @@ class TemplateTests(TestCase):
         self.assertEqual(body["title"], "QuickBooks")
         self.assertEqual(body["template"]["binding"], templates.EXACT)
         self.assertEqual(body["lang"], original["lang"])
+        self.assertEqual(body["lang"].count("Kpi("), 1)
+        self.assertIn('Kpi("Net profit", "profit", "sum", "signed_amount")', body["lang"])
         self.assertEqual(body["interpretation"]["integration"]["key"], "quickbooks")
         self.assertEqual(
             {name: dataset["entity"] for name, dataset in body["datasets"].items()},

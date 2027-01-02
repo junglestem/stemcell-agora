@@ -25,6 +25,8 @@ logger = logging.getLogger(__name__)
 # A projection names a public query field, its type and the path in the staged payload.
 # Bindings are this book filtered by the collector catalog. A staged dataset with no
 # projection here and no exclusion fails the exposure check.
+_PLAID_KEYS = {"plaid", "plaid_demo"}
+_PLAID_BALANCE_SIGNS = {"depository": 1, "investment": 1, "credit": -1, "loan": -1}
 _QUICKBOOKS_KEYS = {"quickbooks", "quickbooks_demo"}
 # Each demo key registers the same staged schema as its parent and borrows its pack.
 _DEMO_PARENT_PACKS = {"quickbooks_demo": "quickbooks", "plaid_demo": "plaid"}
@@ -187,7 +189,7 @@ PROJECTIONS = {
     "plaid": {
         "item": ("item", "item_id institution_id consent_expiration_time update_type error_code:error.error_code"),
         "account": ("account", "account_id name type subtype current:n:balances.current available:n:balances.available currency:balances.iso_currency_code"),
-        "balance": ("balance", "account_id name type subtype current:n:balances.current available:n:balances.available limit:n:balances.limit currency:balances.iso_currency_code"),
+        "balance": ("balance", "account_id name type subtype current:n:balances.current available:n:balances.available limit:n:balances.limit currency:balances.iso_currency_code signed_balance:n"),
         "transaction": ("transaction", "transaction_id account_id name date:d amount:n pending:b currency:iso_currency_code"),
         "removed_transaction": ("removed_transaction", "transaction_id account_id"),
         "liability": ("liability", "account_id minimum_payment_amount:n next_monthly_payment:n next_payment_amount:n next_payment_due_date:d last_payment_amount:n last_payment_date:d last_statement_balance:n last_statement_issue_date:d interest_rate_percentage:n interest_rate:n:interest_rate.percentage is_overdue:b"),
@@ -403,6 +405,9 @@ SCHEMA_NOTES = {
     ),
     "plaid": (
         "balance is the real-time balance from /accounts/balance/get. account keeps the cached balance from /accounts/get.",
+        "For net cash position, sum balance.signed_balance where it is not null, within each currency. "
+        "Use one Net cash position KPI. Depository and investment retain balances.current. "
+        "Credit and loan reverse its sign. Missing current balances and other account types are excluded.",
         "removed_transaction is a transaction id Plaid reported in the transactions/sync removed set.",
         "A transaction is staged for every account the sync returns, including an account_id that /accounts/get did not list.",
         "liability is one credit, mortgage, student, closed-end loan, or line-of-credit object as Plaid returned it. "
@@ -413,7 +418,7 @@ SCHEMA_NOTES = {
 }
 SCHEMA_NOTES["plaid_demo"] = SCHEMA_NOTES["plaid"]
 SCHEMA_NOTES["quickbooks"] += (
-    "For net profit on staged documents, sum profit_line.signed_amount where it is not null. "
+    "For net profit on staged documents, sum profit_line.signed_amount where it is not null in one Net profit KPI. "
     "Invoice, sales receipt, customer credit and refund lines resolve their item's income account. "
     "Bill, purchase, vendor credit and journal lines resolve their direct account. "
     "Income and Other Income are positive. Expense, Cost of Goods Sold and Other Expense are negative. "
@@ -497,6 +502,12 @@ def _derived_origins(entry):
 
 
 def _field_origins(key, entity):
+    if key in _PLAID_KEYS and entity == "balance":
+        return {"signed_balance": Origin(
+            OriginKind.DERIVED,
+            "Keep balances.current for depository and investment accounts and negate it for credit "
+            "and loan accounts. Empty for other account types or missing or invalid current balances.",
+        )}
     if entity in DERIVED_PROJECTIONS.get(key, {}):
         return _derived_origins(DERIVED_PROJECTIONS[key][entity])
     if key in _QUICKBOOKS_KEYS:
@@ -722,7 +733,11 @@ def project_records(key, entity, records, *, now=None):
     return rows
 
 
-def _payload_rows(key, dataset, record, payload, now, rule_airports=None):
+def _payload_rows(key, dataset, record, payload, now, rule_airports=None, *, projected=False):
+    if key in _PLAID_KEYS and dataset == "balance":
+        current = _value(payload, "balances.current", "decimal", projected=projected)
+        sign = _PLAID_BALANCE_SIGNS.get(_value(payload, "type", "string"))
+        return ({**payload, "signed_balance": current * sign if current is not None and sign else None},)
     if key in _QUICKBOOKS_KEYS and dataset == "recurringtransaction":
         return (shared.quickbooks_record_payload(key, payload),)
     if key in _QUICKBOOKS_KEYS and dataset in {"invoice", "bill"} and isinstance(payload, dict):
@@ -962,6 +977,9 @@ def _project(key, entity, scope, name, dataset, query_spec=None):
     if key in _QUICKBOOKS_KEYS and entity == _QBO_PROFIT_ENTITY:
         return _project_qbo_profit(key, scope, name, fields)
     paths = {path for _, path in fields}
+    if key in _PLAID_KEYS and "signed_balance" in paths:
+        paths.remove("signed_balance")
+        paths.update(("type", "balances.current"))
     if key in _QUICKBOOKS_KEYS and "aging_bucket" in paths:
         paths.remove("aging_bucket")
         paths.update(("DueDate", "Balance"))
@@ -1015,7 +1033,7 @@ def _project(key, entity, scope, name, dataset, query_spec=None):
             field.name: _value(row, path, field.type, projected=projected is not None) for field, path in fields
         }}
         for record, _, _, payload in records
-        for row in _payload_rows(key, dataset, record, payload, now, rule_airports)
+        for row in _payload_rows(key, dataset, record, payload, now, rule_airports, projected=projected is not None)
     ]
     if local_query:
         return _settled_read(key, dataset, rows, staged, now, None)
@@ -1082,5 +1100,10 @@ def register():
             description=f"Staged {name} data", schema=schema,
             read=partial(_read, key), can_read=partial(_readable, key),
             read_query=partial(_read_query, key),
+            net_metric=(
+                ("Net cash position", "position", "balance", "signed_balance") if key in _PLAID_KEYS
+                else ("Net profit", "profit", "profit_line", "signed_amount") if key in _QUICKBOOKS_KEYS
+                else None
+            ),
             self_serve=key not in {"plaid_demo", "quickbooks_demo"},
         ))

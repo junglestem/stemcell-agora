@@ -53,6 +53,13 @@ Preferred label: current balance
 Synonyms: ledger balance, present balance
 Alignment: https://spec.edmcouncil.org/fibo/ontology/FBC/ProductsAndServices/ClientsAndAccounts/Balance
 
+### signed_balance
+
+The per-account contribution to net cash position for Plaid and Plaid Demo. The read model keeps `balances.current` for depository and investment accounts and reverses its sign for credit and loan accounts. A negative credit balance therefore contributes positively. Other account types and missing or invalid current balances have no signed balance. Sum this field across matching balance records in one KPI, keeping currencies separate.
+
+Preferred label: signed current balance
+Synonyms: net cash position contribution
+
 ### available
 
 The amount that can be withdrawn, as the institution reports it on the real-time refresh. Bottom-up, it is `balances.available` in `raw/balance-get.txt`. The pinned text says this is the value to use when a real-time balance is required. The read catalog projects that path as a decimal named `available`. This value is the same FIBO Balance, the withdrawable amount rather than the total.

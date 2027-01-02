@@ -44,4 +44,5 @@ class PlaidBalanceTests(SimpleTestCase):
                     "available": 100.25,
                     "limit": None,
                     "currency": "USD",
+                    "signed_balance": 120.50,
                 }])

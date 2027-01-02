@@ -320,6 +320,31 @@ def generate(question: str, key, scope: Scope, *, correction: str = "", previous
         return refuse(None, f"The source could not be read ({type(exc).__name__}).", outcome="unavailable")
 
 
+def _net_board(integration, question: str) -> tuple[list[dict], str] | None:
+    """Recognize a standalone catalog metric without overriding filters or compound asks."""
+    if integration.net_metric is None:
+        return None
+    title, alias, entity, measure = integration.net_metric
+    asked = " ".join(question.casefold().rstrip("?! .").split())
+    name = title.casefold()
+    if asked not in {name, f"show {name}", f"show me {name}", f"what is {name}"}:
+        return None
+    spec = {
+        "id": alias,
+        "entity": entity,
+        "select": [measure, "currency"],
+        "where": [{"field": measure, "op": "not_null"}],
+        "limit": query.MAX_LIMIT,
+    }
+    lang = (
+        'root = Dashboard([section])\n'
+        f'section = Section("{title}", [kpis])\n'
+        'kpis = Kpis([tile])\n'
+        f'tile = Kpi("{title}", "{alias}", "sum", "{measure}")\n'
+    )
+    return [spec], lang
+
+
 def _generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "", directive: str | None = None, assisted: bool = False, budgeted: bool = False) -> Generation:
     selected = _selected(key, scope)
     if selected is None:
@@ -334,6 +359,14 @@ def _generate(question: str, key, scope: Scope, *, correction: str = "", previou
     question = question.strip()[:MAX_QUESTION]
     if not question:
         return refuse(integration, "Ask a question about " + ("these integrations' data." if many else "this integration's data."), integrations=selected)
+    if not (many or correction.strip() or previous.strip()):
+        net = _net_board(integration, question)
+        if net is not None:
+            queries, lang = net
+            with read_budget() if budgeted else nullcontext() as budget:
+                result = reopen(integration.key, queries, lang, "", scope)
+            result.budget_degraded = budget is not None and budget.degraded
+            return result
     model = composer.model_for_integration(None if many else integration.key)
     if not composer.configured(model):
         return refuse(integration, "The composer is not configured on this deployment, so a dashboard cannot be generated.", integrations=selected, outcome="unavailable")

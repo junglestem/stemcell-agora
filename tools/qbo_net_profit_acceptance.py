@@ -1,13 +1,11 @@
 #!/usr/bin/env python
 """Read-only #709 acceptance for both QuickBooks twins.
 
-Runs the deployment composer on "What is net profit?" and reads staged
+Asks Analytics "What is net profit?" and compares its KPI with staged
 ``profit_line`` rows. It does not write to the books or to staged facts.
 
 Required environment: ``AGORA_APP_DATABASE_URL``, ``MOAB_RO_DATABASE_URL``,
-``COMPOSER_API_KEY``, and ``DJANGO_SECRET_KEY``. ``COMPOSER_MODEL`` is the
-fallback when an integration has no stored model. ``DJANGO_DEBUG=1`` lets a
-local issuer stay unset.
+and ``DJANGO_SECRET_KEY``. ``DJANGO_DEBUG=1`` lets a local issuer stay unset.
 
 The report is counts, sums, the emitted query, and the KPI. It does not print
 credentials or staged payloads.
@@ -29,7 +27,6 @@ django.setup()
 from apps.access.services import deployment_owner  # noqa: E402
 from apps.moab import document_views, integrations  # noqa: E402
 from apps.moab.components import lang  # noqa: E402
-from apps.moab.composer_client import configured  # noqa: E402
 from apps.moab.integrations import generation, query  # noqa: E402
 
 QUESTION = "What is net profit?"
@@ -111,14 +108,8 @@ def _report_key(owner_scope, key):
     print(f"KEY {key}")
     print(f"  full_rows {len(full.rows)} signed_rows {len(signed)} cap {QBO_LIMIT}")
     print(f"  full_sums {dict(sorted(_sums(full.rows).items()))}")
-    model = generation.composer.model_for_integration(key)
-    if not configured(model):
-        print(f"  composer configured false model_set {bool(model)}")
-        return False
     generated = generation.generate(QUESTION, key, owner_scope)
-    usage = generated.usage or {}
     print(f"  ask {QUESTION!r}")
-    print(f"  model {usage.get('model') or model} calls {usage.get('calls')}")
     if not generated.ok:
         print(f"  outcome refused {generated.outcome or 'unsupported'}")
         return False
@@ -150,7 +141,7 @@ def _report_key(owner_scope, key):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--template-only", action="store_true", help="Tie out QBO-01 without calling a composer.")
+    parser.add_argument("--template-only", action="store_true", help="Tie out QBO-01 without running the standalone ask.")
     args = parser.parse_args()
     owner = deployment_owner()
     if owner is None:

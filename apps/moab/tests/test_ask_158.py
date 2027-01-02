@@ -803,11 +803,7 @@ class AskReadTests(TestCase):
         self.assertIsNone(production["invoice:inv:0"]["signed_amount"])
 
     def test_quickbooks_net_profit_board_sums_each_twin(self):
-        """A single Net profit KPI sums each twin's signed lines beyond the 200-row query cap.
-
-        This executes a board. It does not stand in for the configured composer: that run is
-        ``tools/qbo_net_profit_acceptance.py`` against the deployment composer and staged facts.
-        """
+        """A standalone Net profit question sums each twin beyond the 200-row query cap."""
         question = "What is net profit?"
         books = {
             "quickbooks_demo": ("demo", 100, 77),
@@ -821,33 +817,11 @@ class AskReadTests(TestCase):
             sale.payload["Line"].extend({**line, "Amount": 2} for _ in range(717))
             sale.payload["Line"].append({**line, "Amount": 399.81})
             _stage(key, records, {"account": [account]})
-        reply = {
-            "interpretation": "Net profit from signed QuickBooks profit lines.",
-            "queries": [{
-                "id": "profit",
-                "entity": "profit_line",
-                "select": ["signed_amount", "currency"],
-                "where": [{"field": "signed_amount", "op": "not_null"}],
-                "limit": 200,
-            }],
-            "lang": (
-                'root = Dashboard([section])\n'
-                'section = Section("Net profit", [kpis])\n'
-                'kpis = Kpis([tile])\n'
-                'tile = Kpi("Net profit", "profit", "sum", "signed_amount")\n'
-            ),
-        }
-
-        def complete(messages, **kwargs):
-            self.assertEqual(messages[1]["content"], question)
-            system = messages[0]["content"]
-            self.assertIn("profit_line", system)
-            self.assertIn("signed_amount", system)
-            self.assertIn("sum profit_line.signed_amount", system)
-            return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
+        def forbidden(*args, **kwargs):
+            self.fail("A standalone net profit question should not call the composer")
 
         for key, (_account, _invoice_amount, net) in books.items():
-            answer = self._ask(question, key, reply, complete=complete).json()
+            answer = self._ask(question, key, {}, complete=forbidden).json()
             self.assertEqual(answer["outcome"], "matched", answer)
             self.assertIn('Kpi("Net profit", "profit", "sum", "signed_amount")', answer["lang"])
             self.assertEqual(answer["lang"].count("Kpi("), 1)
@@ -956,6 +930,36 @@ class AskReadTests(TestCase):
                         self.assertEqual(len(rows), expected)
                         if bounds:
                             self.assertEqual({row["date"] for row in rows}, {"2026-12-01", "2026-12-31"})
+
+    def test_plaid_net_cash_position_uses_one_full_population_total(self):
+        def forbidden(*args, **kwargs):
+            self.fail("A standalone net cash position question should not call the composer")
+
+        for key, investment in (("plaid", 300), ("plaid_demo", 150)):
+            with self.subTest(integration=key):
+                balances = [("depository", 10)] * (MAX_LIMIT + 1) + [
+                    ("investment", investment), ("credit", 100), ("loan", 200),
+                    ("credit", -5), ("other", 900), ("depository", None),
+                ]
+                _stage(key, [
+                    Record("balance", f"acct-{index}", {
+                        "account_id": f"acct-{index}",
+                        "type": kind,
+                        "balances": {"current": value, "iso_currency_code": "USD"},
+                    }, scope={"account": key})
+                    for index, (kind, value) in enumerate(balances)
+                ], {"account": [key]})
+                answer = self._ask("show net cash position", key, {}, complete=forbidden).json()
+                self.assertEqual(answer["outcome"], "matched", answer)
+                self.assertEqual(answer["lang"].count("Kpi("), 1)
+                self.assertIn('Kpi("Net cash position", "position", "sum", "signed_balance")', answer["lang"])
+                data = answer["datasets"]["position"]
+                self.assertEqual(data["total"], MAX_LIMIT + 5)
+                self.assertEqual(len(data["rows"]), MAX_LIMIT)
+                self.assertEqual(
+                    int(data["figures"]["sum|signed_balance"][0]["scaled"]),
+                    ((MAX_LIMIT + 1) * 10 + investment - 100 - 200 + 5) * 10**6,
+                )
 
     def test_plaid_show_data_keeps_rows_one_chart_and_distinct_additions(self):
         """Assisted Show data paints Items, Accounts, and Transactions once, then distinct views.

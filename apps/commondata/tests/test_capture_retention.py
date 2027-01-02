@@ -12,7 +12,7 @@ from apps.commondata.collector import retention
 from apps.commondata.collector.retention import purge_captures
 from apps.commondata.collector.stage import Record, stage_records
 from apps.commondata.collector.window import cutoff
-from config.testkit import World
+from config.testkit import RealCommitTestCase, World
 
 
 class CaptureRetentionTests(TestCase):
@@ -236,3 +236,44 @@ class CaptureRetentionTests(TestCase):
                 WHERE source_record = 'boundary' ORDER BY observed_at
             """)
             self.assertEqual(cursor.fetchall(), [("42",), ("42",)])
+
+
+class CaptureRetentionLockTests(RealCommitTestCase):
+    def test_ddl_can_finish_while_purge_scans_and_writes_facts(self):
+        now = datetime(2028, 2, 29, 12, tzinfo=timezone.utc)
+        old = cutoff(now) - timedelta(days=1)
+        node = World().north.pk
+        call_command("seed_collector_config", org_node_id=node, stdout=StringIO())
+        integration = {
+            "key": "quickbooks", "org_node_id": node, "rbac_domain": "financial",
+            "public": False, "target_scope": {"account": ["1234"]},
+        }
+        with connection.cursor() as cursor:
+            stage_records(cursor, integration, [
+                Record("invoice", "aged", {"TxnDate": "2028-02-28"}, scope={"account": "1234"}),
+            ], old)
+
+        ddl = connection.copy()
+        purge = retention._purge_integration
+
+        def purge_with_ddl(cursor, key, threshold, moment, ids):
+            result = purge(cursor, key, threshold, moment, ids)
+            # From a different backend, require the same table lock as 0046
+            # while the retention transaction still holds its fact locks.
+            with ddl.cursor() as migration:
+                migration.execute("SET lock_timeout = '2s'")
+                migration.execute("""
+                    ALTER TABLE public.collector_integration
+                    ADD COLUMN retention_lock_probe boolean
+                """)
+                migration.execute("""
+                    ALTER TABLE public.collector_integration
+                    DROP COLUMN retention_lock_probe
+                """)
+            return result
+
+        try:
+            with patch.object(retention, "_purge_integration", side_effect=purge_with_ddl):
+                self.assertEqual(purge_captures(connection, now), (1, 1))
+        finally:
+            ddl.close()

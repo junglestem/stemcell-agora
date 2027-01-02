@@ -19,7 +19,7 @@ from apps.commondata.services import (
 
 from .. import integrations
 from ..integrations.read_route import asked
-from .staged import CATALOG_SURFACES, project_records
+from .staged import CATALOG_SURFACES, DERIVED_PROJECTIONS, project_records
 
 logger = logging.getLogger(__name__)
 
@@ -38,31 +38,62 @@ def read(owner, query, entity, scope, *, now):
     del scope
     key = owner.key
     dataset = CATALOG_SURFACES.get(key, {}).get(query.entity, (query.entity,))[0]
-    note = source_fact(key, dataset)
-    if note is not None or source_reader(key) is None:
-        return _stated(owner, dataset, note or "This route does not call a date-bounded form of this source.")
+    derived = DERIVED_PROJECTIONS.get(key, {}).get(query.entity)
+    reader = source_reader(key)
+    references = ()
+    if derived is not None and reader is not None:
+        references = tuple(dict.fromkeys(
+            lookup.dataset for lookups, _ in derived.documents.values() for _, lookup in lookups
+        ))
+        datasets = (*references, *derived.documents)
+    else:
+        datasets = (dataset,)
+    for constituent in datasets:
+        note = source_fact(key, constituent)
+        if note is not None or reader is None:
+            if derived is not None and constituent != dataset:
+                note = f"Could not read {constituent} from {owner.display_name}. {note}"
+            return _stated(owner, dataset, note or "This route does not call a date-bounded form of this source.")
     window = asked(query, entity, now=now)
     start, end, substituted = _prepare(key, window, now.astimezone(timezone.utc).date())
     if start is not None and end is not None and end < start:
         return _answered(owner, dataset, [], True, "", start, end, substituted, _stamp())
     deadline = monotonic() + _POLL_BUDGET_SECONDS
     http = Http(timeout=_POLL_BUDGET_SECONDS, deadline=deadline)
+    constituent = dataset
     try:
         credentials, source_settings, connection = _load(key)
-        records, finished, stop = source_reader(key)(
-            credentials, source_settings, http=http, now=now, dataset=dataset,
-            start=start, end=end, deadline=deadline, connection=connection,
-            page_cap=PAGE_CAP,
-        )
+        records = []
+        stop = ""
+        for constituent in datasets:
+            current = constituent in references
+            page_records, finished, reason = reader(
+                credentials, source_settings, http=http, now=now, dataset=constituent,
+                start=None if current else start, end=None if current else end,
+                deadline=deadline, connection=connection, page_cap=PAGE_CAP,
+                **({"current": True} if current else {}),
+            )
+            if not finished and current:
+                return _stated(owner, dataset, f"Could not finish reading {constituent} references from "
+                               f"{owner.display_name} within the source read caps.")
+            records.extend(page_records)
+            if not finished:
+                stop = reason or "budget"
+                if stop == "budget":
+                    break
     except NotConfigured:
         return _stated(owner, dataset, f"{owner.display_name} is not configured for a source read.")
     except PollError as exc:
         logger.info("source read failed for %s.%s (%s)", key, dataset, exc.error_class)
         if exc.error_class == "qbo_token_store_failed":
-            return _stated(owner, dataset, _TOKEN_FACT)
-        return _stated(owner, dataset, f"{owner.display_name} could not be read ({exc.error_class}).")
+            statement = _TOKEN_FACT
+        else:
+            statement = f"{owner.display_name} could not be read ({exc.error_class})."
+        if derived is not None:
+            statement = f"Could not read {constituent} from the source. {statement}"
+        return _stated(owner, dataset, statement)
     rows = project_records(key, query.entity, records, now=now)
-    return _answered(owner, dataset, rows, finished, stop, start, end, substituted, _stamp())
+    return _answered(owner, dataset, rows, not stop, stop, start, end, substituted, _stamp())
 
 
 def _prepare(key, window, today):

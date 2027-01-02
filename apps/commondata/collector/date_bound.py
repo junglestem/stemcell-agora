@@ -22,9 +22,6 @@ _SPECIFIC = {
     ("quickbooks", "preferences"): (
         "QuickBooks preferences are the current company record. They do not accept a date range."
     ),
-    ("quickbooks", "profit_line"): (
-        "Net profit is calculated from staged documents and is not a date-bounded QuickBooks query."
-    ),
 }
 _NOTES = {
     "godaddy": "GoDaddy returns the current domains and DNS records. It does not accept a date range.",

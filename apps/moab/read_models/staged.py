@@ -622,9 +622,10 @@ def _aging_bucket(payload, today):
 class ReferenceResolver:
     """Resolve catalog lookups using current records visible to this integration read."""
 
-    def __init__(self, integration, scope):
+    def __init__(self, integration, scope, *, live_references=None):
         self.integration = integration
         self.scope = scope
+        self.live_references = live_references
         self.indexes = {}
 
     def resolve(self, payload, lookups):
@@ -638,11 +639,16 @@ class ReferenceResolver:
         key = lookup.dataset, lookup.target, lookup.take
         if key not in self.indexes:
             values = {}
-            records = _stored(self.integration, lookup.dataset, self.scope, [lookup.target, lookup.take])
-            for _, _, _, payload in records:
-                identity = _value(payload, lookup.target, "string", projected=True)
+            projected = self.live_references is None
+            if projected:
+                records = _stored(self.integration, lookup.dataset, self.scope, [lookup.target, lookup.take])
+                payloads = (payload for _, _, _, payload in records)
+            else:
+                payloads = self.live_references.get(lookup.dataset, ())
+            for payload in payloads:
+                identity = _value(payload, lookup.target, "string", projected=projected)
                 if identity:
-                    value = _path_value(payload, lookup.take, projected=True)
+                    value = _path_value(payload, lookup.take, projected=projected)
                     # A conflicting identity is ambiguous, so leave it unresolved.
                     if type(value) not in (str, int, float, bool):
                         value = None
@@ -668,7 +674,7 @@ def _qbo_signed_amount(row, posting_type, journal, direction):
     return amount * sign * direction
 
 
-def _qbo_profit_rows(record, dataset, payload, resolver, documents):
+def _qbo_profit_rows(record, dataset, payload, resolver, documents, *, projected=True):
     lines = payload.get("Line") if isinstance(payload, dict) else None
     if not isinstance(lines, list):
         return
@@ -683,7 +689,7 @@ def _qbo_profit_rows(record, dataset, payload, resolver, documents):
             "source_record": f"{record}:{index}",
             "document": dataset,
             "date": payload.get("TxnDate"),
-            "currency": payload.get("CurrencyRef.value"),
+            "currency": _path_value(payload, "CurrencyRef.value", projected=projected),
             "description": _value(line, "Description", "string") or memo,
             "amount": _value(line, "Amount", "decimal"),
             "item_id": _value(detail, "ItemRef.value", "string"),
@@ -699,14 +705,17 @@ def project_records(key, entity, records, *, now=None):
     """Rows for a live poll, in the same shape a staged read projects.
 
     The payload is the source record, so paths are dotted. A dataset other than
-    this entity's, a row that did not settle, or a payload that is not an object
-    is left out. Profit is not one of these records.
+    this entity's dependencies, a row that did not settle, or a payload that is
+    not an object is left out.
     """
     surface = CATALOG_SURFACES.get(key, {})
-    if entity not in surface or entity == _QBO_PROFIT_ENTITY:
+    if entity not in surface:
         return []
     dataset, spec = surface[entity]
     fields = tuple(_fields(spec))
+    derived = DERIVED_PROJECTIONS.get(key, {}).get(entity)
+    if derived is not None:
+        return _project_live_profit(key, derived, records, fields)
     now = now or utcnow()
     rows = []
     for record in records:
@@ -720,6 +729,32 @@ def project_records(key, entity, records, *, now=None):
                 field.name: _value(row, path, field.type, projected=False) for field, path in fields
             }})
     return rows
+
+
+def _project_live_profit(key, entry, records, fields):
+    references = {}
+    documents = []
+    for record in records:
+        if record.state != "settled" or record.empty or not isinstance(record.payload, dict):
+            continue
+        if record.dataset in entry.documents:
+            documents.append(record)
+        else:
+            references.setdefault(record.dataset, []).append(record.payload)
+    resolver = ReferenceResolver(key, None, live_references=references)
+    return [
+        _profit_projection(row, fields)
+        for record in documents
+        for row in _qbo_profit_rows(
+            record.source_record, record.dataset, record.payload, resolver, entry.documents, projected=False,
+        )
+    ]
+
+
+def _profit_projection(row, fields):
+    return {"source_record": row["source_record"], **{
+        field.name: _value(row, path, field.type, projected=True) for field, path in fields
+    }}
 
 
 def _payload_rows(key, dataset, record, payload, now, rule_airports=None):
@@ -1036,9 +1071,7 @@ def _project_qbo_profit(key, scope, name, fields):
         ):
             staged = observed_stage if staged is None else max(staged, observed_stage)
             for row in _qbo_profit_rows(record, document, payload, resolver, entry.documents):
-                rows.append({"source_record": row["source_record"], **{
-                    field.name: _value(row, path, field.type, projected=True) for field, path in fields
-                }})
+                rows.append(_profit_projection(row, fields))
     if staged is None:
         return empty_read(key, _QBO_PROFIT_ENTITY, name)
     return _settled_read(key, _QBO_PROFIT_ENTITY, rows, staged, utcnow(), None)

@@ -223,7 +223,7 @@ def _retained(fact="fact", endpoint="endpoint"):
     return retained_observation_sql(fact, endpoint)
 
 
-def snapshot_span_sql():
+def snapshot_span_sql(*, exclude_doomed=False):
     """Oldest retained snapshot on each endpoint.
 
     Standoff credits are beats, not observations. A credit stays only when
@@ -233,6 +233,8 @@ def snapshot_span_sql():
     filter on the observations themselves.
     """
     kept = _retained()
+    if exclude_doomed:
+        kept += " AND NOT EXISTS (SELECT FROM doomed WHERE id = fact.id)"
     return f"""
         SELECT endpoint.id AS endpoint_id,
                endpoint.integration_key,
@@ -245,20 +247,23 @@ def snapshot_span_sql():
     """
 
 
-def retain_compression_window(cursor, key):
+def retain_compression_window(cursor, key, *, apply=True, candidates=None):
     """Drop standoff credits a retained snapshot no longer reaches.
 
-    Call after fact pruning. The credit stays when its endpoint still holds
-    a snapshot from ``retained_observation_sql`` observed at or before the
+    Call after fact pruning in apply mode. For a report, project the span
+    after excluding the doomed facts from the supplied candidate CTE. The
+    credit stays when its endpoint holds a retained snapshot at or before the
     beat. No such snapshot means the credit goes, even if another endpoint
     still holds an older row.
     """
     if not key:
-        return
-    opened = snapshot_span_sql()
+        return 0
+    candidate_sql, params = candidates or ("", ())
+    opened = snapshot_span_sql(exclude_doomed=candidates is not None)
+    operation = "DELETE" if apply else "SELECT count(*)"
     cursor.execute(
-        f"""
-        DELETE FROM public.collector_compression_credit AS credit
+        candidate_sql + f"""
+        {operation} FROM public.collector_compression_credit AS credit
         WHERE credit.integration_key = %s
           AND NOT EXISTS (
               SELECT 1
@@ -267,8 +272,9 @@ def retain_compression_window(cursor, key):
                 AND credit.effective_at >= opened.opened_at
           )
         """,
-        (key,),
+        (*params, key),
     )
+    return cursor.rowcount if apply else cursor.fetchone()[0]
 
 
 def _add_skips(connection, key, closed):

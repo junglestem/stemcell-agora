@@ -15,7 +15,7 @@ ABOS is not an archive and not a replacement for the line-of-business applicatio
 The window applies at both ends:
 
 - **At capture (the front door)**, a record is staged only if its catalog-declared date — the transaction date, last-updated date, or series entry date the dataset's catalog declares — is inside the window.
-- **On the shelf (the back end)**, a staged record is purged when either clock crosses 12 months, whichever comes first: the copy has been held for 12 months (capture age), or the record's declared date is 12 months old (record age). A record that arrives 11 months old therefore leaves about a month later, not a year later.
+- **On the shelf (the back end)**, superseded observations become eligible for the scheduled sweep when either their capture age or their declared record age crosses 12 months. The sweep preserves current pointers and the payload anchors needed by retained Dittos. A complete source capture can retire a current record under its normal reconciliation rules. Websites probe history follows the poller's 30-day declaration.
 
 The window governs staged source data and its observation history. Authored ABOS assets — workflow programs, boards, runbooks — are the tool itself, not captured data. A tighter per-integration window declared for a specific integration stands alongside this one; 12 months is the ceiling.
 

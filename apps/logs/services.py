@@ -4,7 +4,9 @@ Reading is gated by `logs.view` (tenant administrators, site managers for their 
 (a tenant-wide entry, with no node, at the tenant root), so a site manager sees their site's lines and an administrator sees all.
 There is no write path from the view and no delete path except the retention trim."""
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
+from django.db import connections, router, transaction
 from django.utils import timezone
 
 from apps.access import services as access
@@ -73,6 +75,24 @@ def retention_cutoff(now=None) -> datetime:
 
 
 def trim(now=None) -> int:
-    """Delete entries older than 12 months: the only deletion the database allows. Returns how many went."""
-    deleted, _ = LogEntry.objects.filter(at__lt=retention_cutoff(now)).delete()
-    return deleted
+    """Trim expired entries and record how many went."""
+    return sweep_entries(now or timezone.now(), using=router.db_for_write(LogEntry), apply=True)
+
+
+def sweep_entries(now, *, using, apply):
+    """Count or trim expired log rows and append a summary per affected tenant."""
+    threshold = retention_cutoff(now)
+    if not apply:
+        return LogEntry.objects.using(using).filter(at__lt=threshold).count()
+    with transaction.atomic(using=using), connections[using].cursor() as cursor:
+        cursor.execute("""
+            WITH trimmed AS (
+                DELETE FROM public.logs_logentry WHERE at < %s RETURNING tenant_id
+            )
+            SELECT tenant_id, count(*) FROM trimmed GROUP BY tenant_id
+        """, (threshold,))
+        counts = cursor.fetchall()
+        for tenant_id, count in counts:
+            record(SimpleNamespace(pk=tenant_id), "system", f"Retention trimmed {count} log entries",
+                   detail={"logs": count}, at=now, using=using)
+    return sum(count for _, count in counts)

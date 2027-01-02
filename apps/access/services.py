@@ -934,17 +934,32 @@ def integration_department_claims(actor, tenant):
     return claims
 
 
+def deployment_operator_tier(user, tenant: Tenant | None) -> str | None:
+    """The active owner's or administrator's tier at the deployment tenant root."""
+    if tenant is None or not tenant.is_active or not user.is_authenticated or not user.is_active:
+        return None
+    if tenant.pk not in accounts.active_tenant_ids(user):
+        return None
+    root = tenancy.root_of(tenant)
+    if not root.is_active:
+        return None
+    if is_owner(user, tenant):
+        return "tenant_owner"
+    if Grant.objects.filter(user=user, node=root, role="agora.tenant_admin").exists():
+        return "tenant_admin"
+    return None
+
+
 def has_tenant_owner_tier(user):
-    """Return the suite's tenant-owner tier for the current deployment."""
-    tier, _ = access_resolver().access_for(user.pk)
-    return tier == "tenant_owner"
+    """Whether the viewer holds the active owner seat in this deployment."""
+    return deployment_operator_tier(user, tenancy.deployment_tenant()) == "tenant_owner"
 
 
 def can_view_wiki(user):
     """The Wiki is reserved for the active owner of the jungleSTEM deployment."""
-    if not user.is_authenticated or not user.is_active:
-        return False
     tenant = tenancy.deployment_tenant()
-    if tenant is None or tenant.slug != "junglestem":
-        return False
-    return user == deployment_owner()
+    return (
+        tenant is not None
+        and tenant.slug == "junglestem"
+        and deployment_operator_tier(user, tenant) == "tenant_owner"
+    )

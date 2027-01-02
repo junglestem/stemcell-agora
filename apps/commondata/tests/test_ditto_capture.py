@@ -311,6 +311,12 @@ class QuickBooksDittoTests(TestCase):
         if query:
             entity = query.split(" FROM ", 1)[1].split(" ", 1)[0]
             start = int(query.split("STARTPOSITION ", 1)[1].split(" ", 1)[0])
+            if "ORDERBY" in query:
+                return 400, {"Fault": {"Error": [{
+                    "Message": "Invalid query",
+                    "Detail": "QueryValidationError: property 'Id' is not sortable",
+                    "code": "4001",
+                }], "type": "ValidationFault"}}, None
             if entity == "OtherName":
                 return 400, {"Fault": {"Error": [{
                     "Message": "QueryValidationError", "Detail": "not in this company", "code": "4001",
@@ -371,6 +377,23 @@ class QuickBooksDittoTests(TestCase):
                 SELECT dataset, source_record, payload::text FROM v_shared_current_facts
             """)
         }
+
+    def test_full_capture_stages_each_source_identity_once_across_unsorted_pages(self):
+        source_ids = {str(index) for index in range(2501)}
+        rows = [{"Id": str(index)} for index in range(2500, -1, -1)]
+        # Simulate the last row of the first page moving onto the next page.
+        boundary = quickbooks.PAGE_SIZE
+        self.customers = rows[:boundary] + [rows[boundary - 1]] + rows[boundary:]
+
+        self.sweep()
+
+        staged_ids = [source for dataset, source in self.current() if dataset == "customer"]
+        self.assertEqual(len(staged_ids), len(source_ids))
+        self.assertEqual(set(staged_ids), source_ids)
+        self.assertEqual(self.sql("""
+            SELECT consecutive_failures, cursor->>'index', cursor->>'start'
+            FROM collector_state WHERE integration_key = 'quickbooks'
+        """), [(0, "0", "1")])
 
     def test_unchanged_rows_ditto_and_a_partial_sweep_cannot_retire(self):
         self.sweep()

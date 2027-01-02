@@ -190,6 +190,12 @@ button { color:var(--text); border:1px solid var(--line); border-radius:var(--ra
   }
 }
 button:hover { border-color:var(--accent); }
+button.download-button {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  border-radius: var(--radius-round);
+}
 button.primary { border-radius:var(--primary-button-radius); --button-fill:var(--accent-fill); color:var(--on-accent); border-color:var(--accent-fill); }
 button.primary:hover { --button-fill:var(--accent-fill-hover); border-color:var(--accent-fill-hover); }
 

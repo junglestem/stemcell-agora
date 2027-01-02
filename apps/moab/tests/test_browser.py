@@ -158,10 +158,13 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             page.get_by_role("navigation", name="Table pages").get_by_role("button", name="Next").click()
             expect(rows).to_have_count(7)
             expect(rows.first).to_have_text("repo-10")
-            page.get_by_role("button", name="Print to PDF", exact=True).click()
+            page.get_by_role("button", name="Download", exact=True).click()
             page.emulate_media(media="print")
 
             expect(rows).to_have_count(17)
+            card = page.locator("#thread .moab-b-card")
+            expect(card).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+            expect(rows.first.locator("td").first).to_have_css("color", "rgb(0, 0, 0)")
             expect(rows.first).to_have_text("repo-00")
             expect(rows.last).to_have_text("repo-16")
             filters = page.get_by_role("toolbar", name="Board filters")
@@ -179,6 +182,64 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             page.emulate_media(media="screen")
             expect(rows).to_have_count(7)
             expect(rows.first).to_have_text("repo-10")
+
+    def test_analytics_print_chart_paint_in_dark_theme(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+            page.goto(f"{self.live_server_url}/monitor/analytics/")
+            # Use the chart renderers' markup so the print cascade can be checked independently of data.
+            page.locator("#thread").evaluate("""thread => {
+                document.documentElement.dataset.theme = "dark";
+                thread.insertAdjacentHTML("beforeend", `
+                    <svg class="moab-chart-svg">
+                        <defs><linearGradient><stop class="moab-chart-area-stop"/></linearGradient></defs>
+                        <path class="moab-chart-line"/>
+                        <text class="moab-chart-text">Date</text>
+                        <rect class="moab-b-tsbar"/>
+                        <path class="moab-slice moab-c0"/>
+                        <circle class="moab-slice moab-c0" style="fill: none; stroke-width: 28"/>
+                        <path class="moab-gauge-value"/>
+                        <text class="moab-gauge-text">42</text>
+                        <path class="moab-spark-line"/>
+                    </svg>
+                    <section class="moab-stacked">
+                        <span class="moab-swatch moab-c0"></span>
+                        <span class="moab-swatch moab-c1"></span>
+                        <span class="moab-stack-track">
+                            <span class="moab-stack-seg moab-c0" style="width: 50%"></span>
+                            <span class="moab-stack-seg moab-c1" style="width: 50%"></span>
+                        </span>
+                    </section>
+                    <span class="moab-bar"><span style="width: 50%"></span></span>
+                `);
+            }""")
+            page.emulate_media(media="print")
+
+            results = page.locator("#analytics-results")
+            black = "rgb(0, 0, 0)"
+            white = "rgb(255, 255, 255)"
+            for selector, prop in (
+                (".moab-chart-line", "stroke"), (".moab-chart-text", "fill"),
+                (".moab-chart-area-stop", "stop-color"), (".moab-b-tsbar", "fill"),
+                ("path.moab-slice", "fill"), ("circle.moab-slice", "stroke"),
+                (".moab-gauge-value", "stroke"), (".moab-gauge-text", "fill"),
+                (".moab-spark-line", "stroke"), (".moab-bar > span", "background-color"),
+            ):
+                expect(results.locator(selector)).to_have_css(prop, black)
+            expect(results.locator("circle.moab-slice")).to_have_css("fill", "none")
+            expect(results.locator("path.moab-slice")).to_have_css("stroke", white)
+            for series, ink in (("moab-c0", black), ("moab-c1", "rgb(102, 102, 102)")):
+                segment = results.locator(f".moab-stack-seg.{series}")
+                expect(segment).to_have_css("background-color", ink)
+                expect(segment).to_have_css("border-right-color", white)
+                expect(results.locator(f".moab-swatch.{series}")).to_have_css("background-color", ink)
 
     def test_owner_saves_the_current_analytics_board_as_a_template(self):
         from playwright.sync_api import expect, sync_playwright

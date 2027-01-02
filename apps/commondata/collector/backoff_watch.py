@@ -11,6 +11,9 @@ MARKER_PREFIX = "<!-- agora-backoff:v1:"
 
 
 def _measure(cursor, now):
+    # Successful settlement clears both the deadline and failure streak.
+    # Skipped runs can carry the failure count forward, so check the last
+    # two completed outcomes before filing for re-entry.
     cursor.execute("""
         INSERT INTO public.collector_backoff_incident
             (integration_key, observed_at, previous_success_run, last_success_at,
@@ -21,7 +24,15 @@ def _measure(cursor, now):
                ), 0), s.last_success_at, s.consecutive_failures, s.last_error_class, s.backoff_until
         FROM public.collector_integration AS i
         JOIN public.collector_state AS s USING (integration_key)
-        WHERE i.enabled AND (s.consecutive_failures >= 2 OR s.backoff_until > %s)
+        WHERE i.enabled AND s.backoff_until IS NOT NULL
+          AND (
+              s.backoff_until <= %s
+              OR (s.consecutive_failures >= 2 AND ARRAY(
+                  SELECT r.outcome::text FROM public.collector_run AS r
+                  WHERE r.integration_key = i.integration_key AND r.finished_at IS NOT NULL
+                  ORDER BY r.id DESC LIMIT 2
+              ) = ARRAY['failed', 'failed'])
+          )
           AND NOT EXISTS (
               SELECT 1 FROM public.collector_backoff_incident AS incident
               WHERE incident.integration_key = i.integration_key

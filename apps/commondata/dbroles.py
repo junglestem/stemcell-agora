@@ -118,11 +118,11 @@ def relation_grants(table):
         give("agora_collector", "SELECT")
     # The collector worker has no agora_app login. It records integration-health
     # events and the matching admin-log line, and it clears the event in place.
-    # It does not create opt-ins and it does not delete either table.
+    # It does not create opt-ins. The log trigger limits retention deletes.
     if table == "notifications_notificationevent":
         give("agora_collector", "SELECT", "INSERT", "UPDATE")
     if table == "logs_logentry":
-        give("agora_collector", "SELECT", "INSERT")
+        give("agora_collector", "SELECT", "INSERT", "DELETE")
     if table == "collector_credential":
         give("agora_app", "SELECT", "INSERT", "UPDATE")
         give("agora_collector", "SELECT", "INSERT", "DELETE")
@@ -133,11 +133,11 @@ def relation_grants(table):
     if table == "collector_capture_stat":
         give("agora_app", "SELECT", "INSERT", "UPDATE")
         give("agora_collector", *DML)
-    # Append-only. A save, a dispatch observation, a mark, and a settlement each
-    # insert the schedule that takes effect at that moment.
+    # A save, a dispatch observation, a mark, and a settlement each insert
+    # the schedule that takes effect at that moment. The collector trims history.
     if table == "collector_schedule_revision":
         give("agora_app", "SELECT", "INSERT")
-        give("agora_collector", "SELECT", "INSERT")
+        give("agora_collector", "SELECT", "INSERT", "DELETE")
     # One row per endpoint per credited boundary. Retention deletes a row when
     # that endpoint's facts age out. The collector writes the credit and the
     # windowed snapshot. The web role reads.

@@ -2497,7 +2497,7 @@ class HealthGrantTests(SimpleTestCase):
             relation_grants("notifications_notificationevent")["agora_collector"],
             {"SELECT", "INSERT", "UPDATE"},
         )
-        self.assertEqual(relation_grants("logs_logentry")["agora_collector"], {"SELECT", "INSERT"})
+        self.assertEqual(relation_grants("logs_logentry")["agora_collector"], {"SELECT", "INSERT", "DELETE"})
         self.assertNotIn("agora_collector", relation_grants("notifications_notificationoptin"))
         self.assertNotIn("agora_collector", relation_grants("tenancy_tenant"))
 

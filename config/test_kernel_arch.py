@@ -172,8 +172,7 @@ class PolicyPathTests(SimpleTestCase):
     def test_nothing_deletes_identity_rows(self):
         """Users, memberships, tenants, nodes and locations are deactivated or archived, never deleted (the database refuses it too).
         The only `.delete()` calls are on credentials and bookkeeping: a revoked grant row (the audit entry keeps the history),
-        OAuth tokens and authorization grants on deactivation, login-throttle rows, the admin logs' 12-month retention trim (the
-        database refuses to delete a log entry any younger), a quantity pattern row (apps.units: application configuration, audited;
+        OAuth tokens and authorization grants on deactivation, login-throttle rows, a quantity pattern row (apps.units: application configuration, audited;
         units and containers are retired, never deleted), an unreferenced Canopy gateway explicitly deleted through the registry,
         and audited deletions of Smart Board policy revisions after the permanent original. Moab also deletes cleared or expired
         board state, owner-deleted document uploads and their staged tables, and the previous generated leaderboard standings.
@@ -182,13 +181,14 @@ class PolicyPathTests(SimpleTestCase):
         The owner can remove the one generated logo theme and its saved logo file; those rows are not identity records.
         A logo with no usable color drops that theme and keeps the file.
         Intake removes expired rate-limit hits, withdrawn department, integration, and question selections,
-        and workflow document rows containing the files removed through the intake's resume link."""
+        and workflow document rows containing the files removed through the intake's resume link.
+        The admin log's 12-month trim is a SQL DELETE in logs.services, not an ORM `.delete()`; the database trigger still
+        refuses to delete a log entry any younger."""
         sanctioned = {
             "apps/core/services.py": 3,
             "apps/core/throttle.py": 2,
             "apps/access/services.py": 1,
             "apps/oidc/services.py": 2,
-            "apps/logs/services.py": 1,
             "apps/units/services.py": 1,
             "apps/tenancy/services.py": 1,
             "apps/canopy/services.py": 1,

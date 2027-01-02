@@ -53,3 +53,14 @@ def dispatch_due_polls():
         )
     finally:
         connection.close()
+
+
+@periodic_task(crontab(minute="17", hour="3"))
+def sweep_retention():
+    from apps.commondata.collector.retention import sweep
+
+    connection = connections["agora_collector"]
+    try:
+        sweep(connection, datetime.now(timezone.utc), apply=os.environ.get("AGORA_RETENTION_MODE") == "apply")
+    finally:
+        connection.close()

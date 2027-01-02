@@ -1,4 +1,3 @@
-import json
 from datetime import datetime, timedelta, timezone
 from io import StringIO
 from unittest.mock import patch
@@ -9,7 +8,7 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
 from apps.commondata.collector import retention
-from apps.commondata.collector.retention import purge_captures
+from apps.commondata.collector.retention import sweep
 from apps.commondata.collector.stage import Record, stage_records
 from apps.commondata.collector.window import cutoff
 from config.testkit import RealCommitTestCase, World
@@ -42,7 +41,7 @@ class CaptureRetentionTests(TestCase):
             self.assertEqual(cursor.fetchall(), [("boundary",)])
         self.assertIn("refused 2 records", evidence.output[0])
 
-    def test_purge_retires_dormant_records_and_preserves_surviving_ditto(self):
+    def test_sweep_keeps_dormant_current_and_surviving_ditto(self):
         old = self.threshold - timedelta(microseconds=1)
         with connection.cursor() as cursor:
             stage_records(cursor, self.integration, [
@@ -67,48 +66,53 @@ class CaptureRetentionTests(TestCase):
             self.assertLogs("collector.retention", "INFO") as evidence,
             CaptureQueriesContext(connection) as queries,
         ):
-            self.assertEqual(purge_captures(connection, self.now), (2, 1))
+            self.assertEqual(sweep(connection, self.now, apply=True)["staged_fact_history"], 0)
         lock_and_scan = [
             "scan" if "CLOSE collector_record_age" in query["sql"] else "lock"
             for query in queries
             if "CLOSE collector_record_age" in query["sql"]
             or ("collector_capture_state" in query["sql"] and "FOR UPDATE" in query["sql"])
         ]
-        self.assertEqual(lock_and_scan, ["scan", "lock"])
-        self.assertIn("facts deleted=2, records retired=1", evidence.output[0])
-        self.assertEqual(purge_captures(connection, self.now), (0, 0))
+        scan = lock_and_scan.index("scan")
+        self.assertEqual(lock_and_scan[scan + 1], "lock")
+        self.assertIn("Retention trimmed", evidence.output[0])
+        self.assertEqual(sweep(connection, self.now, apply=True)["staged_fact_history"], 0)
         with connection.cursor() as cursor:
             cursor.execute("""
                 SELECT source_record, marker, payload->>'amount'
-                FROM public.facts_fact ORDER BY source_record
+                FROM public.facts_fact ORDER BY source_record, observed_at
             """)
-            self.assertEqual(cursor.fetchall(), [("dormant", "tombstone", None), ("resighted", "", "42")])
-            cursor.execute("SELECT source_record FROM public.facts_record_current")
-            self.assertEqual(cursor.fetchall(), [("resighted",)])
+            self.assertEqual(cursor.fetchall(), [("dormant", "", "42"), ("resighted", "", "42"), ("resighted", "ditto", None)])
+            cursor.execute("SELECT source_record FROM public.facts_record_current ORDER BY source_record")
+            self.assertEqual(cursor.fetchall(), [("dormant",), ("resighted",)])
 
-    def test_purge_discards_candidates_when_generation_moves_during_scan(self):
+    def test_sweep_discards_candidates_when_generation_moves_during_scan(self):
         with connection.cursor() as cursor:
             stage_records(cursor, self.integration, [
                 Record("invoice", "aged", {"TxnDate": "2027-02-27"}, scope={"account": "1234"}),
             ], self.threshold - timedelta(days=1))
+            stage_records(cursor, self.integration, [
+                Record("invoice", "aged", {"TxnDate": "2027-02-28"}, scope={"account": "1234"}),
+            ], self.threshold)
 
         def scan_with_reset(cursor, key, threshold):
             ids = scan(cursor, key, threshold)
-            self.assertEqual(len(ids), 1)
-            cursor.execute("""
-                UPDATE public.collector_capture_state
-                SET capture_generation = capture_generation + 1
-                WHERE integration_key = %s
-            """, (key,))
+            if key == "quickbooks":
+                self.assertEqual(len(ids), 1)
+                cursor.execute("""
+                    UPDATE public.collector_integration
+                    SET capture_generation = capture_generation + 1
+                    WHERE integration_key = %s
+                """, (key,))
             return ids
 
         scan = retention._record_expired_ids
         with patch.object(retention, "_record_expired_ids", side_effect=scan_with_reset):
-            self.assertEqual(purge_captures(connection, self.now), (0, 0))
+            self.assertEqual(sweep(connection, self.now, apply=True)["staged_fact_history"], 0)
         with connection.cursor() as cursor:
-            cursor.execute("SELECT source_record, marker FROM public.facts_fact")
-            self.assertEqual(cursor.fetchall(), [("aged", "")])
-        self.assertEqual(purge_captures(connection, self.now), (1, 1))
+            cursor.execute("SELECT payload->>'TxnDate' FROM public.facts_fact ORDER BY observed_at")
+            self.assertEqual(cursor.fetchall(), [("2027-02-27",), ("2027-02-28",)])
+        self.assertEqual(sweep(connection, self.now, apply=True)["staged_fact_history"], 1)
 
     def test_complete_sweep_retires_invoice_that_aged_out_after_capture(self):
         invoice = Record("invoice", "aged", {"TxnDate": "2027-02-27"},
@@ -125,9 +129,9 @@ class CaptureRetentionTests(TestCase):
             ), 0)
             cursor.execute("SELECT source_record FROM public.facts_record_current")
             self.assertEqual(cursor.fetchall(), [])
-        self.assertEqual(purge_captures(connection, self.now), (1, 0))
+        self.assertEqual(sweep(connection, self.now, apply=True)["staged_fact_history"], 0)
 
-    def test_dateless_snapshot_uses_capture_clock_for_both_quickbooks_keys(self):
+    def test_sweep_preserves_current_dateless_snapshots_for_both_quickbooks_keys(self):
         old = self.threshold - timedelta(microseconds=1)
         for key in ("quickbooks", "quickbooks_demo"):
             integration = {**self.integration, "key": key}
@@ -136,7 +140,7 @@ class CaptureRetentionTests(TestCase):
                     record = Record("taxclassification", source, {"Id": source, "Name": "Fixture"},
                                     observed_at=old, scope={"account": "1234"}, snapshot=True)
                     self.assertEqual(stage_records(cursor, integration, [record], captured), 1)
-        self.assertEqual(purge_captures(connection, self.now), (2, 2))
+        self.assertEqual(sweep(connection, self.now, apply=True)["staged_fact_history"], 0)
         with connection.cursor() as cursor:
             cursor.execute("""
                 SELECT endpoint.integration_key, current.source_record
@@ -145,10 +149,11 @@ class CaptureRetentionTests(TestCase):
                 ORDER BY endpoint.integration_key, current.source_record
             """)
             self.assertEqual(cursor.fetchall(), [
-                ("quickbooks", "boundary"), ("quickbooks_demo", "boundary"),
+                ("quickbooks", "boundary"), ("quickbooks", "expired"),
+                ("quickbooks_demo", "boundary"), ("quickbooks_demo", "expired"),
             ])
 
-    def test_dual_clock_purge_preserves_exact_survivors_without_temp_tables(self):
+    def test_dual_clock_sweep_preserves_exact_survivors_without_temp_tables(self):
         def reject_temp_table(execute, sql, params, many, context):
             self.assertNotRegex(sql, r"(?i)\bCREATE\s+(?:GLOBAL\s+|LOCAL\s+)?TEMP(?:ORARY)?\s+TABLE\b")
             return execute(sql, params, many, context)
@@ -202,6 +207,7 @@ class CaptureRetentionTests(TestCase):
             cursor.execute("""
                 SELECT id, payload, marker FROM public.facts_fact
                 WHERE source_record IN ('boundary', 'dateless') OR payload->>'TxnDate' = '2027-02-28'
+                   OR (source_record IN ('aged_current', 'capture_expired') AND marker = '')
                 ORDER BY id
             """)
             survivors = cursor.fetchall()
@@ -209,8 +215,8 @@ class CaptureRetentionTests(TestCase):
         with connection.execute_wrapper(reject_temp_table), patch(
             "apps.commondata.collector.retention.BATCH_SIZE", 1,
         ):
-            self.assertEqual(purge_captures(connection, self.now), (7, 2))
-        self.assertEqual(purge_captures(connection, self.now), (0, 0))
+            self.assertEqual(sweep(connection, self.now, apply=True)["staged_fact_history"], 5)
+        self.assertEqual(sweep(connection, self.now, apply=True)["staged_fact_history"], 0)
         with connection.cursor() as cursor:
             cursor.execute("SELECT id, payload, marker FROM public.facts_fact WHERE marker <> 'tombstone' ORDER BY id")
             self.assertEqual(cursor.fetchall(), survivors)
@@ -219,7 +225,6 @@ class CaptureRetentionTests(TestCase):
                 WHERE marker = 'tombstone' ORDER BY source_record
             """)
             self.assertEqual(cursor.fetchall(), [
-                ("aged_current", self.now, None), ("capture_expired", self.now, None),
                 ("retired", yesterday, None),
             ])
             cursor.execute("""
@@ -227,19 +232,12 @@ class CaptureRetentionTests(TestCase):
                 FROM public.facts_record_current current JOIN public.facts_fact fact ON fact.id = current.fact_id
                 ORDER BY current.source_record
             """)
-            self.assertEqual(cursor.fetchall(), [("boundary", "42"), ("dateless", None), ("updated", "42")])
-            cursor.execute("SELECT set_config('app.fact_grants', %s, true)", (
-                json.dumps({"finance": {"read": [str(self.integration["org_node_id"])]}}),
-            ))
-            cursor.execute("""
-                SELECT payload->>'amount' FROM public.v_shared_facts
-                WHERE source_record = 'boundary' ORDER BY observed_at
-            """)
-            self.assertEqual(cursor.fetchall(), [("42",), ("42",)])
+            self.assertEqual(cursor.fetchall(), [("aged_current", "42"), ("boundary", "42"), ("capture_expired", None),
+                                                ("dateless", None), ("updated", "42")])
 
 
 class CaptureRetentionLockTests(RealCommitTestCase):
-    def test_ddl_can_finish_while_purge_scans_and_writes_facts(self):
+    def test_ddl_can_finish_while_sweep_writes_facts(self):
         now = datetime(2028, 2, 29, 12, tzinfo=timezone.utc)
         old = cutoff(now) - timedelta(days=1)
         node = World().north.pk
@@ -250,15 +248,20 @@ class CaptureRetentionLockTests(RealCommitTestCase):
         }
         with connection.cursor() as cursor:
             stage_records(cursor, integration, [
-                Record("invoice", "aged", {"TxnDate": "2028-02-28"}, scope={"account": "1234"}),
+                Record("invoice", "aged", {"TxnDate": "2027-02-27"}, scope={"account": "1234"}),
             ], old)
+            stage_records(cursor, integration, [
+                Record("invoice", "aged", {"TxnDate": "2028-02-28"}, scope={"account": "1234"}),
+            ], now)
 
         ddl = connection.copy()
-        purge = retention._purge_integration
+        trim = retention._trim_integration
 
-        def purge_with_ddl(cursor, key, threshold, moment, ids):
-            result = purge(cursor, key, threshold, moment, ids)
-            # From a different backend, require the an exclusive table lock
+        def trim_with_ddl(cursor, key, moment, threshold, apply):
+            result = trim(cursor, key, moment, threshold, apply)
+            if key != "quickbooks" or not result["staged_fact_history"]:
+                return result
+            # From a different backend, require an exclusive table lock
             # while the retention transaction still holds its fact locks.
             with ddl.cursor() as migration:
                 migration.execute("SET lock_timeout = '2s'")
@@ -273,7 +276,10 @@ class CaptureRetentionLockTests(RealCommitTestCase):
             return result
 
         try:
-            with patch.object(retention, "_purge_integration", side_effect=purge_with_ddl):
-                self.assertEqual(purge_captures(connection, now), (1, 1))
+            with patch.object(retention, "_trim_integration", side_effect=trim_with_ddl):
+                self.assertEqual(sweep(connection, now, apply=True)["staged_fact_history"], 1)
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT payload->>'TxnDate' FROM public.facts_fact WHERE source_record = 'aged'")
+                self.assertEqual(cursor.fetchall(), [("2028-02-28",)])
         finally:
             ddl.close()

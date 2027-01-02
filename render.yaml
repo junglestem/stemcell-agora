@@ -170,7 +170,7 @@ services:
     autoDeployTrigger: "off"
     schedule: "* * * * *"           # every minute; the drain is idempotent and holds row locks (SKIP LOCKED), so overlap is safe
     buildCommand: pip install -r requirements.txt
-    startCommand: python manage.py migrate --check --database agora_app && (python manage.py send_outbox; python manage.py trim_logs; python manage.py evaluate_thresholds)   # mail drain, log retention, and staged telemetry evaluation share the existing cron
+    startCommand: python manage.py migrate --check --database agora_app && (python manage.py send_outbox; python manage.py evaluate_thresholds)   # mail drain and staged telemetry evaluation share the existing cron
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.12"

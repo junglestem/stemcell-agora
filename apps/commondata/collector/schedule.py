@@ -415,7 +415,7 @@ def _near_beat(moment, beat):
 
 
 def housekeep(connection, now, log=None):
-    """Expire captured data and reconcile integration health without a poll."""
+    """Reap abandoned settlements and reconcile integration health without a poll."""
     # Multiple wakes can finish together. Serialize the shared
     # health-event writes without taking the planner's lock.
     with connection.cursor() as cursor:
@@ -432,15 +432,12 @@ def housekeep(connection, now, log=None):
                 raise
             LOGGER.exception("collector health events failed")
         try:
-            from apps.commondata.collector.retention import purge_captures
-
-            purge_captures(connection, now)
             with connection.cursor() as cursor:
                 reap(cursor, now, POLL_LOCK_NAMESPACE)
         except Exception:
             if not log:
                 raise
-            LOGGER.exception("collector capture purge failed")
+            LOGGER.exception("collector settlement reap failed")
         if os.environ.get("AGORA_PROCESS_ROLE") == "collector":
             try:
                 from apps.commondata.collector.conformance import run as measure_conformance

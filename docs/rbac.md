@@ -55,7 +55,7 @@ All tenant accounts reach client sites: the catalog's `tenant_read` gives every 
 
 **Notifications** (`apps.notifications`). Agora raises and delivers business events only; device telemetry is Canopy's. Subscriptions are opt-in per site and per event type, at the person's own level, individually switchable, and never inherited from a company or the root. There is no master switch (retired, #82); a subscription delivers only while the person can still read the site.
 
-**Admin logs** (`apps.logs`). Status changes, notifications, sign-offs and system events, written through `logs.services.record`. Read-only in the console (`/logs/`, needs `logs.view`), as a rolling 48-hour window; kept 12 months and trimmed by `manage.py trim_logs` (a database trigger refuses any other delete and every update). They are the business-process audit trail as well as a troubleshooting aid.
+**Admin logs** (`apps.logs`). Status changes, notifications, sign-offs and system events, written through `logs.services.record`. Read-only in the console (`/logs/`, needs `logs.view`), as a rolling 48-hour window; kept 12 months and trimmed by the collector retention sweep (a database trigger refuses any other delete and every update). They are the business-process audit trail as well as a troubleshooting aid.
 
 **Upgrading an instance.** `access.0004` converts grants of the retired roles (`locations_viewer` to `right_view`; `locations_manager` to the three write rights; a `tenant_admin` held at a site to `site_manager`), one actor-less audit entry per change. An instance with more than one owner grant (the old model allowed it) keeps them until the owner decides which seat stays; nothing new can be granted.
 

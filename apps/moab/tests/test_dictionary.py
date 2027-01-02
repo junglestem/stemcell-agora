@@ -10,6 +10,7 @@ from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from lxml import html
 
+from apps.access import services as access
 from apps.accounts import services as accounts
 from apps.core.guides import schema_dictionary
 from apps.moab import integrations
@@ -170,6 +171,7 @@ class WikiTests(TestCase):
             self.assert_wiki_hidden()
 
     def test_owner_of_a_different_tenant_cannot_open_the_wiki(self):
+        access.invite_member(self.owner, self.tenant, self.other_owner.email, self.other_owner.name)
         self.client.force_login(self.other_owner)
         self.assert_wiki_hidden()
 

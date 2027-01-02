@@ -894,6 +894,15 @@ class TenantLocalEditTests(TestCase):
 
 
 class CanopyRoleScopeTests(TestCase):
+    def test_owner_elsewhere_cannot_write_the_deployment_registry(self):
+        world = World()
+        _, foreign_owner, _ = world.second_tenant()
+        services.create_device_type(world.olive, key="meter", label="Meter")
+        with self.assertRaises(services.Missing):
+            services.create_device_type(foreign_owner, key="other", label="Other")
+        with self.assertRaises(services.Missing):
+            services.create_metric(foreign_owner, device_type_key="meter", key="temp", unit="C")
+
     def test_an_owner_who_is_a_site_manager_elsewhere_stays_in_the_owner_scope(self):
         world = World()
         _gateway, acme_device, acme_twin = _plant(world.olive, world.loc_north)

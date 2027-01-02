@@ -52,7 +52,7 @@ def shell(request):
         open_tenant(request)
     ctx = base_context(request)
     tenant = ctx["tenant"] or tenancy.deployment_tenant()
-    tier, _ = access.access_resolver().access_for(user.pk)
+    tier = access.deployment_operator_tier(user, tenant)
     current = request.path_info
 
     def link(label, route, *args, active=None, icon="file", section_query=False, urlconf="config.urls"):

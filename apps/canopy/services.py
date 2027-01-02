@@ -428,8 +428,8 @@ def _device_type(key):
     return row
 
 
-def _require_writer(user, request):
-    if not (_breakglass(request) or _tier(user)):
+def _require_registry_writer(user, request):
+    if not (_breakglass(request) or access.deployment_operator_tier(user, tenancy.deployment_tenant())):
         raise Missing
 
 
@@ -438,7 +438,7 @@ def create_device_type(
     offline_timeout_minutes=DEFAULT_OFFLINE_TIMEOUT_MINUTES,
     topic_template=DEFAULT_TOPIC_TEMPLATE, active=True, request=None,
 ):
-    _require_writer(user, request)
+    _require_registry_writer(user, request)
     _clean(validate_slug, key)
     label = _bounded_text(label, 120, required=True)
     role = _choice(role, ROLES)
@@ -458,7 +458,7 @@ def create_device_type(
 def update_device_type(
     user, pk, *, label, role, default_transport, offline_timeout_minutes, topic_template, active, request=None,
 ):
-    _require_writer(user, request)
+    _require_registry_writer(user, request)
     row = DeviceType.objects.filter(pk=pk).first()
     if row is None:
         raise Missing
@@ -543,7 +543,6 @@ def create_device(
     user, *, device_type_key, gateway_id, identifier, control_enabled=False, name="", transport="",
     offline_timeout_minutes=None, active=True, request=None,
 ):
-    _require_writer(user, request)
     gateway = _gateways(user, request).filter(pk=gateway_id).first()
     if gateway is None:
         raise Missing
@@ -676,8 +675,7 @@ def rebind_sensor(user, sensor_id, *, device_id, twin_id=None, request=None):
 
 
 def create_metric(user, *, device_type_key, key, unit, request=None):
-    if not (_breakglass(request) or _tier(user)):
-        raise Missing
+    _require_registry_writer(user, request)
     device_type = DeviceType.objects.filter(key=device_type_key).first()
     if device_type is None:
         raise Missing

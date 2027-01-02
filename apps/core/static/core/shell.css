@@ -1091,7 +1091,9 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 .list-heading { margin-block: 12px; }
 .list-heading :is(h1, h2) { margin: 0; }
 .list-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
-.entity-list-actions { flex-direction: column; align-items: flex-end; }
+/* The filter is its own row. 25px of air before the add action; the list card follows in flow. */
+.entity-list-actions { flex-direction: column; align-items: flex-end; gap: 25px; }
+.entity-list-actions form { display: flex; margin: 0; }
 .page .list-add {
   display: inline-flex;
   align-items: center;

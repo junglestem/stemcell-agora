@@ -609,6 +609,7 @@ class QuerySnapshotTests(TestCase):
         with patch.object(query_views, "perf_counter", side_effect=[10, 14.5]):
             first, calls = self._post(body, board, calls=calls)
         self.assertEqual(first["provenance"], "served in 4.5s by test/model")
+        self.assertEqual(first["served_model"], "test/model")
         self.assertFalse(first["pin"]["pinnable"])
         self.assertEqual(len(calls), 1, first)
         self.assertEqual(first["outcome"], "matched", first)
@@ -619,6 +620,7 @@ class QuerySnapshotTests(TestCase):
                 {"question": question, "integrations": ["godaddy", "websites"]}, board, calls=calls,
             )
         self.assertEqual(second["provenance"], "served in 0.2s from cache")
+        self.assertIsNone(second["served_model"])
         self.assertEqual(second["pin"], {"pinnable": True, "id": None})
         self.assertEqual(len(calls), 1)
         self.assertEqual(second["datasets"]["sites"]["rows"], first["datasets"]["sites"]["rows"])

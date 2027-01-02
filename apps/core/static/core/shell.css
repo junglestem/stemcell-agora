@@ -434,6 +434,35 @@
 .app-signed-in .badge.query-provenance--local { background: var(--success-surface); color: var(--ok); }
 .app-signed-in .badge.query-provenance--remote { background: var(--warning-surface); color: var(--warn); }
 
+/* Query response info: badge, model slot, observed time. The first two columns keep their width when the word or the model changes. */
+.app-signed-in .query-response-examples { display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem; }
+.app-signed-in .query-response-info {
+  display: grid;
+  grid-template-columns: max-content max-content max-content;
+  align-items: center;
+  column-gap: 0.5rem;
+  margin-top: 0.15rem;
+  white-space: nowrap;
+}
+.app-signed-in .query-response-examples .query-response-info { margin-top: 0; }
+.app-signed-in .query-response-info .badge,
+.app-signed-in .query-response-model {
+  display: inline-grid;
+  align-items: center;
+}
+.app-signed-in .query-response-info .badge { justify-items: center; }
+.app-signed-in .query-response-model { justify-items: start; }
+.app-signed-in .query-response-copy,
+.app-signed-in .query-response-sizer { grid-area: 1 / 1; white-space: nowrap; }
+.app-signed-in .query-response-sizer { visibility: hidden; user-select: none; }
+.app-signed-in .query-response-model,
+.app-signed-in .query-response-observed {
+  color: var(--muted);
+  font-size: var(--type-12);
+  line-height: var(--leading-12);
+  font-weight: 400;
+}
+
 .app-frame { min-height: 100dvh; }
 .app-signed-in {
   --shell-sidebar-width: 260px;

@@ -49,6 +49,7 @@ from apps.commondata.services import (
 from apps.core.configure_writes import ConfigureWriteBusy, configure_action, configure_error
 from apps.locations import services as locations
 from apps.logs import services as logs
+from apps.moab.model_registry import response_model_sizers
 from apps.moab.services import (
     ModelRegistryError,
     add_model,
@@ -558,6 +559,13 @@ def style_guide(request):
         "count_label": "0 Events",
         "empty": {"icon": "info", "heading": "No events", "body": "New events will appear here."},
     }
+    model_sizers = list(response_model_sizers())
+    shown_model = model_sizers[0]
+    query_response_examples = [
+        {"route": "Cache", "model": "", "observed": "observed 2h ago"},
+        {"route": "Local", "model": shown_model, "observed": "observed 57m ago"},
+        {"route": "Remote", "model": shown_model, "observed": "observed just now"},
+    ]
     return render(request, "console/style_guide.html", base_context(
         request,
         api_badges=[
@@ -587,6 +595,8 @@ def style_guide(request):
         guide_loaded={"name": "guide-loaded", "label": "Production secret", "stored": True, "vault_actions": True},
         guide_oauth={"name": "guide-oauth", "label": "Refresh token", "stored": True},
         guide_url=url,
+        model_sizers=model_sizers,
+        query_response_examples=query_response_examples,
         guide_integration_mark=integration_mark("quickbooks"),
         example_logo={"mode": "light", "url": static("core/img/junglestem-logo-light.png")},
         page_sizes=("10", "25", "50"),

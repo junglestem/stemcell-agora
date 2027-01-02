@@ -1963,6 +1963,7 @@ class AskReadTests(TestCase):
     def test_the_page_offers_ink_thumbs_and_a_caused_failure(self):
         response = self.client.get("/monitor/analytics/", HTTP_HOST=HOST)
         self.assertContains(response, 'id="answer-feedback"')
+        self.assertContains(response, 'id="query-response-model-sizers"')
         self.assertContains(response, 'aria-label="Thumbs up"')
         self.assertContains(response, 'aria-label="Thumbs down"')
         self.assertContains(response, "data-vote=")

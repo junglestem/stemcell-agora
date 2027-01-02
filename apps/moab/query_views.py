@@ -48,6 +48,8 @@ def _render(spec, scope, *, params=None, layout=None, board=False):
     payload = integrations.payload(result, scope)
     if result.ok:
         payload["controls"] = {**payload.get("controls", {}), "params": accepted}
+    # A re-read does not call the composer. The response-info model slot stays empty.
+    payload["served_model"] = None
     return result, payload, accepted
 
 
@@ -166,10 +168,14 @@ def _ask(request, body, scope):
         model = (generated.usage or {}).get("model")
         if stored is not None and generated.ok:
             payload["from_cache"] = True
+            payload["served_model"] = None
             payload["provenance"] = f"served in {perf_counter() - started:.1f}s from cache"
         elif model:
             label = next((item.label for item in model_registry.registered_specs() if item.id == model), model)
+            payload["served_model"] = label
             payload["provenance"] = f"served in {perf_counter() - started:.1f}s by {label}"
+        else:
+            payload["served_model"] = None
     except QueryBudgetExceeded:
         return _timed_out()
     except Http404:
